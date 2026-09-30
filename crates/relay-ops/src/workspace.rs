@@ -3,12 +3,13 @@
 
 use std::path::Path;
 
-use relay_api::{AgentRow, InitReport, StatusReport, WorkspaceSummary};
+use relay_api::{AgentRow, InitReport, RoomSummary, StatusReport, WorkspaceSummary};
 use relay_config::config::DEFAULT_RELAY_YAML;
 use relay_config::{RelayConfig, WorkspaceLayout, discover_profile, identity_key, load_config};
 use relay_domain::vocab::BackendType;
 use relay_domain::{Timestamp, Workspace, WorkspaceKind, new_id};
-use relay_store::{Store, Table};
+use relay_engine::discussion::DiscussionView;
+use relay_store::Store;
 
 use crate::{Env, OpsError};
 
@@ -73,9 +74,8 @@ pub fn init(root: &Path, env: &dyn Env) -> Result<InitReport, OpsError> {
     })
 }
 
-/// Workspace summary. Task, discussion and Room panels are ported with their
-/// slices; until then a workspace that has any of them is refused rather
-/// than summarized incompletely.
+/// Workspace summary: the current Room, agents, recent tasks and the
+/// active task panel.
 pub fn status(root: &Path, env: &dyn Env) -> Result<StatusReport, OpsError> {
     let config = load_config(root)?;
     let layout = WorkspaceLayout::new(root);
@@ -87,18 +87,14 @@ pub fn status(root: &Path, env: &dyn Env) -> Result<StatusReport, OpsError> {
     let Some(workspace) = store.workspace_for_identity(&key)? else {
         return Ok(StatusReport::NotInitialized);
     };
-    if workspace.active_room_id.is_some() {
-        return Err(OpsError::Unported {
-            what: "status of a workspace with a current Room",
-            slice: "R6",
-        });
-    }
-    if store.count(Table::ProtocolExecutions)? > 0 {
-        return Err(OpsError::Unported {
-            what: "status of a workspace with discussions",
-            slice: "R5",
-        });
-    }
+    let current_room = match workspace.active_room_id.as_deref() {
+        Some(id) => relay_store::rooms::load_room(store.conn(), id)?.map(|room| RoomSummary {
+            id: room.id,
+            name: room.name,
+            status: room.status.as_str().to_owned(),
+        }),
+        None => None,
+    };
     let (tasks, active) = crate::tasks::status_tasks(store.conn())?;
     Ok(StatusReport::Ready {
         workspace: WorkspaceSummary {
@@ -106,9 +102,21 @@ pub fn status(root: &Path, env: &dyn Env) -> Result<StatusReport, OpsError> {
             name: workspace.name,
         },
         agents: agent_rows(&config, env),
+        current_room,
         tasks,
         active: active.map(Box::new),
     })
+}
+
+/// The five most recent discussions `status` lists after its panels;
+/// none for a workspace that is not initialized.
+pub fn status_discussions(root: &Path) -> Result<Vec<DiscussionView>, OpsError> {
+    let layout = WorkspaceLayout::new(root);
+    if !layout.db_path.exists() {
+        return Ok(Vec::new());
+    }
+    let store = Store::open(&layout.db_path)?;
+    Ok(crate::discuss::recent_discussions(&store)?)
 }
 
 /// The agent table, sorted by name (reference `render._agent_table`).

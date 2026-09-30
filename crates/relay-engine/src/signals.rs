@@ -47,6 +47,7 @@ impl SignalServices<'_> {
             factory: self.factory,
             bus: self.bus(),
             gate: Some(self.gate),
+            stage: None,
         }
     }
 }
@@ -382,8 +383,13 @@ enum Sent {
 fn escalate_send_error(err: BusError) -> Result<(&'static str, String), BuildError> {
     Ok(match err {
         BusError::Store(err) => return Err(err.into()),
-        BusError::Policy(PolicyRefusal::BlockingBudgetExhausted(t)) => ("budget_exhausted", t),
-        BusError::Policy(PolicyRefusal::TurnBudgetExhausted(t)) => ("turn_budget_exhausted", t),
+        BusError::Policy(
+            PolicyRefusal::BlockingBudgetExhausted(t)
+            | PolicyRefusal::StageBlockingBudgetExhausted(t),
+        ) => ("budget_exhausted", t),
+        BusError::Policy(
+            PolicyRefusal::TurnBudgetExhausted(t) | PolicyRefusal::StageTurnBudgetExhausted(t),
+        ) => ("turn_budget_exhausted", t),
         other => ("policy_refused", other.to_string()),
     })
 }
@@ -540,8 +546,14 @@ pub async fn resolve_open_signal(
                         }
                         DeliveryError::Pending(t) => ("delivery_pending", t),
                         DeliveryError::Bus(BusError::Policy(p)) => match p {
-                            PolicyRefusal::BlockingBudgetExhausted(t) => ("budget_exhausted", t),
-                            PolicyRefusal::TurnBudgetExhausted(t) => ("turn_budget_exhausted", t),
+                            PolicyRefusal::BlockingBudgetExhausted(t)
+                            | PolicyRefusal::StageBlockingBudgetExhausted(t) => {
+                                ("budget_exhausted", t)
+                            }
+                            PolicyRefusal::TurnBudgetExhausted(t)
+                            | PolicyRefusal::StageTurnBudgetExhausted(t) => {
+                                ("turn_budget_exhausted", t)
+                            }
                             other => ("policy_refused", other.to_string()),
                         },
                         other => ("delivery_failed", other.to_string()),

@@ -564,6 +564,83 @@ pub fn inspect_task(ledger: &relay_ops::TaskLedger) -> Vec<String> {
     out
 }
 
+/// One discussion (reference `render_discussion`): the JSON envelope, or
+/// literal text; `summary` is the `status` form.
+pub fn discussion(view: &relay_ops::DiscussionView, json: bool, summary: bool) {
+    if json {
+        println!("{}", view.to_json().python());
+        return;
+    }
+    if let Some((_, message)) = &view.error {
+        anstream::println!("ERROR: {message}");
+    }
+    let Some(id) = &view.execution_id else {
+        return;
+    };
+    anstream::println!(
+        "Discussion {id} \u{2014} {}",
+        view.topic.as_deref().unwrap_or("None")
+    );
+    if !summary {
+        anstream::println!("Room: {}", view.room_id.as_deref().unwrap_or("None"));
+        if let Some((name, version)) = &view.protocol {
+            anstream::println!("Protocol: {name} v{version}");
+        }
+    }
+    if let Some(progress) = &view.progress {
+        let field = |key: &str| {
+            progress.get(key).map_or_else(String::new, |v| match v {
+                relay_domain::json::Json::Str(s) => s.clone(),
+                other => other.python(),
+            })
+        };
+        anstream::println!(
+            "Ledger progress: {} ({}/{} stages)",
+            field("status"),
+            field("completed_stages"),
+            field("total_stages")
+        );
+    }
+    if let Some(observation) = &view.last_observation {
+        let prefix = if observation.outcome.needs_human() {
+            "Human action needed"
+        } else {
+            "Last outcome"
+        };
+        let stale = if observation.stale == Some(true) {
+            " (stale observation)"
+        } else {
+            ""
+        };
+        anstream::println!("{prefix}: {}{stale}", observation.outcome.stop_reason);
+    }
+    if !summary {
+        for output in &view.outputs {
+            let field = |key: &str| {
+                output.get(key).map_or_else(String::new, |v| match v {
+                    relay_domain::json::Json::Str(s) => s.clone(),
+                    other => other.python(),
+                })
+            };
+            anstream::println!(
+                "{} [{}] / {} / {}",
+                field("stage"),
+                field("occurrence"),
+                field("sender"),
+                field("type")
+            );
+            anstream::println!("{}", field("content"));
+        }
+    }
+    anstream::println!(
+        "{}",
+        view.next_action
+            .as_deref()
+            .unwrap_or("Inspect the discussion ledger.")
+    );
+    anstream::println!("relay inspect-discussion {id}");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

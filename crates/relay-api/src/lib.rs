@@ -38,11 +38,21 @@ pub enum StatusReport {
     Ready {
         workspace: WorkspaceSummary,
         agents: Vec<AgentRow>,
+        /// The workspace's current Room.
+        current_room: Option<RoomSummary>,
         /// Most recent tasks first.
         tasks: Vec<TaskRow>,
         /// The most recent task the machine has not closed.
         active: Option<Box<TaskView>>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RoomSummary {
+    pub id: String,
+    pub name: String,
+    /// `open` or `closed`.
+    pub status: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

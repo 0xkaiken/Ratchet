@@ -14,6 +14,7 @@ pub mod ids;
 pub mod json;
 pub mod lifecycle;
 pub mod policy;
+pub mod protocol;
 pub mod pyjson;
 pub mod pytext;
 pub mod records;

@@ -19,12 +19,7 @@ use crate::render::{
 };
 
 /// Slice that ports each not-yet-ported reference command.
-const COMMAND_SLICES: &[(&str, &str)] = &[
-    ("discuss", "R5"),
-    ("room", "R6"),
-    ("why", "R7"),
-    ("serve", "R7"),
-];
+const COMMAND_SLICES: &[(&str, &str)] = &[("room", "R6"), ("why", "R7"), ("serve", "R7")];
 
 fn cli() -> Command {
     Command::new("relay")
@@ -152,11 +147,82 @@ fn cli() -> Command {
                         .help("Machine-readable task ledger."),
                 ),
         )
+        .subcommand(
+            Command::new("discuss")
+                .about("Run a bounded discussion, or explicitly resume its saved execution.")
+                .arg(Arg::new("topic").help("Discussion topic, in quotes."))
+                .arg(
+                    Arg::new("protocol")
+                        .long("protocol")
+                        .help("Custom protocol YAML path."),
+                )
+                .arg(
+                    Arg::new("resume")
+                        .long("resume")
+                        .help("Execution ID or unique prefix."),
+                )
+                .arg(
+                    Arg::new("json")
+                        .long("json")
+                        .action(clap::ArgAction::SetTrue)
+                        .help("Machine-readable discussion."),
+                ),
+        )
+        .subcommand(
+            Command::new("inspect-discussion")
+                .about("Inspect persisted discussion records without invoking or recovering an agent.")
+                .arg(
+                    Arg::new("execution_id")
+                        .required(true)
+                        .help("Execution ID or unique prefix."),
+                )
+                .arg(
+                    Arg::new("json")
+                        .long("json")
+                        .action(clap::ArgAction::SetTrue)
+                        .help("Machine-readable discussion."),
+                ),
+        )
         .allow_external_subcommands(true)
 }
 
+/// Discussion commands keep parser failures inside their JSON contract:
+/// with `--json` before any `--`, a usage error is an error envelope.
+fn discussion_usage_error(err: &clap::Error) -> Option<ExitCode> {
+    use clap::error::ErrorKind;
+    if matches!(
+        err.kind(),
+        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+    ) {
+        return None;
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (command, rest) = args.split_first()?;
+    if command != "discuss" && command != "inspect-discussion" {
+        return None;
+    }
+    let options = rest
+        .iter()
+        .position(|a| a == "--")
+        .map_or(rest, |i| &rest[..i]);
+    if !options.iter().any(|a| a == "--json") {
+        return None;
+    }
+    let view = relay_ops::DiscussionView::error("usage", "Invalid command usage; consult --help.");
+    render::discussion(&view, true, false);
+    Some(ExitCode::from(2))
+}
+
 fn main() -> ExitCode {
-    let matches = cli().get_matches();
+    let matches = match cli().try_get_matches() {
+        Ok(matches) => matches,
+        Err(err) => {
+            if let Some(code) = discussion_usage_error(&err) {
+                return code;
+            }
+            err.exit();
+        }
+    };
     let outcome = match matches.subcommand() {
         Some(("init", _)) => init(),
         Some(("status", _)) => status(),
@@ -168,6 +234,8 @@ fn main() -> ExitCode {
         Some(("message-send", args)) => message_send(args),
         Some(("history", args)) => history(args),
         Some(("inspect", args)) => inspect(args),
+        Some(("discuss", args)) => discuss(args),
+        Some(("inspect-discussion", args)) => inspect_discussion(args),
         Some((command, _)) => return unported(command),
         None => {
             eprintln!("usage: relay <COMMAND>");
@@ -227,10 +295,19 @@ fn status() -> Result<ExitCode, OpsError> {
         StatusReport::Ready {
             workspace,
             agents,
+            current_room,
             tasks,
             active,
         } => {
             anstream::println!("Relay status - {}", styled(BOLD, &workspace.name));
+            if let Some(room) = &current_room {
+                anstream::println!(
+                    "Current Room: {} ({}..., {})",
+                    styled(BOLD, &room.name),
+                    short_id(&room.id),
+                    room.status
+                );
+            }
             anstream::println!("{}", agent_table(&agents));
             if !tasks.is_empty() {
                 anstream::println!("{}", task_table(&tasks));
@@ -240,7 +317,38 @@ fn status() -> Result<ExitCode, OpsError> {
             }
         }
     }
+    for discussion in relay_ops::status_discussions(&cwd()?)? {
+        render::discussion(&discussion, false, true);
+    }
     Ok(ExitCode::SUCCESS)
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, OpsError> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| OpsError::Io(format!("cannot start runtime: {err}")))
+}
+
+fn discuss(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
+    let root = cwd()?;
+    let protocol = arg(args, "protocol").map(PathBuf::from);
+    let outcome = runtime()?.block_on(relay_ops::discuss(
+        &root,
+        &ProcessEnv,
+        arg(args, "topic"),
+        protocol.as_deref(),
+        arg(args, "resume"),
+    ))?;
+    render::discussion(&outcome.view, args.get_flag("json"), false);
+    Ok(ExitCode::from(outcome.exit_code))
+}
+
+fn inspect_discussion(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
+    let outcome =
+        relay_ops::inspect_discussion(&cwd()?, arg(args, "execution_id").unwrap_or_default())?;
+    render::discussion(&outcome.view, args.get_flag("json"), false);
+    Ok(ExitCode::from(outcome.exit_code))
 }
 
 fn ask(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {

@@ -399,6 +399,10 @@ impl<P: HarnessProfile> Agent for HarnessAgent<P> {
         BackendType::Harness
     }
 
+    fn capabilities(&self) -> Vec<HarnessCapability> {
+        self.profile.capabilities().to_vec()
+    }
+
     fn run<'a>(
         &'a self,
         request: &'a AgentRequest,

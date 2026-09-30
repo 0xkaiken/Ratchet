@@ -4,6 +4,7 @@
 
 use std::fmt;
 
+use crate::protocol::{BudgetDimension, BudgetScope};
 use crate::pytext::{repr_opt, repr_str};
 use crate::vocab::{AgentRole, MessageType};
 
@@ -82,6 +83,36 @@ pub enum PolicyRefusal {
     BlockingNotPermitted(String),
     TurnBudgetExhausted(String),
     BlockingBudgetExhausted(String),
+    /// Stage-scoped budgets (reference `scope="stage"`).
+    StageTurnBudgetExhausted(String),
+    StageBlockingBudgetExhausted(String),
+    /// Stage identity or service configuration mismatch
+    /// (reference `StageContextRefusal`).
+    StageContext(String),
+    /// Traffic outside the declared stage schedule/participants
+    /// (reference `StageScheduleRefusal`).
+    StageSchedule(String),
+}
+
+impl PolicyRefusal {
+    /// `(scope, dimension)` of a budget refusal.
+    pub fn budget(&self) -> Option<(BudgetScope, BudgetDimension)> {
+        match self {
+            PolicyRefusal::TurnBudgetExhausted(_) => {
+                Some((BudgetScope::Aggregate, BudgetDimension::Turn))
+            }
+            PolicyRefusal::BlockingBudgetExhausted(_) => {
+                Some((BudgetScope::Aggregate, BudgetDimension::Blocking))
+            }
+            PolicyRefusal::StageTurnBudgetExhausted(_) => {
+                Some((BudgetScope::Stage, BudgetDimension::Turn))
+            }
+            PolicyRefusal::StageBlockingBudgetExhausted(_) => {
+                Some((BudgetScope::Stage, BudgetDimension::Blocking))
+            }
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for PolicyRefusal {
@@ -91,7 +122,11 @@ impl fmt::Display for PolicyRefusal {
             | PolicyRefusal::TypeNotPermitted(m)
             | PolicyRefusal::BlockingNotPermitted(m)
             | PolicyRefusal::TurnBudgetExhausted(m)
-            | PolicyRefusal::BlockingBudgetExhausted(m) => f.write_str(m),
+            | PolicyRefusal::BlockingBudgetExhausted(m)
+            | PolicyRefusal::StageTurnBudgetExhausted(m)
+            | PolicyRefusal::StageBlockingBudgetExhausted(m)
+            | PolicyRefusal::StageContext(m)
+            | PolicyRefusal::StageSchedule(m) => f.write_str(m),
         }
     }
 }

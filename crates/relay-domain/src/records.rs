@@ -374,3 +374,46 @@ pub struct ToolRun {
     pub started_at: String,
     pub ended_at: Option<String>,
 }
+
+/// One Room seat: an agent bound to a role (SPEC §8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomMember {
+    pub agent: String,
+    pub role: String,
+}
+
+string_enum! {
+    RoomStatus { Open = "open", Closed = "closed" }
+}
+
+/// A long-lived shared AI work area (SPEC §5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Room {
+    pub id: String,
+    pub name: String,
+    pub workspace_id: Option<String>,
+    pub members: Vec<RoomMember>,
+    pub active_task_id: Option<String>,
+    pub status: RoomStatus,
+    pub updated_at: String,
+    pub closed_at: Option<String>,
+    pub created_at: String,
+}
+
+pub const RUNNER_VERSION: &str = "relay.protocol.runner.v1";
+
+/// Append-only protocol execution inputs; progress belongs to the
+/// conversation ledger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProtocolExecution {
+    pub id: String,
+    pub execution_key: String,
+    pub room_id: Option<String>,
+    pub task_id: Option<String>,
+    pub topic: String,
+    pub definition_snapshot: String,
+    pub definition_digest: String,
+    pub bindings_snapshot: String,
+    pub runner_version: String,
+    pub created_at: String,
+}

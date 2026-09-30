@@ -9,12 +9,14 @@
 //! * harness recipients always run on an explicit READ_ONLY grant;
 //! * the prompt is the deterministic D15 envelope.
 //!
-//! Room fences and the P7.4 session-continuation fallback belong to Rooms
-//! (slice R6); a ledger carrying them is refused as not yet ported.
+//! Room-scoped deliveries re-check the persisted Room's OPEN fence inside
+//! Tx1; protocol stage deliveries are admitted against their stage. The
+//! P7.4 session-continuation fallback belongs to Room asks (slice R6); a
+//! ledger carrying it is refused as not yet ported.
 
 use relay_domain::agent::{Agent, AgentRequest};
 use relay_domain::policy::{
-    PolicyEnvelope, REPLY_ADMISSION_REFERENCE_PREFIX, principal_for_sender,
+    PolicyEnvelope, PolicyRefusal, REPLY_ADMISSION_REFERENCE_PREFIX, principal_for_sender,
     reply_admission_reference,
 };
 use relay_domain::pytext::{repr_opt, repr_str};
@@ -24,7 +26,12 @@ use relay_store::{Store, StoreError, rows};
 use rusqlite::Connection;
 
 use crate::ask::{AskError, run_ask_bound};
-use crate::bus::{BusError, ConversationBus, PolicyGate, preflight_reply_depth};
+use crate::bus::{
+    BusError, ConversationBus, PolicyGate, policy_envelope, preflight_reply_depth,
+    validate_authorship,
+};
+use crate::rooms::RoomError;
+use crate::stage::StageAdmission;
 
 pub const DELIVERY_SENDER: &str = "relay:delivery";
 
@@ -37,6 +44,12 @@ pub enum DeliveryError {
     /// Reference `DeliveryPendingRefusal`: the delivery run is in flight.
     #[error("{0}")]
     Pending(String),
+    /// Reference `DuplicateDeliveryRefusal`: at-most-once initiation.
+    #[error("{0}")]
+    Duplicate(String),
+    /// The Room fence refused the binding (closed or missing Room).
+    #[error("{0}")]
+    Room(String),
     #[error("{0}")]
     Bus(BusError),
     #[error("{what} is not ported to the native build yet (slice {slice})")]
@@ -202,6 +215,18 @@ pub struct MessageDelivery<'a> {
     pub factory: &'a dyn AgentFactory,
     pub bus: ConversationBus<'a>,
     pub gate: Option<&'a PolicyGate>,
+    /// Must be the bus's stage.
+    pub stage: Option<&'a StageAdmission>,
+}
+
+fn stage_refusal<T>(message: &str) -> Result<T, DeliveryError> {
+    Err(DeliveryError::Bus(BusError::Policy(
+        PolicyRefusal::StageContext(message.to_owned()),
+    )))
+}
+
+fn policy(err: PolicyRefusal) -> DeliveryError {
+    DeliveryError::Bus(BusError::Policy(err))
 }
 
 impl std::fmt::Debug for MessageDelivery<'_> {
@@ -226,9 +251,7 @@ impl MessageDelivery<'_> {
         let Some(message) = rows::load_message(store.conn(), message_id)? else {
             return refusal(format!("message '{message_id}' does not exist"));
         };
-        if message.stage_key.is_some() {
-            return refusal("unscoped delivery refuses stage-tagged traffic".to_owned());
-        }
+        self.check_stage_message(&message)?;
         deliverable_recipient(&message)?;
         let reply_type = resolve_reply_type(message.kind, reply_type)?;
         match preflight_reply_depth(store.conn(), &message, max_thread_depth) {
@@ -246,6 +269,19 @@ impl MessageDelivery<'_> {
             self.check_reply_edge(store.conn(), &message, reply_type, role)?;
         }
         if let Some(marker) = deliveries.first() {
+            if let Some(stage) = self.stage {
+                if deliveries.len() != 1 {
+                    return stage_refusal("stage request has contradictory delivery bindings");
+                }
+                stage
+                    .check_record(
+                        marker.room_id.as_deref(),
+                        marker.task_id.as_deref(),
+                        marker.stage_key.as_deref(),
+                        false,
+                    )
+                    .map_err(policy)?;
+            }
             return self
                 .recover(store, &message, marker, reply_type, max_thread_depth)
                 .await;
@@ -299,6 +335,26 @@ impl MessageDelivery<'_> {
         let Some(run) = rows::load_run(conn, run_id)? else {
             return refusal(format!("delivery run '{run_id}' not found in store"));
         };
+        if self.stage.is_some() {
+            let only = |prefix: &str, expected: String| {
+                let refs: Vec<&String> = marker
+                    .references
+                    .iter()
+                    .filter(|r| r.starts_with(prefix))
+                    .collect();
+                refs.len() == 1 && *refs[0] == expected
+            };
+            if Some(run.agent.as_str()) != message.recipient.as_deref()
+                || run.role.as_str() != role_for(message)?.as_str()
+                || run.task_id != message.task_id
+                || marker.sender.as_deref() != Some(DELIVERY_SENDER)
+                || marker.recipient != message.recipient
+                || !only("run:", format!("run:{}", run.id))
+                || !only("message:", format!("message:{}", message.id))
+            {
+                return stage_refusal("stage delivery binding has contradictory provenance");
+            }
+        }
         if !marker
             .references
             .contains(&format!("message:{}", message.id))
@@ -353,6 +409,14 @@ impl MessageDelivery<'_> {
         if let Some(first) = existing.first() {
             let reply = existing_reply_for_type(first, reply_type)?;
             marker_admits_reply_type(marker, reply_type)?;
+            self.check_stage_message(&reply)?;
+            if self.stage.is_some()
+                && (Some(reply.sender.as_str()) != message.recipient.as_deref()
+                    || reply.recipient.as_deref() != Some(message.sender.as_str())
+                    || reply.blocking)
+            {
+                return stage_refusal("existing stage reply contradicts its parent");
+            }
             return Ok(DeliveryReply {
                 run: Some(run),
                 error: None,
@@ -455,6 +519,9 @@ impl MessageDelivery<'_> {
             room_id: message.room_id.clone(),
             task_id: message.task_id.clone(),
         };
+        if let Some(stage) = self.stage {
+            stage.check_edge(&envelope).map_err(policy)?;
+        }
         gate.check_edge(&envelope)
             .map_err(|e| DeliveryError::Bus(BusError::Policy(e)))
     }
@@ -467,6 +534,13 @@ impl MessageDelivery<'_> {
         message: &Message,
         admitted: Option<MessageType>,
     ) -> Result<(Run, Option<String>, Option<String>), DeliveryError> {
+        self.check_stage_message(message)?;
+        if let (Some(stage), Some(gate)) = (self.stage, self.gate) {
+            let author = validate_authorship(store.conn(), message)?;
+            let envelope = policy_envelope(store.conn(), message, author.as_ref())?;
+            stage.check_edge(&envelope).map_err(policy)?;
+            gate.check_edge(&envelope).map_err(policy)?;
+        }
         let recipient = deliverable_recipient(message)?;
         let role = role_for(message)?;
         let build_error = |reason: String| {
@@ -483,18 +557,20 @@ impl MessageDelivery<'_> {
             ..AgentRequest::new(envelope(message), role)
         };
         let gate = self.gate;
+        let stage = self.stage;
         let hook = |conn: &Connection, run: &Run, _: &relay_domain::records::Artifact| {
-            if message.room_id.is_some() {
-                return Err(DeliveryError::Unported {
-                    what: "Room-scoped deliveries",
-                    slice: "R6",
-                });
+            if let Some(room_id) = message.room_id.as_deref() {
+                match crate::rooms::require_open_room(conn, room_id) {
+                    Ok(_) => {}
+                    Err(RoomError::Store(err)) => return Err(err.into()),
+                    Err(other) => return Err(DeliveryError::Room(other.to_string())),
+                }
             }
             if !deliveries_for_message(conn, &message.id)?.is_empty() {
-                return refusal(format!(
+                return Err(DeliveryError::Duplicate(format!(
                     "message '{}' is already bound to a run — at-most-once delivery initiation (frozen plan D13); redelivery/retry semantics are P4.4+ work",
                     message.id
-                ));
+                )));
             }
             if let Some(gate) = gate {
                 gate.check_turn_budget(
@@ -502,6 +578,9 @@ impl MessageDelivery<'_> {
                     message.room_id.as_deref(),
                     message.task_id.as_deref(),
                 )?;
+                if let Some(stage) = stage {
+                    stage.check_turn_budget(conn)?;
+                }
             }
             Ok(vec![binding_marker(message, run, admitted)])
         };
@@ -520,6 +599,27 @@ impl MessageDelivery<'_> {
         })?;
         let output = outcome.response.map(|r| r.output);
         Ok((outcome.run, output, outcome.error))
+    }
+}
+
+impl MessageDelivery<'_> {
+    /// Stage records must carry the active stage's identity; unscoped
+    /// delivery refuses stage-tagged traffic.
+    fn check_stage_message(&self, message: &Message) -> Result<(), DeliveryError> {
+        match self.stage {
+            Some(stage) => stage
+                .check_record(
+                    message.room_id.as_deref(),
+                    message.task_id.as_deref(),
+                    message.stage_key.as_deref(),
+                    false,
+                )
+                .map_err(policy),
+            None if message.stage_key.is_some() => {
+                stage_refusal("unscoped delivery refuses stage-tagged traffic")
+            }
+            None => Ok(()),
+        }
     }
 }
 

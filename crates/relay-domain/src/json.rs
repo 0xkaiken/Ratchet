@@ -69,6 +69,52 @@ impl Json {
         out
     }
 
+    /// `json.dumps(ensure_ascii=True, separators=(",", ":"))`: insertion
+    /// order, compact, ASCII-only (the protocol v1 array encodings).
+    pub fn compact(&self) -> String {
+        let mut out = String::new();
+        self.write(&mut out, false, ",", ":");
+        out
+    }
+
+    /// Pydantic `model_dump_json()`: insertion order, compact, non-ASCII
+    /// written raw (only quotes, backslashes and control characters are
+    /// escaped).
+    pub fn pydantic(&self) -> String {
+        let mut out = String::new();
+        self.write_pydantic(&mut out);
+        out
+    }
+
+    fn write_pydantic(&self, out: &mut String) {
+        match self {
+            Json::Str(s) => write_raw_str(out, s),
+            Json::Array(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    item.write_pydantic(out);
+                }
+                out.push(']');
+            }
+            Json::Object(pairs) => {
+                out.push('{');
+                for (i, (key, value)) in pairs.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write_raw_str(out, key);
+                    out.push(':');
+                    value.write_pydantic(out);
+                }
+                out.push('}');
+            }
+            other => other.write(out, false, ",", ":"),
+        }
+    }
+
     /// Python `json.dumps(value, indent=n)`: insertion order, `","` item
     /// separators with newlines, `": "` key separators, ASCII-only.
     pub fn python_indented(&self, indent: usize) -> String {
@@ -186,6 +232,27 @@ fn write_str(out: &mut String, text: &str) {
                     let _ = write!(out, "\\u{unit:04x}");
                 }
             }
+        }
+    }
+    out.push('"');
+}
+
+/// Serde-style string escaping without `ensure_ascii` (pydantic's JSON).
+fn write_raw_str(out: &mut String, text: &str) {
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
         }
     }
     out.push('"');

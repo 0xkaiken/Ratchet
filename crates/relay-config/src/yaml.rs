@@ -70,7 +70,20 @@ pub struct LoadError(pub String);
 
 /// `yaml.safe_load` of one document; an empty stream is `Null`.
 pub fn load(text: &str) -> Result<Value, LoadError> {
-    let mut builder = Builder::default();
+    load_with(text, false)
+}
+
+/// Like [`load`], refusing a mapping that repeats a key (the reference's
+/// strict protocol loader).
+pub fn load_unique(text: &str) -> Result<Value, LoadError> {
+    load_with(text, true)
+}
+
+fn load_with(text: &str, unique_keys: bool) -> Result<Value, LoadError> {
+    let mut builder = Builder {
+        unique_keys,
+        ..Builder::default()
+    };
     let mut parser = Parser::new_from_str(text);
     parser
         .load(&mut builder, false)
@@ -88,6 +101,7 @@ struct Builder {
     anchors: std::collections::HashMap<usize, Value>,
     document: Option<Value>,
     error: Option<String>,
+    unique_keys: bool,
 }
 
 impl Builder {
@@ -112,6 +126,12 @@ impl Builder {
                     None => *slot = Some(value),
                     Some(key) => {
                         if let Some(existing) = entries.iter_mut().find(|(k, _)| *k == key) {
+                            if self.unique_keys {
+                                self.error.get_or_insert(format!(
+                                    "duplicate YAML key {}",
+                                    key.key_text()
+                                ));
+                            }
                             existing.1 = value;
                         } else {
                             entries.push((key, value));

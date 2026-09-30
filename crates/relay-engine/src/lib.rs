@@ -7,8 +7,13 @@ pub mod baseline;
 pub mod build;
 pub mod bus;
 pub mod delivery;
+pub mod discussion;
 pub mod ledger;
+pub mod protocol_runner;
+pub mod rooms;
 pub mod signals;
+pub mod stage;
+pub mod stage_facts;
 
 pub use ask::{AskOutcome, run_ask};
 

@@ -39,7 +39,10 @@ const ALLOWED: &[(&str, &[&str])] = &[
         ],
     ),
     ("relay-server", &["relay-domain", "relay-api", "relay-ops"]),
-    ("relay-cli", &["relay-api", "relay-ops", "relay-server"]),
+    (
+        "relay-cli",
+        &["relay-domain", "relay-api", "relay-ops", "relay-server"],
+    ),
     ("relay-e2e", &[]),
     ("xtask", &[]),
 ];

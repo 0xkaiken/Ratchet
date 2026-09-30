@@ -70,6 +70,25 @@ string_enum! {
 }
 
 string_enum! {
+    /// Declared harness capabilities (SPEC App. C.3).
+    HarnessCapability {
+        StructuredOutput = "structured_output",
+        ReadOnlyAccess = "read_only_access",
+        WorkspaceWrite = "workspace_write",
+        ShellExecution = "shell_execution",
+        GitOperations = "git_operations",
+        ToolEventStream = "tool_event_stream",
+        ApprovalEventStream = "approval_event_stream",
+        SessionResume = "session_resume",
+        ModelSelection = "model_selection",
+        ResolvedModelReporting = "resolved_model_reporting",
+        TokenUsageReporting = "token_usage_reporting",
+        DiffReporting = "diff_reporting",
+        NetworkAccess = "network_access",
+    }
+}
+
+string_enum! {
     /// Conversation-bus message types (SPEC §9, App. D.5).
     MessageType {
         Opinion = "opinion",

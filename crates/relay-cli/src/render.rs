@@ -9,6 +9,7 @@ pub const BOLD: Style = Style::new().bold();
 pub const GREEN: Style = AnsiColor::Green.on_default();
 pub const RED: Style = AnsiColor::Red.on_default();
 pub const YELLOW: Style = AnsiColor::Yellow.on_default();
+pub const DIM: Style = Style::new().dimmed();
 const ITALIC: Style = Style::new().italic();
 
 pub fn styled(style: Style, text: &str) -> String {
@@ -110,4 +111,70 @@ pub fn agent_table(agents: &[AgentRow]) -> String {
 /// First 8 characters of an id, as the reference abbreviates them.
 pub fn short_id(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
+}
+
+/// Console width as rich determines it for non-interactive output:
+/// `COLUMNS` when set, else 80.
+pub fn console_width() -> usize {
+    std::env::var("COLUMNS")
+        .ok()
+        .and_then(|c| c.trim().parse::<usize>().ok())
+        .filter(|w| *w >= 10)
+        .unwrap_or(80)
+}
+
+/// Greedy word wrap; words longer than the width are folded.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for raw in text.split('\n') {
+        let mut line = String::new();
+        let mut len = 0usize;
+        for word in raw.split(' ') {
+            let mut word: Vec<char> = word.chars().collect();
+            while word.len() > width {
+                if len > 0 {
+                    lines.push(std::mem::take(&mut line));
+                    len = 0;
+                }
+                let rest = word.split_off(width);
+                lines.push(word.into_iter().collect());
+                word = rest;
+            }
+            let wlen = word.len();
+            if len > 0 && len + 1 + wlen > width {
+                lines.push(std::mem::take(&mut line));
+                len = 0;
+            }
+            if len > 0 {
+                line.push(' ');
+                len += 1;
+            }
+            line.extend(word);
+            len += wlen;
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+/// A full-width rounded panel with a centered title (rich `Panel`).
+pub fn panel(title: &str, body: &str) -> String {
+    let width = console_width().max(8);
+    let inner = width - 4;
+    let title = format!(" {title} ");
+    let title_len = title.chars().count().min(width - 2);
+    let fill = width - 2 - title_len;
+    let left = fill / 2;
+    let mut out = vec![format!(
+        "╭{}{}{}╮",
+        "─".repeat(left),
+        title.chars().take(title_len).collect::<String>(),
+        "─".repeat(fill - left)
+    )];
+    for line in wrap(body, inner) {
+        let pad = inner.saturating_sub(line.chars().count());
+        out.push(format!("│ {line}{} │", " ".repeat(pad)));
+    }
+    out.push(format!("╰{}╯", "─".repeat(width - 2)));
+    out.join("\n")
 }

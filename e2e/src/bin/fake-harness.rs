@@ -6,6 +6,7 @@
 //!
 //! Modes:
 //! * `--version` → prints `fake-harness 1.2.3`;
+//! * `--help` → advertises `--disable-slash-commands` (antigravity preflight);
 //! * `login status` → prints `Logged in using ChatGPT`;
 //! * `--fake-grandchild <pidfile>` → writes its pid, then sleeps (tree-kill probe);
 //! * anything else → runs the script named by `--fake-script <path>`.
@@ -49,6 +50,13 @@ fn main() -> ExitCode {
     match args.as_slice() {
         [flag] if flag == "--version" => {
             println!("fake-harness 1.2.3");
+            return ExitCode::SUCCESS;
+        }
+        [flag] if flag == "--help" => {
+            // Antigravity refuses to spawn unless its help advertises this clamp.
+            println!(
+                "usage: fake-harness [options]\n  --disable-slash-commands  never run slash commands"
+            );
             return ExitCode::SUCCESS;
         }
         [login, status] if login == "login" && status == "status" => {

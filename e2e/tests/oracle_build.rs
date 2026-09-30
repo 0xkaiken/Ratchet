@@ -5,63 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
+use relay_e2e::scripts::{codex_edit, codex_step, plan_step, review_findings, review_pass};
 use relay_e2e::{Oracle, Slice, fake_harness_path, sha256_hex, yaml_path};
-use serde_json::{Map, Value, json};
-
-/// A codex `exec --json` transcript whose final agent message is `text`.
-fn codex_step(text: &str) -> Value {
-    json!({
-        "stdout": [
-            json!({"type": "thread.started", "thread_id": "oracle-thread"}).to_string(),
-            json!({"type": "item.completed", "item": {"id": "item_1", "type": "agent_message", "text": text}}).to_string(),
-            json!({"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 5}}).to_string(),
-        ],
-    })
-}
-
-/// A codex step that also edits the workspace.
-fn codex_edit(text: &str, files: &[(&str, &str)]) -> Value {
-    let mut step = codex_step(text);
-    let writes: Map<String, Value> = files
-        .iter()
-        .map(|(path, content)| ((*path).to_owned(), json!(content)))
-        .collect();
-    step["write_files"] = Value::Object(writes);
-    step
-}
-
-fn plan_step() -> Value {
-    codex_step(
-        "## Goal\nGreet.\n## Steps\n1. Write hello.txt\n## Files\nhello.txt\n## Verification\nhello.txt contains hello",
-    )
-}
-
-fn review_pass() -> Value {
-    codex_step(
-        &json!({"schema_version": "relay.review.v1", "verdict": "pass", "summary": "Looks right.", "findings": []})
-            .to_string(),
-    )
-}
-
-fn review_findings() -> Value {
-    codex_step(
-        &json!({
-            "schema_version": "relay.review.v1",
-            "verdict": "findings",
-            "summary": "Greeting is not polite enough.",
-            "findings": [{
-                "id": "F1",
-                "severity": "medium",
-                "title": "Missing please",
-                "description": "The greeting lacks courtesy.",
-                "requested_change": "Append ', please' to the greeting.",
-                "validation_expectation": "hello.txt contains 'please'.",
-                "location": {"path": "hello.txt", "start_line": 1, "end_line": 1}
-            }]
-        })
-        .to_string(),
-    )
-}
+use serde_json::{Value, json};
 
 struct Build {
     grant: &'static str,

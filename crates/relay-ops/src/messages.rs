@@ -1,0 +1,144 @@
+//! `task-create` and `message-send` (reference
+//! `relay/server/operations.py::create_task/send_message`): draft tasks and
+//! addressed human messages persisted without invoking any agent.
+
+use std::path::Path;
+
+use relay_config::{WorkspaceLayout, identity_key, load_config};
+use relay_domain::pytext::{has_space, strip};
+use relay_domain::records::{EventLogEntry, EventType, Message, Task};
+use relay_domain::vocab::MessageType;
+use relay_domain::{Workspace, pytext};
+use relay_engine::bus::{BusError, ConversationBus, DEFAULT_MAX_THREAD_DEPTH};
+use relay_store::records::insert_event;
+use relay_store::{Store, rows};
+
+use crate::OpsError;
+use crate::tasks::{policy_gate, role_resolver};
+
+/// A safe, expected refusal at the operations boundary (reference
+/// `OperationError`).
+fn refused(message: &str) -> OpsError {
+    OpsError::Refused(message.to_owned())
+}
+
+/// Reference `RelayOperations.__init__`: an initialized, loadable workspace.
+fn open(root: &Path) -> Result<Store, OpsError> {
+    let layout = WorkspaceLayout::new(root);
+    if !layout.db_path.is_file() {
+        return Err(refused("workspace is not initialized"));
+    }
+    load_config(root)?;
+    Ok(Store::open(&layout.db_path)?)
+}
+
+fn workspace(store: &Store, root: &Path) -> Result<Workspace, OpsError> {
+    let key = identity_key(root)
+        .map_err(|e| OpsError::Io(format!("cannot resolve workspace path: {e}")))?;
+    store
+        .workspace_for_identity(&key)?
+        .ok_or_else(|| refused("workspace is not initialized"))
+}
+
+/// `relay task-create <title>`: a draft task, no execution.
+pub fn create_task(root: &Path, title: &str) -> Result<Task, OpsError> {
+    let mut store = open(root)?;
+    let title = strip(title);
+    if title.is_empty() || title.chars().count() > 200 {
+        return Err(refused("title must contain 1 to 200 characters"));
+    }
+    let workspace = workspace(&store, root)?;
+    let mut task = Task::created(title);
+    task.workspace_id = Some(workspace.id);
+    let mut created = EventLogEntry::new(
+        EventType::TaskCreated,
+        format!("task created: {title}"),
+        vec![format!("task:{}", task.id)],
+    );
+    created.task_id = Some(task.id.clone());
+    store.transaction(|conn| {
+        rows::insert_task(conn, &task)?;
+        insert_event(conn, &created)?;
+        Ok(())
+    })?;
+    Ok(task)
+}
+
+/// Where and how a human message is addressed.
+#[derive(Debug, Clone)]
+pub struct HumanMessage<'a> {
+    pub by: &'a str,
+    /// A logical agent, `human:`/`relay:` identity, or `@role`.
+    pub recipient: &'a str,
+    pub content: &'a str,
+    pub room: Option<&'a str>,
+    pub task: Option<&'a str>,
+    pub kind: &'a str,
+}
+
+/// Exact id, else unique prefix (reference `RelayOperations._task`).
+fn select_task(store: &Store, selector: &str) -> Result<Task, OpsError> {
+    let tasks = rows::all_tasks(store.conn())?;
+    let mut matches: Vec<&Task> = tasks.iter().filter(|t| t.id == selector).collect();
+    if matches.is_empty() && !selector.is_empty() {
+        matches = tasks
+            .iter()
+            .filter(|t| t.id.starts_with(selector))
+            .collect();
+    }
+    match matches.as_slice() {
+        [one] => Ok((*one).clone()),
+        [] => Err(refused("task does not exist")),
+        _ => Err(refused("task ID is ambiguous")),
+    }
+}
+
+/// `relay message-send`: persist an addressed human message through the
+/// conversation bus without invoking an agent.
+pub fn send_message(root: &Path, request: &HumanMessage<'_>) -> Result<Message, OpsError> {
+    let Some(kind) = MessageType::parse(request.kind) else {
+        return Err(OpsError::Refused(format!(
+            "{} is not a valid MessageType",
+            pytext::repr_str(request.kind)
+        )));
+    };
+    let mut store = open(root)?;
+    let by = request.by;
+    if by.is_empty() || by.contains(':') || has_space(by) {
+        return Err(refused("by must be a bare human identity"));
+    }
+    if pytext::is_blank(request.content) {
+        return Err(refused("message content must not be empty"));
+    }
+    let config = load_config(root)?;
+    workspace(&store, root)?;
+    if request.room.is_some() {
+        return Err(OpsError::Unported {
+            what: "Room-addressed messages",
+            slice: "R6",
+        });
+    }
+    let task_id = match request.task {
+        Some(selector) => Some(select_task(&store, selector)?.id),
+        None => None,
+    };
+    if task_id.is_none() {
+        return Err(refused("message needs a Room or task"));
+    }
+    let mut message = Message {
+        task_id,
+        ..Message::new(&format!("human:{by}"), kind, request.content)
+    };
+    match request.recipient.strip_prefix('@') {
+        Some(role) => message.recipient_role = Some(role.to_owned()),
+        None => message.recipient = Some(request.recipient.to_owned()),
+    }
+    let resolver = role_resolver(&config);
+    let gate = policy_gate(&config);
+    ConversationBus::new(Some(&resolver), Some(&gate))
+        .send(&mut store, message, DEFAULT_MAX_THREAD_DEPTH)
+        .map_err(|err| match err {
+            BusError::Store(err) => OpsError::Store(err),
+            other => OpsError::Refused(other.to_string()),
+        })
+}

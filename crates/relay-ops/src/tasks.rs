@@ -8,14 +8,23 @@ use relay_api::{BuildReport, EdgeGap, ReviewView, StageRun, TaskRow, TaskView, T
 use relay_config::config::{AgentConfig, HarnessAgentConfig, RelayConfig};
 use relay_config::{ConfigError, WorkspaceLayout, load_config};
 use relay_domain::agent::{Agent, AgentRequest};
+use relay_domain::dump;
+use relay_domain::json::Json;
 use relay_domain::lifecycle::{TaskStateMachine, transitions};
-use relay_domain::records::{EventLogEntry, EventType, Task};
+use relay_domain::policy::{
+    CommunicationBudgets, CommunicationPolicy, DEFAULT_BUDGETS, PolicyEdge,
+};
+use relay_domain::records::{Approval, Artifact, EventLogEntry, EventType, EvidenceRecord, Task};
 use relay_domain::vocab::{AgentRole, ApprovalStatus, BackendType, ExecutionGrantKind, TaskState};
 use relay_engine::BuildError;
 use relay_engine::build::{
     BuildAgents, BuildOutcome, BuildPolicy, approve as approve_task, check_implementer,
+    interrupted_ids,
 };
+use relay_engine::bus::{PolicyGate, RoleResolver};
+use relay_engine::delivery::AgentFactory;
 use relay_engine::ledger::derive_position;
+use relay_engine::signals::SignalServices;
 use relay_store::records::insert_event;
 use relay_store::{Store, rows};
 use rusqlite::Connection;
@@ -37,7 +46,61 @@ impl From<BuildError> for OpsError {
     }
 }
 
-fn open_store(root: &Path) -> Result<Store, OpsError> {
+/// Config-backed role resolution (reference `role_resolver_from_config`).
+pub(crate) fn role_resolver(config: &RelayConfig) -> RoleResolver {
+    RoleResolver::new(
+        config.roles.clone(),
+        config.agents.iter().map(|(n, _)| n.clone()).collect(),
+    )
+}
+
+/// Frozen communication policy (reference `policy_from_config`).
+pub(crate) fn policy_gate(config: &RelayConfig) -> PolicyGate {
+    let communication = config.communication.as_ref();
+    let budgets = communication
+        .and_then(|c| c.budgets)
+        .map_or(DEFAULT_BUDGETS, |b| CommunicationBudgets {
+            max_agent_turns: b.max_agent_turns,
+            max_blocking_messages: b.max_blocking_messages,
+        });
+    let edges = communication.and_then(|c| c.edges.as_ref()).map(|edges| {
+        edges
+            .iter()
+            .map(|e| PolicyEdge {
+                sender: e.from,
+                recipient: e.to,
+                types: e.types.clone(),
+                blocking_allowed: e.blocking,
+            })
+            .collect()
+    });
+    PolicyGate {
+        policy: CommunicationPolicy { budgets, edges },
+    }
+}
+
+/// Builds configured agents for delivery, harness agents on an explicit
+/// READ_ONLY grant (reference `RegistryAgentFactory` + `_read_only_variant`).
+struct ConfigAgentFactory<'a> {
+    config: &'a RelayConfig,
+    env: &'a dyn Env,
+    root: &'a Path,
+}
+
+impl AgentFactory for ConfigAgentFactory<'_> {
+    fn build_read_only(&self, name: &str) -> Result<Box<dyn Agent>, String> {
+        let cfg = agent_config(self.config, name).map_err(|e| e.to_string())?;
+        let settings = resolve_settings(None, self.env, Some(cfg));
+        build_agent(name, &settings, &read_only(cfg, true), self.root).map_err(|e| e.to_string())
+    }
+
+    fn model_of(&self, name: &str) -> Result<Option<String>, String> {
+        let cfg = agent_config(self.config, name).map_err(|e| e.to_string())?;
+        Ok(resolve_settings(None, self.env, Some(cfg)).model)
+    }
+}
+
+pub(crate) fn open_store(root: &Path) -> Result<Store, OpsError> {
     let layout = WorkspaceLayout::new(root);
     if !layout.db_path.exists() {
         return Err(config_error(format!(
@@ -74,22 +137,12 @@ fn worktree_is_clean(root: &Path) -> bool {
         .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim().is_empty())
 }
 
-/// `datetime.isoformat(timespec="seconds")` of a stored timestamp.
-fn seconds(timestamp: &str) -> String {
-    match (timestamp.find('.'), timestamp.rfind('+')) {
-        (Some(dot), Some(plus)) if dot < plus => {
-            format!("{}{}", &timestamp[..dot], &timestamp[plus..])
-        }
-        _ => timestamp.to_owned(),
-    }
-}
-
 fn task_row(task: &Task) -> TaskRow {
     TaskRow {
         id: task.id.clone(),
         title: task.title.clone(),
         state: task.state.as_str().to_owned(),
-        created_at: seconds(&task.created_at),
+        created_at: dump::iso_seconds(&task.created_at),
     }
 }
 
@@ -106,9 +159,10 @@ fn parse_transition(entry: &EventLogEntry) -> Option<TransitionView> {
         return None;
     };
     Some(TransitionView {
-        from_state: from.trim().to_owned(),
-        to_state: to.trim().to_owned(),
+        from_state: relay_domain::pytext::strip(from).to_owned(),
+        to_state: relay_domain::pytext::strip(to).to_owned(),
         sequence: entry.sequence,
+        at: entry.created_at.clone(),
     })
 }
 
@@ -148,6 +202,103 @@ pub fn task_view(conn: &Connection, task: &Task) -> Result<TaskView, OpsError> {
         edges,
         pending_approval,
         is_terminal: machine.is_terminal(),
+    })
+}
+
+/// One task's full ledger (reference `TaskLedger`): everything is a stored
+/// record; nothing here mints evidence or moves the machine.
+#[derive(Debug, Clone)]
+pub struct TaskLedger {
+    pub task: Task,
+    pub view: TaskView,
+    pub transitions: Vec<TransitionView>,
+    pub evidence: Vec<EvidenceRecord>,
+    pub approvals: Vec<Approval>,
+    pub artifacts: Vec<Artifact>,
+}
+
+impl TaskLedger {
+    /// The `relay inspect --json` payload (reference `ledger_payload`).
+    pub fn payload(&self) -> Json {
+        let transition = |t: &TransitionView| {
+            Json::object(vec![
+                ("from", Json::str(&t.from_state)),
+                ("to", Json::str(&t.to_state)),
+                ("sequence", t.sequence.map_or(Json::Null, Json::int)),
+                ("at", Json::str(&t.at)),
+            ])
+        };
+        Json::object(vec![
+            ("task", dump::task(&self.task)),
+            (
+                "edges",
+                Json::Array(
+                    self.view
+                        .edges
+                        .iter()
+                        .map(|e| {
+                            Json::object(vec![
+                                ("to", Json::str(&e.to_state)),
+                                (
+                                    "missing",
+                                    Json::Array(e.missing.iter().map(Json::str).collect()),
+                                ),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                "last_transition",
+                self.view
+                    .last_transition
+                    .as_ref()
+                    .map_or(Json::Null, transition),
+            ),
+            (
+                "transitions",
+                Json::Array(self.transitions.iter().map(transition).collect()),
+            ),
+            (
+                "evidence",
+                Json::Array(self.evidence.iter().map(dump::evidence).collect()),
+            ),
+            (
+                "approvals",
+                Json::Array(self.approvals.iter().map(dump::approval).collect()),
+            ),
+            (
+                "artifacts",
+                Json::Array(self.artifacts.iter().map(dump::artifact).collect()),
+            ),
+        ])
+    }
+}
+
+/// `relay inspect <task>` (reference `build_task_ledger`).
+pub fn inspect(root: &Path, task_id: &str) -> Result<TaskLedger, OpsError> {
+    let store = open_store(root)?;
+    let conn = store.conn();
+    let task = resolve_task(conn, task_id)?;
+    let mut view = task_view(conn, &task)?;
+    // The reference composes the inspect view without approvals.
+    view.pending_approval = false;
+    let marker = format!("task:{}", task.id);
+    let transitions = rows::all_events(conn)?
+        .iter()
+        .filter(|e| e.references.contains(&marker))
+        .filter_map(parse_transition)
+        .collect();
+    Ok(TaskLedger {
+        view,
+        transitions,
+        evidence: rows::evidence_for_task(conn, &task.id, None)?,
+        approvals: rows::all_approvals(conn)?
+            .into_iter()
+            .filter(|a| a.task_id.as_deref() == Some(task.id.as_str()))
+            .collect(),
+        artifacts: rows::artifacts_for_task(conn, &task.id)?,
+        task,
     })
 }
 
@@ -195,7 +346,7 @@ struct PreparedAgents {
 }
 
 impl PreparedAgents {
-    fn borrow(&self) -> BuildAgents<'_> {
+    fn borrow<'a>(&'a self, signals: &'a SignalServices<'a>) -> BuildAgents<'a> {
         BuildAgents {
             implementer: self.implementer.as_ref(),
             planner: self.planner.as_ref(),
@@ -204,8 +355,27 @@ impl PreparedAgents {
             model: self.model.clone(),
             review_name: &self.review_name,
             review_model: self.review_model.clone(),
+            signals,
         }
     }
+}
+
+/// Run `body` with the communication seams built from CURRENT config, so a
+/// corrected relay.yaml is what `relay continue` retries against.
+fn with_signals<T>(
+    config: &RelayConfig,
+    env: &dyn Env,
+    root: &Path,
+    body: impl FnOnce(&SignalServices<'_>) -> T,
+) -> T {
+    let resolver = role_resolver(config);
+    let gate = policy_gate(config);
+    let factory = ConfigAgentFactory { config, env, root };
+    body(&SignalServices {
+        resolver: &resolver,
+        gate: &gate,
+        factory: &factory,
+    })
 }
 
 /// Implementer agent, its READ_ONLY planner twin, its config and resolved model.
@@ -263,7 +433,6 @@ fn policy(config: &RelayConfig) -> BuildPolicy {
         max_fix_loops: config
             .budget
             .map_or(3, |b| usize::try_from(b.max_fix_loops).unwrap_or(0)),
-        role_bindings: config.roles.clone(),
     }
 }
 
@@ -297,6 +466,7 @@ fn report(conn: &Connection, outcome: &BuildOutcome) -> Result<BuildReport, OpsE
             reason_code: r.reason_code.clone(),
         }),
         stop: outcome.stop.map(|s| s.as_str().to_owned()),
+        signal_escalation_id: outcome.signal_escalation_id.clone(),
         view: task_view(conn, &outcome.task)?,
     })
 }
@@ -387,19 +557,22 @@ pub fn build(
         task_id: Some(task.id.clone()),
         ..AgentRequest::new(prompt, AgentRole::Implementer)
     };
-    let outcome = runtime()?.block_on(relay_engine::build::run_build(
-        &mut store,
-        task,
-        &prepared.borrow(),
-        &request,
-        root,
-        &policy(&config),
-    ))?;
+    let runtime = runtime()?;
+    let outcome = with_signals(&config, env, root, |signals| {
+        runtime.block_on(relay_engine::build::run_build(
+            &mut store,
+            task,
+            &prepared.borrow(signals),
+            &request,
+            root,
+            &policy(&config),
+        ))
+    })?;
     report(store.conn(), &outcome)
 }
 
 /// Load a task by exact id or unique prefix (reference `_resolve_task`).
-fn resolve_task(conn: &Connection, task_id: &str) -> Result<Task, OpsError> {
+pub(crate) fn resolve_task(conn: &Connection, task_id: &str) -> Result<Task, OpsError> {
     if let Some(task) = rows::load_task(conn, task_id)? {
         return Ok(task);
     }
@@ -445,14 +618,7 @@ pub fn continue_build(
         )));
     }
     let position = derive_position(store.conn(), &task.id)?;
-    if (!position.in_flight_runs.is_empty() || !position.in_flight_tool_runs.is_empty()) && !settle
-    {
-        let ids: Vec<&str> = position
-            .in_flight_runs
-            .iter()
-            .map(|r| r.id.as_str())
-            .chain(position.in_flight_tool_runs.iter().map(|t| t.id.as_str()))
-            .collect();
+    if let Some(ids) = interrupted_ids(&position).filter(|_| !settle) {
         return Err(OpsError::Refused(format!(
             "task '{}' has interrupted build-owned/delivery runs ({}) — pass --settle-interrupted to mark them cancelled and resume",
             task.id,
@@ -492,14 +658,17 @@ pub fn continue_build(
         read_only_grant: false,
         grant_name: grant.as_str(),
     };
-    let outcome = runtime()?.block_on(relay_engine::build::continue_build(
-        &mut store,
-        task,
-        &prepared.borrow(),
-        root,
-        &policy(&config),
-        settle,
-    ))?;
+    let runtime = runtime()?;
+    let outcome = with_signals(&config, env, root, |signals| {
+        runtime.block_on(relay_engine::build::continue_build(
+            &mut store,
+            task,
+            &prepared.borrow(signals),
+            root,
+            &policy(&config),
+            settle,
+        ))
+    })?;
     report(store.conn(), &outcome)
 }
 

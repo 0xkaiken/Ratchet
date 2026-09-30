@@ -65,6 +65,8 @@ pub struct TransitionView {
     pub from_state: String,
     pub to_state: String,
     pub sequence: Option<i64>,
+    /// The transition event's stored ISO-8601 timestamp.
+    pub at: String,
 }
 
 /// A task's machine position (reference `TaskView`).
@@ -108,6 +110,8 @@ pub struct BuildReport {
     pub resumed_from: Option<String>,
     pub review: Option<ReviewView>,
     pub stop: Option<String>,
+    /// The escalation or signal diagnostic explaining a communication park.
+    pub signal_escalation_id: Option<String>,
     pub view: TaskView,
 }
 

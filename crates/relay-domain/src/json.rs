@@ -69,6 +69,50 @@ impl Json {
         out
     }
 
+    /// Python `json.dumps(value, indent=n)`: insertion order, `","` item
+    /// separators with newlines, `": "` key separators, ASCII-only.
+    pub fn python_indented(&self, indent: usize) -> String {
+        let mut out = String::new();
+        self.write_indented(&mut out, indent, 0);
+        out
+    }
+
+    fn write_indented(&self, out: &mut String, indent: usize, level: usize) {
+        let pad = |out: &mut String, level: usize| {
+            out.push('\n');
+            out.push_str(&" ".repeat(indent * level));
+        };
+        match self {
+            Json::Array(items) if !items.is_empty() => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    pad(out, level + 1);
+                    item.write_indented(out, indent, level + 1);
+                }
+                pad(out, level);
+                out.push(']');
+            }
+            Json::Object(pairs) if !pairs.is_empty() => {
+                out.push('{');
+                for (i, (key, value)) in pairs.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    pad(out, level + 1);
+                    write_str(out, key);
+                    out.push_str(": ");
+                    value.write_indented(out, indent, level + 1);
+                }
+                pad(out, level);
+                out.push('}');
+            }
+            other => other.write(out, false, ", ", ": "),
+        }
+    }
+
     fn write(&self, out: &mut String, sort: bool, item_sep: &str, key_sep: &str) {
         match self {
             Json::Null => out.push_str("null"),

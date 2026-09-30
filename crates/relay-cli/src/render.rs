@@ -4,6 +4,8 @@
 
 use anstyle::{AnsiColor, Style};
 use relay_api::AgentRow;
+use relay_domain::dump;
+use relay_domain::records::Run;
 
 pub const BOLD: Style = Style::new().bold();
 pub const GREEN: Style = AnsiColor::Green.on_default();
@@ -113,14 +115,25 @@ pub fn short_id(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
-/// Console width as rich determines it for non-interactive output:
-/// `COLUMNS` when set, else 80.
+/// Console width as rich determines it for non-interactive output. On
+/// Windows, stdout that is not a VT console (every pipe) puts rich in
+/// `legacy_windows` mode, which takes one column off — twice when both
+/// `COLUMNS` and `LINES` are set (rich `Console.size`).
 pub fn console_width() -> usize {
-    std::env::var("COLUMNS")
-        .ok()
-        .and_then(|c| c.trim().parse::<usize>().ok())
-        .filter(|w| *w >= 10)
-        .unwrap_or(80)
+    use std::io::IsTerminal;
+    let legacy = usize::from(cfg!(windows) && !std::io::stdout().is_terminal());
+    let digits = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|v| !v.is_empty() && v.chars().all(|ch| ch.is_ascii_digit()))
+            .and_then(|v| v.parse::<usize>().ok())
+    };
+    let width = match (digits("COLUMNS"), digits("LINES")) {
+        (Some(columns), Some(_)) => columns.saturating_sub(2 * legacy),
+        (Some(columns), None) => columns.saturating_sub(legacy),
+        (None, _) => 80 - legacy,
+    };
+    width.max(10)
 }
 
 /// Greedy word wrap; words longer than the width are folded.
@@ -346,6 +359,221 @@ pub fn build_result(report: &relay_api::BuildReport) -> Vec<String> {
     if let Some(stop) = &report.stop {
         out.push(styled(DIM, &format!("fix loop stopped: {stop}")));
     }
+    if let Some(id) = &report.signal_escalation_id {
+        out.push(styled(
+            DIM,
+            &format!(
+                "communication record: artifact {}... — inspect with `relay inspect {}...`; resume with `relay continue`",
+                short_id(id),
+                short_id(&task.id)
+            ),
+        ));
+    }
     out.push(final_state_line(&report.view));
     out
+}
+
+/// rich `markup.escape`: backslash-escape anything that reads as a tag.
+pub fn rich_escape(markup: &str) -> String {
+    let chars: Vec<char> = markup.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        // Leading backslashes run up to a potential tag.
+        let start = i;
+        while i < chars.len() && chars[i] == '\\' {
+            i += 1;
+        }
+        let backslashes = i - start;
+        let is_tag = i + 1 < chars.len()
+            && chars[i] == '['
+            && (chars[i + 1].is_ascii_lowercase() || matches!(chars[i + 1], '#' | '/' | '@'))
+            && chars[i + 1..]
+                .iter()
+                .position(|c| *c == ']' || *c == '[')
+                .is_some_and(|p| chars[i + 1 + p] == ']');
+        if is_tag {
+            let close = i + 1 + chars[i + 1..].iter().position(|c| *c == ']').unwrap_or(0);
+            out.push_str(&"\\".repeat(backslashes * 2));
+            out.push('\\');
+            out.extend(&chars[i..=close]);
+            i = close + 1;
+        } else {
+            out.extend(&chars[start..i]);
+            if i < chars.len() {
+                out.push(chars[i]);
+                i += 1;
+            }
+        }
+    }
+    if out.ends_with('\\') && !out.ends_with("\\\\") {
+        out.push('\\');
+    }
+    out
+}
+
+/// Reference `render.history_table`.
+pub fn history_table(runs: &[Run]) -> String {
+    let mut table = Table::new(
+        "Run history",
+        &["Run", "Agent", "Role", "Status", "Model", "Started"],
+    );
+    for run in runs {
+        table.row(vec![
+            short_id(&run.id).to_owned(),
+            run.agent.clone(),
+            run.role.as_str().to_owned(),
+            run.status.as_str().to_owned(),
+            run.model.clone().unwrap_or_else(|| "-".to_owned()),
+            dump::iso_seconds(&run.started_at),
+        ]);
+    }
+    table.render()
+}
+
+/// Reference `render.run_detail`.
+pub fn run_detail(detail: &relay_ops::RunDetail) -> Vec<String> {
+    let run = &detail.run;
+    let mut out = vec![
+        panel(run.status.as_str(), &format!("Run {}", run.id)),
+        format!(
+            "agent: {} | role: {} | model: {}",
+            run.agent,
+            run.role,
+            run.model.as_deref().unwrap_or("-")
+        ),
+        format!(
+            "started: {} | ended: {}",
+            run.started_at,
+            run.ended_at
+                .as_deref()
+                .map_or_else(|| "-".to_owned(), dump::str_ts)
+        ),
+    ];
+    if run.input_size.is_some() || run.output_size.is_some() {
+        let show = |v: Option<i64>| v.map_or_else(|| "None".to_owned(), |n| n.to_string());
+        out.push(format!(
+            "usage: in {} | out {}",
+            show(run.input_size),
+            show(run.output_size)
+        ));
+    }
+    for artifact in &detail.artifacts {
+        out.push(panel(
+            &format!("{} artifact", artifact.kind),
+            artifact.content.as_deref().unwrap_or_default(),
+        ));
+    }
+    for event in &detail.events {
+        out.push(styled(
+            DIM,
+            &format!(
+                "event #{}: {} - {}",
+                event.sequence.unwrap_or_default(),
+                event.kind,
+                event.content
+            ),
+        ));
+    }
+    out
+}
+
+/// Reference `render.inspect_task`.
+pub fn inspect_task(ledger: &relay_ops::TaskLedger) -> Vec<String> {
+    let task = &ledger.task;
+    let none = || styled(DIM, "  none recorded");
+    let mut out = vec![
+        panel(
+            &format!("Task {} — {}", task.id, task.state),
+            &one_line(&rich_escape(&task.title), 200),
+        ),
+        format!("created: {}", task.created_at),
+        styled(BOLD, "Transitions"),
+    ];
+    if ledger.transitions.is_empty() {
+        out.push(none());
+    }
+    for t in &ledger.transitions {
+        let seq = t.sequence.map(|s| format!("#{s} ")).unwrap_or_default();
+        out.push(styled(
+            DIM,
+            &format!(
+                "  {seq}{} -> {} ({})",
+                t.from_state,
+                t.to_state,
+                dump::iso_seconds(&t.at)
+            ),
+        ));
+    }
+    out.push(styled(BOLD, "Evidence"));
+    if ledger.evidence.is_empty() {
+        out.push(none());
+    }
+    for record in &ledger.evidence {
+        let links: Vec<&str> = [&record.run_id, &record.tool_run_id, &record.artifact_id]
+            .into_iter()
+            .filter_map(|r| r.as_deref().filter(|r| !r.is_empty()))
+            .map(short_id)
+            .collect();
+        let suffix = if links.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", links.join(", "))
+        };
+        out.push(format!(
+            "  {} by {}{suffix}",
+            record.kind, record.produced_by
+        ));
+    }
+    out.push(styled(BOLD, "Approvals"));
+    if ledger.approvals.is_empty() {
+        out.push(none());
+    }
+    for approval in &ledger.approvals {
+        let decided = approval
+            .decided_by
+            .as_deref()
+            .filter(|d| !d.is_empty())
+            .map(|d| format!(" by {d}"))
+            .unwrap_or_default();
+        out.push(format!(
+            "  {} {}{decided} — {}",
+            approval.status,
+            approval.action,
+            one_line(approval.reason.as_deref().unwrap_or_default(), 80)
+        ));
+    }
+    out.push(styled(BOLD, "Artifacts"));
+    if ledger.artifacts.is_empty() {
+        out.push(none());
+    }
+    for artifact in &ledger.artifacts {
+        out.push(format!(
+            "  {} {} ({})",
+            artifact.kind,
+            short_id(&artifact.id),
+            dump::iso_seconds(&artifact.created_at)
+        ));
+    }
+    for artifact in &ledger.artifacts {
+        out.push(panel(
+            &format!("{} {}", artifact.kind, short_id(&artifact.id)),
+            artifact.content.as_deref().unwrap_or_default(),
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rich_escape_matches_rich() {
+        assert_eq!(rich_escape("plain"), "plain");
+        assert_eq!(rich_escape("[bold]x"), "\\[bold]x");
+        assert_eq!(rich_escape("[1] and [] and [B]"), "[1] and [] and [B]");
+        assert_eq!(rich_escape("\\[x]"), "\\\\\\[x]");
+        assert_eq!(rich_escape("end\\"), "end\\\\");
+    }
 }

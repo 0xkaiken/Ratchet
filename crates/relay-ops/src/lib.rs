@@ -4,11 +4,15 @@
 
 pub mod agents;
 mod ask;
+mod messages;
+mod runs;
 mod tasks;
 mod workspace;
 
 pub use ask::ask;
-pub use tasks::{approve, build, continue_build};
+pub use messages::{HumanMessage, create_task, send_message};
+pub use runs::{RunDetail, history, run_detail};
+pub use tasks::{TaskLedger, approve, build, continue_build, inspect};
 pub use workspace::{init, status};
 
 use relay_config::ConfigError;

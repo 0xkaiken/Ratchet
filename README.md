@@ -19,12 +19,14 @@ oracle test suite passes identically against both implementations.
 
 ## Status
 
-R3 done: the native `relay` binary runs `init`, `status`, `ask`, `build`,
-`continue` and `approve` with parity against the reference (identical
-ledger, prompts, diffs, canonical review records, files and output), and
-ledgers move freely between the two implementations. Stage-signal routing
-inside builds arrives with R4, Room-bound work with R6. R4 (conversation
-bus) is next.
+R4 done: the native `relay` binary runs `init`, `status`, `ask`, `build`,
+`continue`, `approve`, `task-create`, `message-send`, `history` and
+`inspect` with parity against the reference (identical ledger, prompts,
+diffs, canonical records, files and output), and ledgers move freely
+between the two implementations. Builds route stage signals through the
+conversation bus: questions, challenges and proposals reach the bound role
+and resume the stage with the answer. Discussions arrive with R5 and
+Room-bound work with R6. R5 (protocols, `relay discuss`) is next.
 
 | Slice | Scope |
 | --- | --- |
@@ -32,7 +34,8 @@ bus) is next.
 | R1 ✅ | Ledger schema v9, config, discovery; `init`, `status` |
 | R2 ✅ | Harness runtime, API adapter; `ask` |
 | R3 ✅ | Build engine: lifecycle, verification, review contract, fix loop; `build`, `continue`, `approve` |
-| R4–R7 | Port the rest of the core, CLI and server (P0–P9 behavior) |
+| R4 ✅ | Conversation bus, delivery, policy, in-build stage signals; `task-create`, `message-send`, `history`, `inspect` |
+| R5–R7 | Port the rest of the core, CLI and server (P0–P9 behavior) |
 | R8 | Sidecar mode + Relay Desktop |
 | R9 | Cut-over, first signed release |
 

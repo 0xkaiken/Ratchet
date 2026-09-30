@@ -1,0 +1,224 @@
+//! Draft tasks, addressed human messages and the run history (SPEC §9, §20,
+//! §25; App. D.5–D.8): `task-create`, `message-send`, `history`.
+
+use std::path::PathBuf;
+
+use relay_e2e::scripts::codex_step;
+use relay_e2e::{Oracle, Slice, fake_harness_path, yaml_path};
+use serde_json::json;
+
+fn config(script: &std::path::Path) -> String {
+    let exe = yaml_path(&fake_harness_path());
+    let agent = |name: &str| {
+        format!(
+            "  {name}:\n    backend: harness\n    adapter: codex_cli\n    harness:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      timeout_seconds: 30\n",
+            script = yaml_path(script),
+        )
+    };
+    format!(
+        "agents:\n{}{}roles:\n  planner: pl\n",
+        agent("codex"),
+        agent("pl")
+    )
+}
+
+fn prepared(o: &mut Oracle) -> PathBuf {
+    let script = o.scratch("script.json");
+    let steps = json!({"steps": [codex_step("Hello there."), codex_step("Second answer.")]});
+    std::fs::write(&script, steps.to_string()).expect("write script");
+    o.write("relay.yaml", &config(&script));
+    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    script
+}
+
+#[test]
+fn task_create_and_refusals() {
+    let Some(mut o) = Oracle::start("task_create_and_refusals", Slice::R4) else {
+        return;
+    };
+    let early = o.relay(&["task-create", "Too early"]);
+    assert_eq!(early.exit_code, 1, "{early:?}");
+    assert!(early.stdout.contains("not initialized"), "{early:?}");
+
+    prepared(&mut o);
+    let created = o.relay_exact(&["task-create", "  Draft the greeting  "]);
+    assert_eq!(created.exit_code, 0, "{created:?}");
+    let task: serde_json::Value = serde_json::from_str(created.stdout.trim()).expect("task json");
+    assert_eq!(task["title"], "Draft the greeting");
+    assert_eq!(task["state"], "created");
+    assert!(task["workspace_id"].is_string());
+
+    let blank = o.relay(&["task-create", "   "]);
+    assert_eq!(blank.exit_code, 1, "{blank:?}");
+    let long = o.relay(&["task-create", &"x".repeat(201)]);
+    assert_eq!(long.exit_code, 1, "{long:?}");
+
+    let id = task["id"].as_str().expect("id").to_owned();
+    assert_eq!(o.relay(&["status"]).exit_code, 0);
+    assert_eq!(o.relay(&["inspect", &id[..8]]).exit_code, 0);
+    assert_eq!(o.relay_exact(&["inspect", &id, "--json"]).exit_code, 0);
+    let missing = o.relay(&["inspect", "ffffffff"]);
+    assert_eq!(missing.exit_code, 1, "{missing:?}");
+    o.finish();
+}
+
+#[test]
+fn message_send_matrix() {
+    let Some(mut o) = Oracle::start("message_send_matrix", Slice::R4) else {
+        return;
+    };
+    prepared(&mut o);
+    let created = o.relay_exact(&["task-create", "Coordinate"]);
+    let task: serde_json::Value = serde_json::from_str(created.stdout.trim()).expect("task json");
+    let id = task["id"].as_str().expect("id").to_owned();
+    let prefix = &id[..8];
+
+    let to_role = o.relay_exact(&[
+        "message-send",
+        "@planner",
+        "Please plan the greeting.",
+        "--by",
+        "utku",
+        "--task",
+        prefix,
+    ]);
+    assert_eq!(to_role.exit_code, 0, "{to_role:?}");
+    assert!(
+        to_role.stdout.contains("\"recipient\": \"pl\""),
+        "{to_role:?}"
+    );
+    let direct = o.relay_exact(&[
+        "message-send",
+        "codex",
+        "Is hello enough?",
+        "--by",
+        "utku",
+        "--task",
+        &id,
+        "--type",
+        "clarification_request",
+    ]);
+    assert_eq!(direct.exit_code, 0, "{direct:?}");
+    let human = o.relay_exact(&[
+        "message-send",
+        "human:bob",
+        "FYI",
+        "--by",
+        "utku",
+        "--task",
+        &id,
+    ]);
+    assert_eq!(human.exit_code, 0, "{human:?}");
+
+    let refusals: &[&[&str]] = &[
+        &[
+            "message-send",
+            "codex",
+            "x",
+            "--by",
+            "utku",
+            "--task",
+            &id,
+            "--type",
+            "system",
+        ],
+        &[
+            "message-send",
+            "codex",
+            "x",
+            "--by",
+            "utku",
+            "--task",
+            &id,
+            "--type",
+            "bogus",
+        ],
+        &[
+            "message-send",
+            "codex",
+            "x",
+            "--by",
+            "human:utku",
+            "--task",
+            &id,
+        ],
+        &["message-send", "codex", "x", "--by", "ut ku", "--task", &id],
+        &[
+            "message-send",
+            "codex",
+            "   ",
+            "--by",
+            "utku",
+            "--task",
+            &id,
+        ],
+        &["message-send", "codex", "x", "--by", "utku"],
+        &[
+            "message-send",
+            "codex",
+            "x",
+            "--by",
+            "utku",
+            "--task",
+            "zzzzzzzz",
+        ],
+        &[
+            "message-send",
+            "@nobody",
+            "x",
+            "--by",
+            "utku",
+            "--task",
+            &id,
+        ],
+        &["message-send", "@", "x", "--by", "utku", "--task", &id],
+        &[
+            "message-send",
+            "foo:bar",
+            "x",
+            "--by",
+            "utku",
+            "--task",
+            &id,
+        ],
+        &["message-send", "co dex", "x", "--by", "utku", "--task", &id],
+    ];
+    for args in refusals {
+        let step = o.relay(args);
+        assert_eq!(step.exit_code, 1, "{args:?}: {step:?}");
+        assert!(step.stdout.starts_with("ERROR"), "{args:?}: {step:?}");
+    }
+    assert_eq!(o.ledger().count("messages"), 3, "refusals persist nothing");
+    assert_eq!(o.ledger().count("runs"), 0, "no agent is invoked");
+    o.finish();
+}
+
+#[test]
+fn history_lists_and_details_runs() {
+    let Some(mut o) = Oracle::start("history_lists_and_details_runs", Slice::R4) else {
+        return;
+    };
+    let early = o.relay(&["history"]);
+    assert_eq!(early.exit_code, 1, "{early:?}");
+
+    prepared(&mut o);
+    let empty = o.relay_exact(&["history", "--json"]);
+    assert_eq!(empty.exit_code, 0, "{empty:?}");
+    assert_eq!(o.relay(&["ask", "codex", "Say hello"]).exit_code, 0);
+    assert_eq!(o.relay(&["ask", "codex", "Say it again"]).exit_code, 0);
+
+    assert_eq!(o.relay(&["history"]).exit_code, 0);
+    assert_eq!(o.relay(&["history", "--limit", "1"]).exit_code, 0);
+    let listed = o.relay_exact(&["history", "--json"]);
+    assert_eq!(listed.exit_code, 0, "{listed:?}");
+    let runs: serde_json::Value = serde_json::from_str(&listed.stdout).expect("runs json");
+    assert_eq!(runs.as_array().map(Vec::len), Some(2));
+
+    let run_id = runs[1]["id"].as_str().expect("id").to_owned();
+    let detail = o.relay(&["history", "--full", &run_id]);
+    assert_eq!(detail.exit_code, 0, "{detail:?}");
+    assert!(detail.stdout.contains("Hello there."), "{detail:?}");
+    let missing = o.relay(&["history", "--full", "nope"]);
+    assert_eq!(missing.exit_code, 1, "{missing:?}");
+    o.finish();
+}

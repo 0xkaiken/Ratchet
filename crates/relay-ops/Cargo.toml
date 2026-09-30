@@ -1,0 +1,19 @@
+[package]
+name = "relay-ops"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+relay-domain = { workspace = true }
+relay-store = { workspace = true }
+relay-config = { workspace = true }
+relay-harness = { workspace = true }
+relay-providers = { workspace = true }
+relay-engine = { workspace = true }
+relay-api = { workspace = true }
+
+[lints]
+workspace = true

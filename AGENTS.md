@@ -16,11 +16,14 @@ port matches it exactly, and new behavior waits until the parity gate.
 
 ## Porting a slice
 
-1. Write the slice's oracle tests in `e2e/` and get them green against the
-   reference (`RELAY_BIN` = reference entry point).
-2. Port the behavior into the owning crate.
-3. Done when the same tests are green against the Rust binary and the
-   parity diff of normalized artifacts is empty.
+1. Write the slice's oracle tests in `e2e/tests/`, declared with the
+   slice they belong to, and get them green with
+   `cargo xtask oracle --target reference`.
+2. Port the behavior into the owning crate, then bump
+   `relay_e2e::RUST_COMPLETED` to the slice.
+3. Done when `cargo xtask oracle --target rust` is green, `cargo xtask parity`
+   reports no differences, and `cargo xtask arch` and
+   `cargo clippy --workspace --all-targets -- -D warnings` pass.
 
 A reference bug found while porting: write an oracle test that pins the
 correct behavior, fix it in `utkuvibing/relay`, then bump `reference.toml`

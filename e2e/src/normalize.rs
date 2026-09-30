@@ -1,0 +1,169 @@
+//! Placeholder substitution that makes two runs comparable.
+//!
+//! Replaced: registered paths/literals, 32-hex ids (numbered by first
+//! appearance), 8-hex prefixes of already-seen ids, ISO-8601 timestamps.
+//! Everything else is compared verbatim.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use regex::Regex;
+use serde_json::Value;
+
+#[derive(Debug)]
+pub struct Normalizer {
+    literals: Vec<(String, String)>,
+    ids: HashMap<String, usize>,
+    id_re: Regex,
+    prefix_re: Regex,
+    ts_re: Regex,
+}
+
+impl Default for Normalizer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Normalizer {
+    pub fn new() -> Normalizer {
+        Normalizer {
+            literals: Vec::new(),
+            ids: HashMap::new(),
+            id_re: Regex::new(r"\b[0-9a-f]{32}\b").expect("id regex"),
+            prefix_re: Regex::new(r"\b[0-9a-f]{8}\b").expect("prefix regex"),
+            ts_re: Regex::new(
+                r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?",
+            )
+            .expect("timestamp regex"),
+        }
+    }
+
+    /// Register a filesystem path in every spelling it may appear in:
+    /// native, forward-slash, lower-case (Windows identity keys) and
+    /// JSON-escaped (paths inside JSON-encoded ledger columns).
+    pub fn path(&mut self, path: &Path, placeholder: &str) {
+        let native = path.to_string_lossy().into_owned();
+        let mut spellings = vec![
+            native.clone(),
+            native.replace('\\', "/"),
+            native.to_lowercase(),
+        ];
+        spellings.push(native.replace('\\', r"\\"));
+        spellings.push(native.to_lowercase().replace('\\', r"\\"));
+        for spelling in spellings {
+            self.literal(&spelling, placeholder);
+        }
+    }
+
+    /// Register one literal to replace. Longer literals win over their
+    /// prefixes regardless of registration order.
+    pub fn literal(&mut self, literal: &str, placeholder: &str) {
+        if literal.is_empty() || self.literals.iter().any(|(l, _)| l == literal) {
+            return;
+        }
+        self.literals
+            .push((literal.to_owned(), placeholder.to_owned()));
+        self.literals
+            .sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+    }
+
+    pub fn text(&mut self, input: &str) -> String {
+        let mut out = input.to_owned();
+        for (literal, placeholder) in &self.literals {
+            out = out.replace(literal.as_str(), placeholder);
+        }
+
+        let ids = &mut self.ids;
+        out = self
+            .id_re
+            .replace_all(&out, |caps: &regex::Captures<'_>| {
+                let next = ids.len() + 1;
+                let n = *ids.entry(caps[0].to_owned()).or_insert(next);
+                format!("<id:{n}>")
+            })
+            .into_owned();
+
+        out = self
+            .prefix_re
+            .replace_all(&out, |caps: &regex::Captures<'_>| {
+                let prefix = &caps[0];
+                let known = ids
+                    .iter()
+                    .filter(|(id, _)| id.starts_with(prefix))
+                    .map(|(_, n)| *n)
+                    .min();
+                match known {
+                    Some(n) => format!("<id:{n}:8>"),
+                    None => prefix.to_owned(),
+                }
+            })
+            .into_owned();
+
+        self.ts_re.replace_all(&out, "<ts>").into_owned()
+    }
+
+    /// Normalize every string (and object key) in a JSON value, depth-first
+    /// in document order.
+    pub fn value(&mut self, value: Value) -> Value {
+        match value {
+            Value::String(s) => Value::String(self.text(&s)),
+            Value::Array(items) => Value::Array(items.into_iter().map(|v| self.value(v)).collect()),
+            Value::Object(map) => Value::Object(
+                map.into_iter()
+                    .map(|(k, v)| (self.text(&k), self.value(v)))
+                    .collect(),
+            ),
+            other => other,
+        }
+    }
+}
+
+/// Layout-insensitive form of human output: drop box-drawing characters and
+/// collapse all whitespace, keeping content and its order.
+pub fn layout_free(text: &str) -> String {
+    let without_boxes: String = text
+        .chars()
+        .map(|c| {
+            if ('\u{2500}'..='\u{257F}').contains(&c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    without_boxes
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_numbered_by_first_appearance_and_prefixes_follow() {
+        let mut n = Normalizer::new();
+        let a = "0123456789abcdef0123456789abcdef";
+        let b = "fedcba9876543210fedcba9876543210";
+        assert_eq!(n.text(&format!("{b} {a} {b}")), "<id:1> <id:2> <id:1>");
+        assert_eq!(
+            n.text("run 01234567... | deadbeef"),
+            "run <id:2:8>... | deadbeef"
+        );
+    }
+
+    #[test]
+    fn longest_literal_wins() {
+        let mut n = Normalizer::new();
+        n.literal("/tmp/x", "<root>");
+        n.literal("/tmp/x/ws", "<workspace>");
+        assert_eq!(n.text("/tmp/x/ws/a /tmp/x/b"), "<workspace>/a <root>/b");
+    }
+
+    #[test]
+    fn layout_free_drops_boxes_and_whitespace() {
+        assert_eq!(layout_free("┏━━┓\n┃ a  b ┃\n"), "a b");
+    }
+}

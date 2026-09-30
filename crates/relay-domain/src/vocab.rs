@@ -1,0 +1,129 @@
+//! String-valued vocabularies shared with the reference implementation.
+//! Declaration order is significant: it is the order the reference lists
+//! allowed values in error messages.
+
+/// Declares a string enum with `ALL`, `as_str` and `parse`.
+macro_rules! string_enum {
+    ($(#[$meta:meta])* $name:ident { $($variant:ident = $value:literal),+ $(,)? }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub enum $name {
+            $($variant),+
+        }
+
+        impl $name {
+            pub const ALL: &'static [$name] = &[$($name::$variant),+];
+
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $($name::$variant => $value),+
+                }
+            }
+
+            pub fn parse(value: &str) -> Option<$name> {
+                match value {
+                    $($value => Some($name::$variant),)+
+                    _ => None,
+                }
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+    };
+}
+
+pub(crate) use string_enum;
+
+string_enum! {
+    /// Execution family of an agent (SPEC App. B.2).
+    BackendType { Api = "api", Harness = "harness" }
+}
+
+string_enum! {
+    /// Role vocabulary (SPEC §8).
+    AgentRole {
+        Planner = "planner",
+        Architect = "architect",
+        Implementer = "implementer",
+        Reviewer = "reviewer",
+        AdversarialReviewer = "adversarial_reviewer",
+        Critic = "critic",
+        Researcher = "researcher",
+        DomainExpert = "domain_expert",
+        RepositoryExpert = "repository_expert",
+        Moderator = "moderator",
+        Participant = "participant",
+    }
+}
+
+string_enum! {
+    /// Dangerous-capability grant tiers for a harness run (SPEC App. C.5).
+    ExecutionGrantKind {
+        ReadOnly = "read_only",
+        WorkspaceWrite = "workspace_write",
+        WorkspaceWriteNetwork = "workspace_write_network",
+    }
+}
+
+string_enum! {
+    /// Conversation-bus message types (SPEC §9, App. D.5).
+    MessageType {
+        Opinion = "opinion",
+        Challenge = "challenge",
+        Rebuttal = "rebuttal",
+        FinalPosition = "final_position",
+        Synthesis = "synthesis",
+        ReviewFinding = "review_finding",
+        ClarificationRequest = "clarification_request",
+        ClarificationResponse = "clarification_response",
+        Proposal = "proposal",
+        Note = "note",
+        System = "system",
+    }
+}
+
+impl MessageType {
+    /// Types that may carry `blocking: true` (reference `BLOCKING_CAPABLE_TYPES`).
+    pub fn is_blocking_capable(self) -> bool {
+        matches!(
+            self,
+            MessageType::ClarificationRequest
+                | MessageType::Challenge
+                | MessageType::Proposal
+                | MessageType::ReviewFinding
+        )
+    }
+}
+
+/// Workspace-local, case-insensitive Room name key: NFKC, then full Unicode
+/// case folding (Python `unicodedata.normalize("NFKC", name).casefold()`).
+pub fn room_name_key(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    let normalized: String = name.nfkc().collect();
+    caseless::default_case_fold_str(&normalized)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn room_name_key_folds_like_python_casefold() {
+        assert_eq!(room_name_key("Straße"), "strasse");
+        assert_eq!(room_name_key("ＡＢＣ"), "abc");
+        assert_eq!(room_name_key("İş"), "i\u{307}ş");
+    }
+
+    #[test]
+    fn enums_round_trip() {
+        for role in AgentRole::ALL {
+            assert_eq!(AgentRole::parse(role.as_str()), Some(*role));
+        }
+        assert_eq!(BackendType::parse("api"), Some(BackendType::Api));
+        assert_eq!(BackendType::parse("API"), None);
+    }
+}

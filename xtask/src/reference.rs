@@ -26,6 +26,8 @@ struct Reference {
 #[derive(Debug)]
 pub struct Installed {
     pub entry_point: PathBuf,
+    /// The pinned commit the checkout is at.
+    pub commit: String,
 }
 
 pub fn ensure() -> Result<Installed> {
@@ -88,7 +90,10 @@ pub fn ensure() -> Result<Installed> {
             entry_point.display()
         ));
     }
-    Ok(Installed { entry_point })
+    Ok(Installed {
+        entry_point,
+        commit: pin.commit,
+    })
 }
 
 fn read_pin() -> Result<Reference> {

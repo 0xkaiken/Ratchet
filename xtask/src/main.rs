@@ -4,8 +4,11 @@
 //! * `reference` — check out and install the pinned reference implementation.
 //! * `oracle --target reference|rust [-- <cargo test args>]` — run the oracle suite.
 //! * `parity` — diff the normalized oracle artifacts of both targets.
+//! * `gen-migrations [--check]` — regenerate the store's migration statements
+//!   from the reference (`--check` fails on drift).
 
 mod arch;
+mod gen_migrations;
 mod oracle;
 mod parity;
 mod reference;
@@ -28,9 +31,10 @@ fn main() -> ExitCode {
         }
         "oracle" => oracle::run(rest),
         "parity" => parity::run(),
+        "gen-migrations" => gen_migrations::run(rest),
         _ => {
             eprintln!(
-                "usage: cargo xtask <arch | reference | oracle --target reference|rust [-- <test args>] | parity>"
+                "usage: cargo xtask <arch | reference | oracle --target reference|rust [-- <test args>] | parity | gen-migrations [--check]>"
             );
             return ExitCode::from(2);
         }

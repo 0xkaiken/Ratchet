@@ -101,3 +101,45 @@ fn init_is_idempotent_and_keeps_config() {
     o.capture_files(&["relay.yaml", ".relay/profile.yaml"]);
     o.finish();
 }
+
+#[test]
+fn init_non_ascii_names() {
+    // Workspace name, identity key (Windows lower-cases it, and 'İ' lowers
+    // to two code points) and a branch name that PyYAML must escape.
+    let Some(mut o) = Oracle::start_in("init_non_ascii_names", Slice::R1, "İş Alanı") else {
+        return;
+    };
+    o.write(".git/HEAD", "ref: refs/heads/özellik/ş-1\n");
+    o.write("docs/AGENTS.md", "# agents\n");
+
+    let step = o.relay(&["init"]);
+    assert_eq!(step.exit_code, 0, "init failed: {step:?}");
+    let workspaces = o.ledger().rows("workspaces");
+    assert_eq!(workspaces[0]["name"], "İş Alanı");
+
+    o.capture_files(&[".relay/profile.yaml"]);
+    o.finish();
+}
+
+#[test]
+fn init_yaml_scalars_that_need_quoting() {
+    // Branch names PyYAML would otherwise read back as bool / number / null.
+    let Some(mut o) = Oracle::start("init_yaml_scalars_that_need_quoting", Slice::R1) else {
+        return;
+    };
+    o.write(".git/HEAD", "ref: refs/heads/1.0\n");
+    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    o.capture_files(&[".relay/profile.yaml"]);
+
+    for branch in ["yes", "null", "0x1F", "#hash", "- dash", "a: b"] {
+        o.write(".git/HEAD", &format!("ref: refs/heads/{branch}\n"));
+        assert_eq!(o.relay(&["init"]).exit_code, 0);
+        let profile = std::fs::read_to_string(o.workspace().join(".relay").join("profile.yaml"))
+            .expect("read profile");
+        o.attach(
+            &format!("profile for branch {branch:?}"),
+            serde_json::Value::String(profile),
+        );
+    }
+    o.finish();
+}

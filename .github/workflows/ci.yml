@@ -84,6 +84,13 @@ jobs:
       - name: Run oracle suite against the reference
         run: cargo xtask oracle --target reference
 
+      # The store's migration statements are generated from the pinned
+      # reference; fail when they drift (e.g. after a pin bump).
+      - name: Migrations match the reference
+        if: runner.os == 'Linux'
+        run: cargo xtask gen-migrations --check
+
+
       - name: Upload reference artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -112,6 +119,10 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      # Cross-implementation tests run the reference binary as well.
+      - name: Install uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
 
       - name: Download reference artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1

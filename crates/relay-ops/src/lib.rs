@@ -1,1 +1,40 @@
-//! The operations facade: one typed operation per user action. Every transport (CLI, server, desktop sidecar, MCP, TUI) goes through it. Wires the concrete adapter registry into the engine.
+//! The operations facade: one typed operation per user action. Every
+//! transport (CLI, server, desktop sidecar, MCP, TUI) goes through it.
+//! Wires the concrete adapter registry into the engine.
+
+mod workspace;
+
+pub use workspace::{init, status};
+
+use relay_config::ConfigError;
+use relay_store::StoreError;
+
+#[derive(Debug, thiserror::Error)]
+pub enum OpsError {
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error("{0}")]
+    Io(String),
+    /// Behavior whose slice has not been ported yet; never guessed at.
+    #[error("{what} is not ported to the native build yet (slice {slice})")]
+    Unported {
+        what: &'static str,
+        slice: &'static str,
+    },
+}
+
+/// Read-only view of the process environment (injectable for tests).
+pub trait Env {
+    fn var(&self, name: &str) -> Option<String>;
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ProcessEnv;
+
+impl Env for ProcessEnv {
+    fn var(&self, name: &str) -> Option<String> {
+        std::env::var(name).ok()
+    }
+}

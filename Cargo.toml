@@ -26,13 +26,22 @@ relay-server = { path = "crates/relay-server" }
 
 # External crates. Versions are pinned in Cargo.lock; add new ones here so
 # every crate shares one version.
+anstream = "1"
+anstyle = "1"
+caseless = "0.2"
 clap = { version = "4", features = ["derive"] }
 regex = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+thiserror = "2"
+time = "0.3"
 toml = "0.9"
+unicode-normalization = "0.1"
+uuid = { version = "1", features = ["v4"] }
+windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
+yaml-rust2 = "0.13"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

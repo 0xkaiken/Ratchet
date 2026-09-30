@@ -38,9 +38,9 @@ pub enum Slice {
     R8,
 }
 
-/// The slices the Rust build has completed. Bumped by each slice's PR;
-/// `None` means no slice yet (R0), so every oracle test is skipped on Rust.
-pub const RUST_COMPLETED: Option<Slice> = None;
+/// The last slice the Rust build has completed. Bumped by each slice's PR;
+/// oracle tests of later slices are skipped on the Rust target.
+pub const RUST_COMPLETED: Option<Slice> = Some(Slice::R1);
 
 /// How a step's stdout/stderr is compared.
 #[derive(Debug, Clone, Copy)]
@@ -64,6 +64,7 @@ pub struct Oracle {
     name: String,
     target: String,
     relay_bin: PathBuf,
+    reference_bin: Option<PathBuf>,
     _root: tempfile::TempDir,
     root: PathBuf,
     workspace: PathBuf,
@@ -79,6 +80,12 @@ impl Oracle {
     /// Start an oracle test, or return `None` (and print why) when the Rust
     /// target has not reached `slice` yet.
     pub fn start(name: &str, slice: Slice) -> Option<Oracle> {
+        Self::start_in(name, slice, "ws")
+    }
+
+    /// Like [`Oracle::start`], with a custom workspace directory name
+    /// (e.g. non-ASCII names).
+    pub fn start_in(name: &str, slice: Slice, workspace_dir: &str) -> Option<Oracle> {
         let relay_bin = PathBuf::from(
             std::env::var_os("RELAY_BIN")
                 .expect("RELAY_BIN is not set; run the suite through `cargo xtask oracle`"),
@@ -98,7 +105,7 @@ impl Oracle {
             })
             .expect("create oracle temp dir");
         let root = canonical(tmp.path());
-        let workspace = root.join("ws");
+        let workspace = root.join(workspace_dir);
         let home = root.join("home");
         for dir in [&workspace, &home, &root.join("tmp")] {
             std::fs::create_dir_all(dir).expect("create oracle dirs");
@@ -114,6 +121,7 @@ impl Oracle {
             name: name.to_owned(),
             target,
             relay_bin,
+            reference_bin: None,
             _root: tmp,
             env: BTreeMap::new(),
             steps: Vec::new(),
@@ -125,6 +133,22 @@ impl Oracle {
             root,
         };
         oracle.env = oracle.base_env();
+        Some(oracle)
+    }
+
+    /// Start a cross-implementation test: runs only on the Rust target and
+    /// needs `RELAY_REFERENCE_BIN` (set by `cargo xtask oracle --target rust`).
+    /// Cross tests assert directly and write no artifact.
+    pub fn cross(name: &str, slice: Slice) -> Option<Oracle> {
+        if std::env::var("RELAY_TARGET").as_deref() != Ok("rust") {
+            println!("oracle {name}: cross-implementation test, runs on the rust target only");
+            return None;
+        }
+        let reference = std::env::var_os("RELAY_REFERENCE_BIN").expect(
+            "RELAY_REFERENCE_BIN is not set; run through `cargo xtask oracle --target rust`",
+        );
+        let mut oracle = Self::start(name, slice)?;
+        oracle.reference_bin = Some(PathBuf::from(reference));
         Some(oracle)
     }
 
@@ -172,15 +196,29 @@ impl Oracle {
         self.relay_mode(args, OutputMode::Exact)
     }
 
+    /// Run `relay <args>` with the reference implementation (cross tests).
+    pub fn reference(&mut self, args: &[&str]) -> Step {
+        let bin = self
+            .reference_bin
+            .clone()
+            .expect("reference() is only available in Oracle::cross tests");
+        self.run_bin(&bin, args, OutputMode::Text)
+    }
+
     fn relay_mode(&mut self, args: &[&str], mode: OutputMode) -> Step {
-        let output = Command::new(&self.relay_bin)
+        let bin = self.relay_bin.clone();
+        self.run_bin(&bin, args, mode)
+    }
+
+    fn run_bin(&mut self, bin: &Path, args: &[&str], mode: OutputMode) -> Step {
+        let output = Command::new(bin)
             .args(args)
             .current_dir(&self.workspace)
             .env_clear()
             .envs(&self.env)
             .stdin(Stdio::null())
             .output()
-            .unwrap_or_else(|err| panic!("cannot run {}: {err}", self.relay_bin.display()));
+            .unwrap_or_else(|err| panic!("cannot run {}: {err}", bin.display()));
         let step = Step {
             exit_code: output.status.code().unwrap_or(-1),
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),

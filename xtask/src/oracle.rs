@@ -18,8 +18,11 @@ pub fn run(args: &[String]) -> Result<()> {
         _ => return Err("expected --target reference|rust".to_owned()),
     };
 
+    // The Rust target also gets the reference binary: cross-implementation
+    // tests (a ledger written by one, read by the other) need both.
+    let reference_bin = reference::ensure()?.entry_point;
     let relay_bin = match target {
-        "reference" => reference::ensure()?.entry_point,
+        "reference" => reference_bin.clone(),
         "rust" => build_rust()?,
         other => return Err(format!("unknown target '{other}'")),
     };
@@ -34,6 +37,7 @@ pub fn run(args: &[String]) -> Result<()> {
             .args(["test", "--package", "relay-e2e", "--"])
             .args(test_args)
             .env("RELAY_BIN", &relay_bin)
+            .env("RELAY_REFERENCE_BIN", &reference_bin)
             .env("RELAY_TARGET", target)
             .env("RELAY_ORACLE_OUT", &out_dir),
     )

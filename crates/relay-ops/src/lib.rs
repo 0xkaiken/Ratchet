@@ -2,8 +2,11 @@
 //! transport (CLI, server, desktop sidecar, MCP, TUI) goes through it.
 //! Wires the concrete adapter registry into the engine.
 
+pub mod agents;
+mod ask;
 mod workspace;
 
+pub use ask::ask;
 pub use workspace::{init, status};
 
 use relay_config::ConfigError;
@@ -17,6 +20,9 @@ pub enum OpsError {
     Store(#[from] StoreError),
     #[error("{0}")]
     Io(String),
+    /// No adapter is registered under the configured name.
+    #[error("{0}")]
+    UnknownAdapter(String),
     /// Behavior whose slice has not been ported yet; never guessed at.
     #[error("{what} is not ported to the native build yet (slice {slice})")]
     Unported {

@@ -119,7 +119,7 @@ Crate dependency direction (enforced by an architecture test, like the
 reference repo's `tests/test_architecture.py`):
 
 ```text
-relay-cli ────┐
+relay-cli ────┐   (relay-cli may also use relay-domain vocabularies)
 relay-server ─┴─► relay-ops ─┬─► relay-engine ─┬─► relay-harness ──┐
                              │                 ├─► relay-store ────┤
                              │                 └─► relay-config ───┼─► relay-domain
@@ -465,7 +465,7 @@ don't collide with the §27 `P` phases.
 | --- | --- | --- |
 | **R0** ✅ | Repo bootstrap (branch protection, `reference.toml`, feature-freeze notice in the reference repo), Cargo workspace, toolchain pin, lints, CI matrix (Win/macOS/Linux), architecture test, `e2e/` harness + fakes, oracle tests for `init`/`status`/`ask` written and green on the reference | suite runs against the pinned reference in CI; Rust `relay --version` builds on all targets |
 | **R1** ✅ | `relay-domain` + `relay-store` + `relay-config`: schema v9, migrations, triggers, config loading; `relay init`, `relay status` (for workspaces without tasks, discussions or a current Room; those panels arrive with R3, R5 and R6, and until then `status` refuses them with exit 2) | oracle `init`/`status` green on Rust; Python↔Rust ledger round-trip test |
-| **R2** | `relay-harness` process runtime + discovery + env policy + sanitization + the three adapters; `relay-providers` openai_compatible; `relay ask` | `ask` oracle incl. timeout/tree-kill/sanitization green; R2 first adds the claude_code and antigravity_cli ask oracles (R0 covers codex_cli only) |
+| **R2** ✅ | `relay-harness` process runtime (Job Object / process group tree kill) + discovery + env policy + sanitization + the three adapters; `relay-providers` openai_compatible (reqwest, rustls); `relay-engine` crash-safe `run_ask`; `relay ask` | 15 `ask` oracles green on Rust, parity empty; covers all three harness adapters, API failure mapping, config refusals, redaction, env allowlist and tree kill |
 | **R3** | State machine, evidence, permissions/grants, verification tool runs, review parsing (`relay.review.v1`), `relay build` single pass, `relay approve` | build PASS gated + direct oracles green |
 | **R4** | Fix packets, bounded fix loop, baselines, `relay continue`, `--settle-interrupted`, `history`/`inspect` | all build/continue oracles green |
 | **R5** | Bus, delivery, resolver, reply pairing, driver, policy/budgets, protocol runner, `relay discuss`, `task-create`, `message-send` | discussion + messaging oracles green |
@@ -519,6 +519,10 @@ a decision: fix the reference (oracle test first), or accept it here.
 | R1 | `init` / `status` with an invalid `relay.yaml` | uncaught `ConfigError`: rich traceback on stderr, exit 1 | `ERROR <same message>` on stdout, exit 1 | reference bug: fix it to print `ERROR`, then pin an oracle test |
 | R1 | YAML syntax error text in `ConfigError` | PyYAML's error text after `invalid YAML — ` | `yaml-rust2`'s error text | accepted: the prefix and exit code match, parser diagnostics can't |
 | R1 | long `profile.yaml` scalars | PyYAML folds plain/quoted scalars past column 80 | no folding | accepted until a real profile value reaches 80 columns; oracle would catch it |
+| R2 | model output containing rich markup (`[x]`, `[/x]`) in `ask` | rich interprets it: tags vanish, an unmatched closing tag crashes the command | printed verbatim | reference bug: escape markup in the reference's `ask_result`, then pin an oracle test |
+| R2 | a UTF-8 character split across two 64 KiB reads of harness output | decoded per chunk: two U+FFFD | decoded incrementally: the character | accepted (the native behavior is the correct one; outputs rarely hit it) |
+| R2 | CLI usage errors and `--help` text | typer/click wording | clap wording | accepted: exit code 2 matches; usage text is not a contract |
+| R2 | `ask` panel width on an interactive terminal | the terminal width | `COLUMNS`, else 80 | accepted until a terminal-size dependency is justified; content is unaffected |
 
 ## 13. Open decisions
 

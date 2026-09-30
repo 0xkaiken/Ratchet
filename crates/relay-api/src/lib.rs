@@ -40,3 +40,23 @@ pub enum StatusReport {
         agents: Vec<AgentRow>,
     },
 }
+
+/// A run as `ask` reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RunSummary {
+    pub id: String,
+    pub status: String,
+    pub input_size: Option<i64>,
+    pub output_size: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AskReport {
+    /// The configured agent name the user asked.
+    pub provider: String,
+    pub model: Option<String>,
+    pub run: RunSummary,
+    pub output: Option<String>,
+    /// Sanitized failure text; the run is recorded as failed.
+    pub error: Option<String>,
+}

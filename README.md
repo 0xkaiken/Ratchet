@@ -19,16 +19,20 @@ oracle test suite passes identically against both implementations.
 
 ## Status
 
-R1 done: the native `relay` binary runs `init` and `status` with parity
-against the reference (identical ledger, files and output), and ledgers
-move freely between the two implementations. `status` for workspaces with
-tasks, discussions or a current Room follows in R3–R6. R2 (`ask`) is next.
+R2 done: the native `relay` binary runs `init`, `status` and `ask` with
+parity against the reference (identical ledger, files and output), and
+ledgers move freely between the two implementations. `ask` covers the API
+family (OpenAI-compatible) and the three harness adapters (Codex CLI,
+Claude Code, Antigravity CLI) with the same process-tree containment,
+environment allowlist and redaction. `status` for workspaces with tasks,
+discussions or a current Room follows in R3–R6. R3 (`build`) is next.
 
 | Slice | Scope |
 | --- | --- |
 | R0 ✅ | Workspace, CI, oracle suite skeleton |
 | R1 ✅ | Ledger schema v9, config, discovery; `init`, `status` |
-| R2–R7 | Port the rest of the core, CLI and server (P0–P9 behavior) |
+| R2 ✅ | Harness runtime, API adapter; `ask` |
+| R3–R7 | Port the rest of the core, CLI and server (P0–P9 behavior) |
 | R8 | Sidecar mode + Relay Desktop |
 | R9 | Cut-over, first signed release |
 

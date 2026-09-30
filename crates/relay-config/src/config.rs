@@ -31,15 +31,9 @@ agents:\n\
 #[error("{0}")]
 pub struct ConfigError(pub String);
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct HarnessAgentConfig {
-    pub executable_path: Option<String>,
-    pub extra_args: Vec<String>,
-    pub timeout_seconds: f64,
-    pub grant: Option<ExecutionGrantKind>,
-    pub auth_probe: bool,
-    pub persist_session_ref: bool,
-}
+/// A harness agent's invocation profile; the type is shared with the harness
+/// runtime through `relay-domain`.
+pub use relay_domain::agent::HarnessOptions as HarnessAgentConfig;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentConfig {

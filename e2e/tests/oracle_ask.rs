@@ -322,3 +322,307 @@ fn process_alive(pid: u32) -> bool {
             .unwrap_or(false)
     }
 }
+
+/// A single harness agent named `agent` with the fake harness as its binary.
+fn harness_config(adapter: &str, script: &Path, grant: &str, model: Option<&str>) -> String {
+    let model_line = model
+        .map(|m| format!("    model: {m}\n"))
+        .unwrap_or_default();
+    format!(
+        "agents:\n  agent:\n    backend: harness\n    adapter: {adapter}\n{model_line}    harness:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: {grant}\n      timeout_seconds: 30\n",
+        exe = yaml_path(&fake_harness_path()),
+        script = yaml_path(script),
+    )
+}
+
+fn recorded_argv(record: &Value) -> Vec<String> {
+    record["argv"]
+        .as_array()
+        .expect("argv")
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
+}
+
+fn recorded_env_keys(record: &Value) -> Vec<String> {
+    record["env_keys"]
+        .as_array()
+        .expect("env_keys")
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn ask_harness_success_claude() {
+    let Some(mut o) = Oracle::start("ask_harness_success_claude", Slice::R2) else {
+        return;
+    };
+    let record = o.scratch("record.json");
+    let script = write_script(
+        &o,
+        json!({
+            "record": record,
+            "stdout": [r#"{"type":"result","subtype":"success","is_error":false,"result":"claude says: {{stdin}}","session_id":"0f8fad5b-d9cb-469f-a165-70867728950e","usage":{"input_tokens":12,"output_tokens":4}}"#],
+        }),
+    );
+    o.write(
+        "relay.yaml",
+        &harness_config("claude_code", &script, "read_only", None),
+    );
+    o.set_env("ANTHROPIC_API_KEY", "sk-ant-oracle-key");
+    o.set_env("CLAUDE_CODE_OAUTH_TOKEN", "oauth-oracle-token");
+    assert_eq!(o.relay(&["init"]).exit_code, 0);
+
+    let step = o.relay(&["ask", "agent", "hello claude", "--role", "reviewer"]);
+    assert_eq!(step.exit_code, 0, "{step:?}");
+    assert!(
+        step.stdout.contains("claude says: hello claude"),
+        "{step:?}"
+    );
+
+    let recorded = read_json(&record);
+    let argv = recorded_argv(&recorded);
+    for flag in [
+        "-p",
+        "--output-format",
+        "json",
+        "--safe-mode",
+        "--tools",
+        "Read,Grep,Glob",
+    ] {
+        assert!(argv.iter().any(|a| a == flag), "missing {flag}: {argv:?}");
+    }
+    let env_keys = recorded_env_keys(&recorded);
+    for forbidden in ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] {
+        assert!(
+            !env_keys.iter().any(|k| k == forbidden),
+            "{forbidden} leaked: {env_keys:?}"
+        );
+    }
+    o.attach("harness_record", recorded);
+
+    let runs = o.ledger().rows("runs");
+    assert_eq!(runs[0]["role"], "reviewer");
+    assert_eq!(
+        runs[0]["model"], "gpt-4o-mini",
+        "the default model applies to harness agents too"
+    );
+    assert_eq!(
+        runs[0]["external_session_ref"],
+        Value::Null,
+        "session refs persist only on opt-in"
+    );
+    o.finish();
+}
+
+#[test]
+fn ask_harness_claude_error_envelope() {
+    let Some(mut o) = Oracle::start("ask_harness_claude_error_envelope", Slice::R2) else {
+        return;
+    };
+    let script = write_script(
+        &o,
+        json!({ "stdout": [r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"quota exhausted for token sk-abcdefghijklmnop"}"#] }),
+    );
+    o.write(
+        "relay.yaml",
+        &harness_config("claude_code", &script, "read_only", Some("sonnet")),
+    );
+    assert_eq!(o.relay(&["init"]).exit_code, 0);
+
+    let step = o.relay(&["ask", "agent", "hello"]);
+    assert_eq!(step.exit_code, 1, "{step:?}");
+    assert!(step.stdout.contains("harness reported failure"), "{step:?}");
+    assert!(!step.stdout.contains("sk-abcdefghijklmnop"), "{step:?}");
+    o.finish();
+}
+
+#[test]
+fn ask_harness_success_antigravity() {
+    let Some(mut o) = Oracle::start("ask_harness_success_antigravity", Slice::R2) else {
+        return;
+    };
+    let record = o.scratch("record.json");
+    let script = write_script(
+        &o,
+        json!({
+            "record": record,
+            "stdout": [r#"{"status":"SUCCESS","response":"agy: {{stdin}}","conversation_id":"6ba7b810-9dad-11d1-80b4-00c04fd430c8","usage":{"input_tokens":3}}"#],
+        }),
+    );
+    o.write(
+        "relay.yaml",
+        &harness_config("antigravity_cli", &script, "read_only", Some("gemini")),
+    );
+    o.set_env("GOOGLE_GEMINI_BASE_URL", "https://example.invalid");
+    assert_eq!(o.relay(&["init"]).exit_code, 0);
+
+    let step = o.relay(&["ask", "agent", "plan it"]);
+    assert_eq!(step.exit_code, 0, "{step:?}");
+    assert!(step.stdout.contains("agy: plan it"), "{step:?}");
+    let recorded = read_json(&record);
+    let argv = recorded_argv(&recorded);
+    assert!(argv.windows(2).any(|w| w == ["--mode", "plan"]), "{argv:?}");
+    assert!(
+        argv.iter().any(|a| a == "--disable-slash-commands"),
+        "{argv:?}"
+    );
+    assert!(
+        !recorded_env_keys(&recorded)
+            .iter()
+            .any(|k| k == "GOOGLE_GEMINI_BASE_URL")
+    );
+    o.attach("harness_record", recorded);
+    o.finish();
+}
+
+#[test]
+fn ask_harness_antigravity_write_grant_refused() {
+    let Some(mut o) = Oracle::start("ask_harness_antigravity_write_grant_refused", Slice::R2)
+    else {
+        return;
+    };
+    let record = o.scratch("record.json");
+    let script = write_script(&o, json!({ "record": record, "stdout": [] }));
+    o.write(
+        "relay.yaml",
+        &harness_config("antigravity_cli", &script, "workspace_write", None),
+    );
+    assert_eq!(o.relay(&["init"]).exit_code, 0);
+
+    let step = o.relay(&["ask", "agent", "edit it"]);
+    assert_eq!(step.exit_code, 1, "{step:?}");
+    assert!(step.stdout.contains("WORKSPACE_WRITE"), "{step:?}");
+    assert!(
+        !record.exists(),
+        "an unsupported grant must refuse before any spawn"
+    );
+    assert_eq!(o.ledger().rows("runs")[0]["status"], "failed");
+    o.finish();
+}
+
+#[test]
+fn ask_harness_codex_turn_failed() {
+    let Some(mut o) = Oracle::start("ask_harness_codex_turn_failed", Slice::R2) else {
+        return;
+    };
+    let record = o.scratch("record.json");
+    let script = write_script(
+        &o,
+        json!({
+            "record": record,
+            "stdout": [
+                r#"{"type":"thread.started","thread_id":"t"}"#,
+                r#"{"type":"turn.failed","error":{"message":"model overloaded"}}"#,
+            ],
+        }),
+    );
+    o.write(
+        "relay.yaml",
+        &harness_config("codex", &script, "workspace_write", None),
+    );
+    assert_eq!(o.relay(&["init"]).exit_code, 0);
+
+    let step = o.relay(&["ask", "agent", "go"]);
+    assert_eq!(step.exit_code, 1, "{step:?}");
+    assert!(step.stdout.contains("model overloaded"), "{step:?}");
+    let argv = recorded_argv(&read_json(&record));
+    assert!(
+        argv.windows(2)
+            .any(|w| w == ["--sandbox", "workspace-write"]),
+        "{argv:?}"
+    );
+    assert!(
+        argv.windows(2).any(|w| w == ["--model", "gpt-4o-mini"]),
+        "{argv:?}"
+    );
+    o.finish();
+}
+
+#[test]
+fn ask_harness_executable_missing() {
+    let Some(mut o) = Oracle::start("ask_harness_executable_missing", Slice::R2) else {
+        return;
+    };
+    o.write(
+        "relay.yaml",
+        "agents:\n  agent:\n    backend: harness\n    adapter: codex_cli\n    harness:\n      executable_path: ./no-such-codex\n",
+    );
+    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    let step = o.relay(&["ask", "agent", "go"]);
+    assert_eq!(step.exit_code, 1, "{step:?}");
+    assert!(step.stdout.contains("no-such-codex"), "{step:?}");
+    assert_eq!(o.ledger().rows("runs")[0]["status"], "failed");
+    o.finish();
+}
+
+#[test]
+fn ask_config_refusals() {
+    let Some(mut o) = Oracle::start("ask_config_refusals", Slice::R2) else {
+        return;
+    };
+    // Not initialized yet.
+    let uninitialized = o.relay(&["ask", "gpt", "hi"]);
+    assert_eq!(uninitialized.exit_code, 1, "{uninitialized:?}");
+    assert!(
+        uninitialized.stdout.contains("not initialized"),
+        "{uninitialized:?}"
+    );
+
+    o.write(
+        "relay.yaml",
+        "agents:\n  mismatch:\n    backend: api\n    adapter: codex_cli\n  unknown:\n    backend: api\n    adapter: nope\n",
+    );
+    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    let mismatch = o.relay(&["ask", "mismatch", "hi"]);
+    assert_eq!(mismatch.exit_code, 1, "{mismatch:?}");
+    let unknown = o.relay(&["ask", "unknown", "hi"]);
+    assert_eq!(unknown.exit_code, 1, "{unknown:?}");
+    assert_eq!(
+        o.ledger().count("runs"),
+        0,
+        "refusals happen before any run exists"
+    );
+    o.finish();
+}
+
+#[test]
+fn ask_api_provider_failures() {
+    let Some(mut o) = Oracle::start("ask_api_provider_failures", Slice::R2) else {
+        return;
+    };
+    let server = FakeOpenAi::start(vec![
+        FakeResponse::error(401, r#"{"error":"bad key"}"#),
+        FakeResponse::error(429, r#"{"error":"slow down"}"#),
+        FakeResponse::error(200, "not json at all"),
+        FakeResponse::error(200, r#"{"choices":[]}"#),
+    ]);
+    o.placeholder(&server.port().to_string(), "<port>");
+    o.write("relay.yaml", &api_config(&server.base_url()));
+    o.set_env("OPENAI_API_KEY", TEST_KEY);
+    assert_eq!(o.relay(&["init"]).exit_code, 0);
+
+    for expected in [
+        "(401)",
+        "(429)",
+        "malformed provider response",
+        "no completion content",
+    ] {
+        let step = o.relay(&["ask", "gpt", "hi"]);
+        assert_eq!(step.exit_code, 1, "{step:?}");
+        assert!(
+            step.stdout.contains(expected),
+            "expected {expected}: {step:?}"
+        );
+    }
+    o.attach("openai_requests", server.finish());
+    let statuses: Vec<Value> = o
+        .ledger()
+        .rows("runs")
+        .iter()
+        .map(|r| r["status"].clone())
+        .collect();
+    assert_eq!(statuses, vec![json!("failed"); 4]);
+    o.finish();
+}

@@ -6,7 +6,10 @@
 //! the ledger contract shared with the reference implementation
 //! (SPEC App. E.5); change none of them without a schema migration.
 
+pub mod agent;
 pub mod ids;
+pub mod pyjson;
+pub mod records;
 pub mod timestamp;
 pub mod vocab;
 pub mod workspace;

@@ -1,0 +1,122 @@
+//! Crash-safe single-agent run (reference `relay/core/orchestrator.py::
+//! run_ask`, SPEC §5, §25, App. B.1). Persistence order is the contract:
+//!
+//! 1. **Tx 1, before provider I/O** — the `Run(RUNNING)` row, its
+//!    `run_input` artifact and `AGENT_RUN_STARTED` commit together, so the
+//!    prompt survives any crash, timeout or failure;
+//! 2. the provider call — nothing is persisted here;
+//! 3. **final Tx** — success writes `run_output` + `SUCCEEDED` +
+//!    `AGENT_RUN_FINISHED`; failure writes `FAILED` + `AGENT_RUN_FINISHED`
+//!    with the sanitized error and no output artifact.
+//!
+//! Family-blind (App. B.2): API and harness agents take this same path. A
+//! one-shot ask creates no Message and no Task (App. A.2/B.1).
+
+use relay_domain::Timestamp;
+use relay_domain::agent::{Agent, AgentError, AgentRequest, AgentResponse};
+use relay_domain::records::{Artifact, ArtifactKind, EventLogEntry, EventType, Run, RunStatus};
+use relay_store::records::{insert_artifact, insert_event, insert_run, update_run};
+use relay_store::{Store, StoreError};
+
+#[derive(Debug, Clone)]
+pub struct AskOutcome {
+    pub run: Run,
+    pub response: Option<AgentResponse>,
+    /// Sanitized, persisted failure text.
+    pub error: Option<String>,
+    pub cause: Option<AgentError>,
+}
+
+pub async fn run_ask(
+    store: &mut Store,
+    agent: &dyn Agent,
+    request: &AgentRequest,
+    model: Option<String>,
+    agent_name: Option<&str>,
+) -> Result<AskOutcome, StoreError> {
+    let mut run = Run::started(
+        agent_name.unwrap_or(agent.name()),
+        request.role,
+        model,
+        request.task_id.clone(),
+    );
+
+    store.transaction(|conn| {
+        insert_run(conn, &run)?;
+        let input = Artifact::for_run(ArtifactKind::RunInput, &run.id, &request.prompt);
+        insert_artifact(conn, &input)?;
+        insert_event(
+            conn,
+            &EventLogEntry::new(
+                EventType::AgentRunStarted,
+                format!("agent '{}' started", run.agent),
+                vec![format!("run:{}", run.id), format!("artifact:{}", input.id)],
+            ),
+        )?;
+        Ok(())
+    })?;
+
+    match agent.run(request).await {
+        Err(err) => {
+            let safe_error = err.message.clone();
+            run.status = RunStatus::Failed;
+            run.ended_at = Some(Timestamp::now().to_string());
+            store.transaction(|conn| {
+                update_run(conn, &run)?;
+                insert_event(
+                    conn,
+                    &EventLogEntry::new(
+                        EventType::AgentRunFinished,
+                        format!("agent '{}' failed: {safe_error}", run.agent),
+                        vec![format!("run:{}", run.id)],
+                    ),
+                )?;
+                Ok(())
+            })?;
+            Ok(AskOutcome {
+                run,
+                response: None,
+                error: Some(safe_error),
+                cause: Some(err),
+            })
+        }
+        Ok(response) => {
+            run.status = RunStatus::Succeeded;
+            let usage = response.usage.unwrap_or_default();
+            if response.usage.is_some() {
+                run.input_size = usage.input_tokens;
+                run.output_size = usage.output_tokens;
+                run.cost_usd = usage.cost_usd;
+            }
+            // App. C.6: harness observations land as nullable facts; an
+            // absent observation keeps the row in its pre-C.6 shape.
+            if let Some(observation) = &response.observation {
+                run.resolved_model = observation.resolved_model.clone();
+                run.adapter_version = observation.adapter_version.clone();
+                run.backend = observation.backend.clone();
+                run.external_session_ref = observation.external_session_ref.clone();
+            }
+            run.ended_at = Some(Timestamp::now().to_string());
+            store.transaction(|conn| {
+                update_run(conn, &run)?;
+                let output = Artifact::for_run(ArtifactKind::RunOutput, &run.id, &response.output);
+                insert_artifact(conn, &output)?;
+                insert_event(
+                    conn,
+                    &EventLogEntry::new(
+                        EventType::AgentRunFinished,
+                        format!("agent '{}' succeeded", run.agent),
+                        vec![format!("run:{}", run.id), format!("artifact:{}", output.id)],
+                    ),
+                )?;
+                Ok(())
+            })?;
+            Ok(AskOutcome {
+                run,
+                response: Some(response),
+                error: None,
+                cause: None,
+            })
+        }
+    }
+}

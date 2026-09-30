@@ -118,6 +118,54 @@ impl MessageType {
     }
 }
 
+string_enum! {
+    /// Task lifecycle states (SPEC §6).
+    TaskState {
+        Created = "created",
+        ContextReady = "context_ready",
+        PlanReady = "plan_ready",
+        Implementing = "implementing",
+        Implemented = "implemented",
+        Verifying = "verifying",
+        Reviewing = "reviewing",
+        ApprovalRequired = "approval_required",
+        Done = "done",
+    }
+}
+
+string_enum! {
+    /// Evidence kinds that gate transitions (SPEC §6, App. A.1).
+    EvidenceKind {
+        ContextCollected = "context_collected",
+        PlanProduced = "plan_produced",
+        ImplementationProduced = "implementation_produced",
+        TestsPassed = "tests_passed",
+        ReviewPassed = "review_passed",
+        ApprovalGranted = "approval_granted",
+        NoPendingApprovals = "no_pending_approvals",
+    }
+}
+
+string_enum! {
+    /// Tool-level actions (SPEC §17/§18).
+    Action {
+        ReadFiles = "read_files",
+        EditFiles = "edit_files",
+        RunTests = "run_tests",
+        InstallDependencies = "install_dependencies",
+        RunMigrations = "run_migrations",
+        GitCommit = "git_commit",
+        GitPush = "git_push",
+        CreatePr = "create_pr",
+        MergePr = "merge_pr",
+        DestructiveShell = "destructive_shell",
+    }
+}
+
+string_enum! {
+    ApprovalStatus { Pending = "pending", Approved = "approved", Rejected = "rejected" }
+}
+
 /// Workspace-local, case-insensitive Room name key: NFKC, then full Unicode
 /// case folding (Python `unicodedata.normalize("NFKC", name).casefold()`).
 pub fn room_name_key(name: &str) -> String {

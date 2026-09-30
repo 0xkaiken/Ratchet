@@ -99,18 +99,15 @@ pub fn status(root: &Path, env: &dyn Env) -> Result<StatusReport, OpsError> {
             slice: "R5",
         });
     }
-    if store.count(Table::Tasks)? > 0 {
-        return Err(OpsError::Unported {
-            what: "status of a workspace with tasks",
-            slice: "R3",
-        });
-    }
+    let (tasks, active) = crate::tasks::status_tasks(store.conn())?;
     Ok(StatusReport::Ready {
         workspace: WorkspaceSummary {
             id: workspace.id,
             name: workspace.name,
         },
         agents: agent_rows(&config, env),
+        tasks,
+        active: active.map(Box::new),
     })
 }
 

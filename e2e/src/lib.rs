@@ -40,7 +40,7 @@ pub enum Slice {
 
 /// The last slice the Rust build has completed. Bumped by each slice's PR;
 /// oracle tests of later slices are skipped on the Rust target.
-pub const RUST_COMPLETED: Option<Slice> = Some(Slice::R2);
+pub const RUST_COMPLETED: Option<Slice> = Some(Slice::R3);
 
 /// How a step's stdout/stderr is compared.
 #[derive(Debug, Clone, Copy)]
@@ -171,6 +171,36 @@ impl Oracle {
         std::fs::write(&path, content).expect("write workspace file");
     }
 
+    /// Run `git <args>` in the workspace (fixed identity, no host config).
+    pub fn git(&self, args: &[&str]) {
+        let status = Command::new("git")
+            .args([
+                "-c",
+                "user.name=oracle",
+                "-c",
+                "user.email=oracle@example.invalid",
+            ])
+            .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+            .args(args)
+            .current_dir(&self.workspace)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", self.root.join("gitconfig"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?} failed");
+    }
+
+    /// Initialize the workspace as a git repository and commit everything.
+    pub fn git_commit_all(&self, message: &str) {
+        if !self.workspace.join(".git").exists() {
+            self.git(&["init", "-q", "-b", "main"]);
+        }
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "--allow-empty", "-m", message]);
+    }
+
     /// Set an environment variable for all following `relay` invocations.
     pub fn set_env(&mut self, key: &str, value: impl Into<OsString>) {
         self.env.insert(key.to_owned(), value.into());
@@ -268,15 +298,19 @@ impl Oracle {
         // Normalization order is part of the contract: the ledger first (so
         // full ids are known before short id prefixes appear in output).
         let ledger = self.normalizer.value(ledger);
-        let listing = self
-            .normalizer
-            .value(json!(workspace_listing(&self.workspace)));
         let files = self.normalizer.value(Value::Object(files));
         let extra = self.normalizer.value(json!(self.extra));
         let steps: Vec<Value> = std::mem::take(&mut self.steps)
             .into_iter()
             .map(|step| self.normalize_step(step))
             .collect();
+        // Last, and sorted after normalization: raw names sort by content
+        // hashes, which would otherwise decide placeholder numbering.
+        let mut listing: Vec<String> = workspace_listing(&self.workspace)
+            .iter()
+            .map(|path| self.normalizer.text(path))
+            .collect();
+        listing.sort();
 
         let artifact = json!({
             "test": self.name,
@@ -298,6 +332,8 @@ impl Oracle {
     }
 
     fn normalize_step(&mut self, mut step: Value) -> Value {
+        let argv = std::mem::take(&mut step["argv"]);
+        step["argv"] = self.normalizer.value(argv);
         let text_mode = step["mode"] == "Text";
         for stream in ["stdout", "stderr"] {
             let raw = step[stream].as_str().unwrap_or_default().to_owned();
@@ -370,7 +406,10 @@ fn workspace_listing(workspace: &Path) -> Vec<String> {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
-                pending.push(path);
+                // Git internals (object ids embed commit times) are not Relay's output.
+                if entry.file_name() != ".git" {
+                    pending.push(path);
+                }
                 continue;
             }
             let relative = path
@@ -420,4 +459,13 @@ pub fn fake_harness() -> String {
 /// Quote a path for a single-quoted YAML scalar.
 pub fn yaml_path(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', "''"))
+}
+
+/// Lower-case hex SHA-256 of UTF-8 text.
+pub fn sha256_hex(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }

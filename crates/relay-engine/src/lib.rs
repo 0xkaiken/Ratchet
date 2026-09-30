@@ -3,5 +3,34 @@
 //! only through the `Agent` trait.
 
 pub mod ask;
+pub mod baseline;
+pub mod build;
+pub mod ledger;
 
 pub use ask::{AskOutcome, run_ask};
+
+use relay_store::StoreError;
+
+/// Why a build, continue or approve did not proceed.
+#[derive(Debug, thiserror::Error)]
+pub enum BuildError {
+    /// A typed refusal (reference `BuildRefusal`/`ContinueRefusal`); `code`
+    /// is the stable machine reason when the reference defines one.
+    #[error("{message}")]
+    Refusal {
+        code: Option<&'static str>,
+        message: String,
+    },
+    /// Records or behavior owned by a later rewrite slice.
+    #[error("{what} is not ported to the native build yet (slice {slice})")]
+    Unported {
+        what: &'static str,
+        slice: &'static str,
+    },
+    #[error("{0}")]
+    StateMachine(String),
+    #[error("{0}")]
+    Io(String),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}

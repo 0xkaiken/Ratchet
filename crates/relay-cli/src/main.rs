@@ -12,13 +12,13 @@ use relay_api::StatusReport;
 use relay_domain::vocab::AgentRole;
 use relay_ops::{OpsError, ProcessEnv};
 
-use crate::render::{BOLD, DIM, GREEN, RED, YELLOW, agent_table, panel, short_id, styled};
+use crate::render::{
+    BOLD, DIM, GREEN, RED, YELLOW, active_task_panel, agent_table, build_result, panel, short_id,
+    styled, task_table,
+};
 
 /// Slice that ports each not-yet-ported reference command.
 const COMMAND_SLICES: &[(&str, &str)] = &[
-    ("build", "R3"),
-    ("approve", "R3"),
-    ("continue", "R4"),
     ("history", "R4"),
     ("inspect", "R4"),
     ("discuss", "R5"),
@@ -73,6 +73,36 @@ fn cli() -> Command {
                         .help("Model override (CLI wins)."),
                 ),
         )
+        .subcommand(
+            Command::new("build")
+                .about("Implement a change via a configured harness agent; persist diff + evidence.")
+                .arg(Arg::new("prompt").required(true).help("What to implement, in quotes."))
+                .arg(Arg::new("agent").long("agent").help(
+                    "Configured harness agent to implement with (default: auto-select).",
+                ))
+                .arg(Arg::new("model").long("model").help("Model override (CLI wins).")),
+        )
+        .subcommand(
+            Command::new("continue")
+                .about("Resume a parked build from durable ledger state.")
+                .arg(Arg::new("task_id").help(
+                    "Task id (or unique prefix). Omitted: most recent non-done task.",
+                ))
+                .arg(
+                    Arg::new("settle_interrupted")
+                        .long("settle-interrupted")
+                        .action(clap::ArgAction::SetTrue)
+                        .help("Mark build-owned interrupted runs CANCELLED before resuming."),
+                ),
+        )
+        .subcommand(
+            Command::new("approve")
+                .about("Record the human approval that closes a task.")
+                .arg(Arg::new("task_id").required(true).help("The task awaiting completion approval."))
+                .arg(Arg::new("by").long("by").required(true).help(
+                    "Human identity recorded as provenance (human:<name>) - explicit, never inferred.",
+                )),
+        )
         .allow_external_subcommands(true)
 }
 
@@ -82,6 +112,9 @@ fn main() -> ExitCode {
         Some(("init", _)) => init(),
         Some(("status", _)) => status(),
         Some(("ask", args)) => ask(args),
+        Some(("build", args)) => build(args),
+        Some(("continue", args)) => continue_build(args),
+        Some(("approve", args)) => approve(args),
         Some((command, _)) => return unported(command),
         None => {
             eprintln!("usage: relay <COMMAND>");
@@ -138,9 +171,20 @@ fn status() -> Result<ExitCode, OpsError> {
                 styled(YELLOW, "not initialized - run 'relay init' first")
             );
         }
-        StatusReport::Ready { workspace, agents } => {
+        StatusReport::Ready {
+            workspace,
+            agents,
+            tasks,
+            active,
+        } => {
             anstream::println!("Relay status - {}", styled(BOLD, &workspace.name));
             anstream::println!("{}", agent_table(&agents));
+            if !tasks.is_empty() {
+                anstream::println!("{}", task_table(&tasks));
+            }
+            if let Some(view) = &active {
+                anstream::println!("{}", active_task_panel(view));
+            }
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -211,6 +255,53 @@ fn ask(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
                 short_id(&report.run.id),
                 report.run.status
             )
+        )
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+fn arg<'a>(args: &'a clap::ArgMatches, name: &str) -> Option<&'a str> {
+    args.get_one::<String>(name).map(String::as_str)
+}
+
+fn print_build(report: &relay_api::BuildReport) {
+    for line in build_result(report) {
+        anstream::println!("{line}");
+    }
+}
+
+fn build(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
+    let report = relay_ops::build(
+        &cwd()?,
+        &ProcessEnv,
+        arg(args, "prompt").unwrap_or_default(),
+        arg(args, "agent"),
+        arg(args, "model"),
+    )?;
+    print_build(&report);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn continue_build(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
+    let report = relay_ops::continue_build(
+        &cwd()?,
+        &ProcessEnv,
+        arg(args, "task_id"),
+        args.get_flag("settle_interrupted"),
+    )?;
+    print_build(&report);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn approve(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
+    let task_id = arg(args, "task_id").unwrap_or_default();
+    let by = arg(args, "by").unwrap_or_default();
+    relay_ops::approve(&cwd()?, task_id, by)?;
+    anstream::println!(
+        "{}",
+        styled(
+            GREEN,
+            &format!("task {task_id} approved by human:{by} - DONE")
         )
     );
     Ok(ExitCode::SUCCESS)

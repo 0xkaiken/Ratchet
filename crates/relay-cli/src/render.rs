@@ -178,3 +178,174 @@ pub fn panel(title: &str, body: &str) -> String {
     out.push(format!("╰{}╯", "─".repeat(width - 2)));
     out.join("\n")
 }
+
+/// Collapse whitespace and clamp (reference `render._one_line`).
+pub fn one_line(text: &str, width: usize) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let clamped: String = collapsed.chars().take(width).collect();
+    if collapsed.chars().count() > width {
+        format!("{clamped}...")
+    } else {
+        clamped
+    }
+}
+
+/// A rounded panel sized to its content (rich `Panel(expand=False)`).
+pub fn panel_fit(title: &str, body: &str) -> String {
+    let lines: Vec<&str> = body.split('\n').collect();
+    let content = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+    let title = format!(" {title} ");
+    let inner = content.max(title.chars().count());
+    let fill = inner + 2 - title.chars().count();
+    let left = fill / 2;
+    let mut out = vec![format!(
+        "╭{}{title}{}╮",
+        "─".repeat(left),
+        "─".repeat(fill - left)
+    )];
+    for line in lines {
+        let pad = inner - line.chars().count();
+        out.push(format!("│ {line}{} │", " ".repeat(pad)));
+    }
+    out.push(format!("╰{}╯", "─".repeat(inner + 2)));
+    out.join("\n")
+}
+
+/// Reference `render.task_table`.
+pub fn task_table(tasks: &[relay_api::TaskRow]) -> String {
+    let mut table = Table::new(
+        "Relay tasks (recent)",
+        &["Task", "Title", "State", "Created"],
+    );
+    for task in tasks {
+        table.row(vec![
+            short_id(&task.id).to_owned(),
+            one_line(&task.title, 48),
+            task.state.clone(),
+            task.created_at.clone(),
+        ]);
+    }
+    table.render()
+}
+
+/// Reference `render.active_task_panel`.
+pub fn active_task_panel(view: &relay_api::TaskView) -> String {
+    let task = &view.task;
+    let mut lines = vec![format!(
+        "{} · {}",
+        styled(BOLD, short_id(&task.id)),
+        one_line(&task.title, 60)
+    )];
+    lines.push(format!(
+        "state: {}{}",
+        task.state,
+        if view.is_terminal { " (terminal)" } else { "" }
+    ));
+    if let Some(t) = &view.last_transition {
+        let seq = t
+            .sequence
+            .map(|s| format!(" (event #{s})"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "last transition: {} -> {}{seq}",
+            t.from_state, t.to_state
+        ));
+    }
+    for edge in &view.edges {
+        if edge.missing.is_empty() {
+            lines.push(format!("  -> {}: ready", edge.to_state));
+        } else {
+            lines.push(format!(
+                "  -> {}: missing {}",
+                edge.to_state,
+                edge.missing.join(", ")
+            ));
+        }
+    }
+    if view.pending_approval {
+        lines.push(format!("next: relay approve {} --by <name>", task.id));
+    }
+    panel_fit("Active task", &lines.join("\n"))
+}
+
+/// Reference `render._final_state_line`.
+pub fn final_state_line(view: &relay_api::TaskView) -> String {
+    let note = format!("state: {}", view.task.state);
+    let line = if view.pending_approval {
+        format!("{note} | next: relay approve {} --by <name>", view.task.id)
+    } else if let Some(gap) = view.edges.iter().find(|e| !e.missing.is_empty()) {
+        format!("{note} | blocked: missing {}", gap.missing.join(", "))
+    } else {
+        note
+    };
+    styled(DIM, &line)
+}
+
+/// Reference `render.build_result`.
+pub fn build_result(report: &relay_api::BuildReport) -> Vec<String> {
+    let mut out = Vec::new();
+    let task = &report.view.task;
+    if let Some(run) = &report.run {
+        if let Some(error) = &run.error {
+            out.push(format!(
+                "{} {error}",
+                styled(RED, &format!("ERROR {} failed:", run.agent))
+            ));
+            out.push(final_state_line(&report.view));
+            return out;
+        }
+        let output = run
+            .output
+            .as_deref()
+            .filter(|o| !o.is_empty())
+            .unwrap_or("(empty response)");
+        out.push(panel(
+            &task.title.chars().take(60).collect::<String>(),
+            output,
+        ));
+        let diff_note = report
+            .diff_artifact_id
+            .as_deref()
+            .map_or("no workspace changes".to_owned(), |id| {
+                format!("diff artifact {}...", short_id(id))
+            });
+        let mut detail = format!(
+            "task {}... | run {}... | {} | {} observed harness events | {diff_note} | evidence recorded",
+            short_id(&task.id),
+            short_id(&run.run_id),
+            run.status,
+            report.observed_events
+        );
+        if report.attempts > 0 {
+            detail.push_str(&format!(" | attempts {}", report.attempts));
+            if report.prior_attempts > 0 {
+                detail.push_str(&format!(" ({} prior)", report.prior_attempts));
+            }
+        }
+        out.push(styled(DIM, &detail));
+    }
+    if let Some(state) = &report.resumed_from {
+        out.push(styled(DIM, &format!("resumed from {state}")));
+    }
+    if let Some(review) = &report.review {
+        let mut detail = format!("review {}", review.disposition);
+        if let Some(id) = &review.review_artifact_id {
+            detail.push_str(&format!(" | review artifact {}...", short_id(id)));
+        }
+        if let Some(id) = &review.fix_packet_artifact_id {
+            detail.push_str(&format!(" | fix packet {}...", short_id(id)));
+        }
+        if review.finding_count > 0 {
+            detail.push_str(&format!(" | {} finding(s)", review.finding_count));
+        }
+        if let Some(code) = &review.reason_code {
+            detail.push_str(&format!(" | reason {code}"));
+        }
+        out.push(styled(DIM, &detail));
+    }
+    if let Some(stop) = &report.stop {
+        out.push(styled(DIM, &format!("fix loop stopped: {stop}")));
+    }
+    out.push(final_state_line(&report.view));
+    out
+}

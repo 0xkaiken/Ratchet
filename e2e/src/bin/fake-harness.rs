@@ -1,4 +1,5 @@
-//! Scripted stand-in for a harness CLI (codex / claude / agy).
+//! Scripted stand-in for a harness CLI (codex / claude / agy), also usable
+//! as a verification command.
 //!
 //! Relay passes a harness child only an allow-listed environment, so the
 //! script travels through argv instead: tests put
@@ -9,40 +10,58 @@
 //! * `--help` → advertises `--disable-slash-commands` (antigravity preflight);
 //! * `login status` → prints `Logged in using ChatGPT`;
 //! * `--fake-grandchild <pidfile>` → writes its pid, then sleeps (tree-kill probe);
+//! * `--fake-check <file> <needle>` → verification stand-in: exit 0 when the
+//!   workspace file contains `needle`, else exit 1;
 //! * anything else → runs the script named by `--fake-script <path>`.
 //!
-//! Script (JSON):
+//! Script (JSON): one step, or `{"steps": [step, ...]}` consumed one per
+//! invocation (a `<script>.count` file next to the script keeps the cursor).
 //! ```json
 //! {
 //!   "record": "<path>",          // optional: write argv/stdin/env keys/cwd here
 //!   "stdout": ["line", "..."],   // "{{stdin}}" becomes the JSON-escaped stdin
 //!   "stderr": "text",
+//!   "write_files": {"rel/path": "content"},   // relative to the working dir
+//!   "delete_files": ["rel/path"],
 //!   "spawn_grandchild": "<pidfile>",
 //!   "sleep_ms": 0,
 //!   "exit_code": 0
 //! }
 //! ```
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
+use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::json;
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 #[serde(deny_unknown_fields)]
-struct Script {
+struct Step {
     record: Option<String>,
     #[serde(default)]
     stdout: Vec<String>,
     #[serde(default)]
     stderr: String,
+    #[serde(default)]
+    write_files: BTreeMap<String, String>,
+    #[serde(default)]
+    delete_files: Vec<String>,
     spawn_grandchild: Option<String>,
     #[serde(default)]
     sleep_ms: u64,
     #[serde(default)]
     exit_code: u8,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Script {
+    Steps { steps: Vec<Step> },
+    Single(Step),
 }
 
 fn main() -> ExitCode {
@@ -68,6 +87,16 @@ fn main() -> ExitCode {
             std::thread::sleep(Duration::from_secs(120));
             return ExitCode::SUCCESS;
         }
+        [flag, file, needle] if flag == "--fake-check" => {
+            let content = std::fs::read_to_string(file).unwrap_or_default();
+            return if content.contains(needle.as_str()) {
+                println!("check {file}: ok");
+                ExitCode::SUCCESS
+            } else {
+                println!("check {file}: missing {needle:?}");
+                ExitCode::from(1)
+            };
+        }
         _ => {}
     }
 
@@ -80,13 +109,31 @@ fn main() -> ExitCode {
         &std::fs::read_to_string(&script_path).expect("fake-harness: read script"),
     )
     .expect("fake-harness: parse script");
+    let step = match script {
+        Script::Single(step) => step,
+        Script::Steps { steps } => {
+            let cursor_path = format!("{script_path}.count");
+            let cursor: usize = std::fs::read_to_string(&cursor_path)
+                .ok()
+                .and_then(|c| c.trim().parse().ok())
+                .unwrap_or(0);
+            std::fs::write(&cursor_path, (cursor + 1).to_string()).expect("write cursor");
+            match steps.get(cursor) {
+                Some(step) => step.clone(),
+                None => {
+                    eprintln!("fake-harness: script exhausted at step {}", cursor + 1);
+                    return ExitCode::from(99);
+                }
+            }
+        }
+    };
 
     let mut stdin = String::new();
     std::io::stdin()
         .read_to_string(&mut stdin)
         .expect("fake-harness: read stdin");
 
-    if let Some(record) = &script.record {
+    if let Some(record) = &step.record {
         let mut env_keys: Vec<String> = std::env::vars_os()
             .map(|(k, _)| k.to_string_lossy().into_owned())
             .collect();
@@ -107,7 +154,18 @@ fn main() -> ExitCode {
         .expect("fake-harness: write record");
     }
 
-    if let Some(pidfile) = &script.spawn_grandchild {
+    for (relative, content) in &step.write_files {
+        let path = Path::new(relative);
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).expect("fake-harness: create dirs");
+        }
+        std::fs::write(path, content).expect("fake-harness: write file");
+    }
+    for relative in &step.delete_files {
+        let _ = std::fs::remove_file(relative);
+    }
+
+    if let Some(pidfile) = &step.spawn_grandchild {
         #[expect(
             clippy::zombie_processes,
             reason = "the grandchild must live until Relay kills the process tree"
@@ -121,7 +179,7 @@ fn main() -> ExitCode {
             .expect("fake-harness: spawn grandchild");
         // Give the grandchild time to write its pid before we can be killed.
         for _ in 0..200 {
-            if std::path::Path::new(pidfile).exists() {
+            if Path::new(pidfile).exists() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -131,15 +189,15 @@ fn main() -> ExitCode {
     let escaped_stdin = serde_json::to_string(&stdin).expect("escape stdin");
     let escaped_stdin = &escaped_stdin[1..escaped_stdin.len() - 1];
     let mut out = std::io::stdout().lock();
-    for line in &script.stdout {
+    for line in &step.stdout {
         writeln!(out, "{}", line.replace("{{stdin}}", escaped_stdin)).expect("write stdout");
     }
     out.flush().expect("flush stdout");
     drop(out);
-    if !script.stderr.is_empty() {
-        eprint!("{}", script.stderr);
+    if !step.stderr.is_empty() {
+        eprint!("{}", step.stderr);
     }
 
-    std::thread::sleep(Duration::from_millis(script.sleep_ms));
-    ExitCode::from(script.exit_code)
+    std::thread::sleep(Duration::from_millis(step.sleep_ms));
+    ExitCode::from(step.exit_code)
 }

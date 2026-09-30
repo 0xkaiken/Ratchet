@@ -1,6 +1,6 @@
 //! Run, Artifact and event-log records (SPEC §5, §15, App. B.1).
 
-use crate::vocab::{AgentRole, string_enum};
+use crate::vocab::{Action, AgentRole, ApprovalStatus, EvidenceKind, TaskState, string_enum};
 use crate::{Timestamp, new_id};
 
 string_enum! {
@@ -170,4 +170,106 @@ impl EventLogEntry {
             created_at: Timestamp::now().to_string(),
         }
     }
+}
+
+/// A bounded unit of work whose lifecycle Relay owns (SPEC §5/§6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    pub state: TaskState,
+    pub room_id: Option<String>,
+    pub workspace_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl Task {
+    pub fn created(title: &str) -> Task {
+        let now = Timestamp::now().to_string();
+        Task {
+            id: new_id(),
+            title: title.to_owned(),
+            state: TaskState::Created,
+            room_id: None,
+            workspace_id: None,
+            created_at: now.clone(),
+            updated_at: now,
+        }
+    }
+}
+
+/// Provenance-backed proof (App. A.1). Immutable once recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvidenceRecord {
+    pub id: String,
+    pub kind: EvidenceKind,
+    pub task_id: String,
+    pub run_id: Option<String>,
+    pub tool_run_id: Option<String>,
+    pub artifact_id: Option<String>,
+    pub produced_by: String,
+    pub created_at: String,
+}
+
+impl EvidenceRecord {
+    pub fn new(
+        kind: EvidenceKind,
+        task_id: &str,
+        produced_by: impl Into<String>,
+    ) -> EvidenceRecord {
+        EvidenceRecord {
+            id: new_id(),
+            kind,
+            task_id: task_id.to_owned(),
+            run_id: None,
+            tool_run_id: None,
+            artifact_id: None,
+            produced_by: produced_by.into(),
+            created_at: Timestamp::now().to_string(),
+        }
+    }
+
+    pub fn with_run(mut self, run_id: &str) -> Self {
+        self.run_id = Some(run_id.to_owned());
+        self
+    }
+
+    pub fn with_tool_run(mut self, tool_run_id: &str) -> Self {
+        self.tool_run_id = Some(tool_run_id.to_owned());
+        self
+    }
+
+    pub fn with_artifact(mut self, artifact_id: &str) -> Self {
+        self.artifact_id = Some(artifact_id.to_owned());
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Approval {
+    pub id: String,
+    pub action: Action,
+    pub requested_by: Option<String>,
+    pub reason: Option<String>,
+    pub status: ApprovalStatus,
+    pub decided_by: Option<String>,
+    pub decided_at: Option<String>,
+    pub task_id: Option<String>,
+    pub created_at: String,
+}
+
+/// One tool execution. `arguments_json` is the reference's Python
+/// `json.dumps(dict)` text (insertion order, `", "`/`": "` separators).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolRun {
+    pub id: String,
+    pub parent_run_id: Option<String>,
+    pub tool: String,
+    pub arguments_json: String,
+    pub status: RunStatus,
+    pub result_ref: Option<String>,
+    pub error: Option<String>,
+    pub started_at: String,
+    pub ended_at: Option<String>,
 }

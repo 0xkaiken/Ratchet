@@ -19,14 +19,29 @@ oracle test suite passes identically against both implementations.
 
 ## Status
 
-Planning done, implementation not started (slice R0 next).
+R0 done: workspace, CI and oracle suite are in place, and the suite is
+green against the reference. The native `relay` binary does not port any
+command yet (R1 next).
 
 | Slice | Scope |
 | --- | --- |
-| R0 | Workspace, CI, oracle suite skeleton |
+| R0 ✅ | Workspace, CI, oracle suite skeleton |
 | R1–R7 | Port the core, CLI and server to Rust (P0–P9 behavior) |
 | R8 | Sidecar mode + Relay Desktop |
 | R9 | Cut-over, first signed release |
+
+## Development
+
+Requires the Rust toolchain from `rust-toolchain.toml` (rustup installs it)
+and [uv](https://docs.astral.sh/uv/) for the reference implementation.
+
+```bash
+cargo clippy --workspace --all-targets -- -D warnings
+cargo xtask arch                          # crate dependency directions
+cargo xtask oracle --target reference     # oracle suite vs. the pinned Python reference
+cargo xtask oracle --target rust          # oracle suite vs. the native build
+cargo xtask parity                        # the two artifact trees must match
+```
 
 ## Documents
 

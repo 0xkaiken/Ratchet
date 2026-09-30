@@ -1,0 +1,385 @@
+//! Oracle suite harness.
+//!
+//! Every oracle test drives a `relay` executable through its public surface
+//! only (argv, stdout/stderr, exit code, files, the SQLite ledger), then
+//! writes one normalized JSON artifact to `$RELAY_ORACLE_OUT/<test>.json`.
+//! `cargo xtask parity` requires the reference and Rust artifacts of each
+//! test to be identical.
+//!
+//! Environment (set by `cargo xtask oracle`):
+//! * `RELAY_BIN` — the executable under test (required);
+//! * `RELAY_TARGET` — `reference` or `rust`;
+//! * `RELAY_ORACLE_OUT` — artifact directory (optional).
+
+pub mod fake_openai;
+pub mod ledger;
+pub mod normalize;
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+
+use crate::normalize::Normalizer;
+
+/// Rewrite slices, in order. A test declares the slice at which the Rust
+/// build must pass it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Slice {
+    R1,
+    R2,
+    R3,
+    R4,
+    R5,
+    R6,
+    R7,
+    R8,
+}
+
+/// The slices the Rust build has completed. Bumped by each slice's PR;
+/// `None` means no slice yet (R0), so every oracle test is skipped on Rust.
+pub const RUST_COMPLETED: Option<Slice> = None;
+
+/// How a step's stdout/stderr is compared.
+#[derive(Debug, Clone, Copy)]
+pub enum OutputMode {
+    /// Human-readable output: box-drawing characters dropped and whitespace
+    /// collapsed, so layout may differ while content and order may not.
+    Text,
+    /// Machine output: compared after placeholder substitution only.
+    Exact,
+}
+
+#[derive(Debug)]
+pub struct Step {
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+#[derive(Debug)]
+pub struct Oracle {
+    name: String,
+    target: String,
+    relay_bin: PathBuf,
+    _root: tempfile::TempDir,
+    root: PathBuf,
+    workspace: PathBuf,
+    home: PathBuf,
+    env: BTreeMap<String, OsString>,
+    steps: Vec<Value>,
+    extra: BTreeMap<String, Value>,
+    captured_files: Vec<String>,
+    normalizer: Normalizer,
+}
+
+impl Oracle {
+    /// Start an oracle test, or return `None` (and print why) when the Rust
+    /// target has not reached `slice` yet.
+    pub fn start(name: &str, slice: Slice) -> Option<Oracle> {
+        let relay_bin = PathBuf::from(
+            std::env::var_os("RELAY_BIN")
+                .expect("RELAY_BIN is not set; run the suite through `cargo xtask oracle`"),
+        );
+        let target = std::env::var("RELAY_TARGET").unwrap_or_else(|_| "reference".to_owned());
+        if target == "rust" && RUST_COMPLETED.is_none_or(|done| slice > done) {
+            println!("oracle {name}: skipped on rust until slice {slice:?}");
+            return None;
+        }
+
+        let tmp = tempfile::Builder::new()
+            .prefix("oracle-")
+            .tempdir_in({
+                let tmp = target_dir().join("tmp");
+                std::fs::create_dir_all(&tmp).expect("create target tmp");
+                tmp
+            })
+            .expect("create oracle temp dir");
+        let root = canonical(tmp.path());
+        let workspace = root.join("ws");
+        let home = root.join("home");
+        for dir in [&workspace, &home, &root.join("tmp")] {
+            std::fs::create_dir_all(dir).expect("create oracle dirs");
+        }
+
+        let mut normalizer = Normalizer::new();
+        normalizer.path(&workspace, "<workspace>");
+        normalizer.path(&home, "<home>");
+        normalizer.path(&root, "<root>");
+        normalizer.path(&fake_harness_path(), "<fake-harness>");
+
+        let mut oracle = Oracle {
+            name: name.to_owned(),
+            target,
+            relay_bin,
+            _root: tmp,
+            env: BTreeMap::new(),
+            steps: Vec::new(),
+            extra: BTreeMap::new(),
+            captured_files: Vec::new(),
+            normalizer,
+            workspace,
+            home,
+            root,
+        };
+        oracle.env = oracle.base_env();
+        Some(oracle)
+    }
+
+    /// The workspace directory every command runs in.
+    pub fn workspace(&self) -> &Path {
+        &self.workspace
+    }
+
+    /// A scratch directory outside the workspace (scripts, records, pid files).
+    pub fn scratch(&self, name: &str) -> PathBuf {
+        self.root.join(name)
+    }
+
+    /// Write a file relative to the workspace, creating parent directories.
+    pub fn write(&self, relative: &str, content: &str) {
+        let path = self.workspace.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create parent dir");
+        }
+        std::fs::write(&path, content).expect("write workspace file");
+    }
+
+    /// Set an environment variable for all following `relay` invocations.
+    pub fn set_env(&mut self, key: &str, value: impl Into<OsString>) {
+        self.env.insert(key.to_owned(), value.into());
+    }
+
+    pub fn remove_env(&mut self, key: &str) {
+        self.env.remove(key);
+    }
+
+    /// Register a literal that varies between runs (e.g. a server port) so
+    /// artifacts stay comparable.
+    pub fn placeholder(&mut self, literal: &str, placeholder: &str) {
+        self.normalizer.literal(literal, placeholder);
+    }
+
+    /// Run `relay <args>` in the workspace; human-readable output.
+    pub fn relay(&mut self, args: &[&str]) -> Step {
+        self.relay_mode(args, OutputMode::Text)
+    }
+
+    /// Run `relay <args>` whose stdout is machine output (JSON).
+    pub fn relay_exact(&mut self, args: &[&str]) -> Step {
+        self.relay_mode(args, OutputMode::Exact)
+    }
+
+    fn relay_mode(&mut self, args: &[&str], mode: OutputMode) -> Step {
+        let output = Command::new(&self.relay_bin)
+            .args(args)
+            .current_dir(&self.workspace)
+            .env_clear()
+            .envs(&self.env)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap_or_else(|err| panic!("cannot run {}: {err}", self.relay_bin.display()));
+        let step = Step {
+            exit_code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        };
+        self.steps.push(json!({
+            "argv": args,
+            "exit_code": step.exit_code,
+            "mode": format!("{mode:?}"),
+            "stdout": step.stdout,
+            "stderr": step.stderr,
+        }));
+        step
+    }
+
+    /// Include these workspace files (relative paths) in the artifact.
+    pub fn capture_files(&mut self, relative: &[&str]) {
+        self.captured_files
+            .extend(relative.iter().map(|s| (*s).to_owned()));
+    }
+
+    /// Attach extra observed data (fake server requests, harness records).
+    pub fn attach(&mut self, key: &str, value: Value) {
+        self.extra.insert(key.to_owned(), value);
+    }
+
+    /// Read-only view of the workspace ledger.
+    pub fn ledger(&self) -> ledger::Ledger {
+        ledger::Ledger::open(&self.workspace.join(".relay").join("relay.sqlite3"))
+    }
+
+    /// Normalize everything observed and write the artifact.
+    pub fn finish(mut self) {
+        let ledger_path = self.workspace.join(".relay").join("relay.sqlite3");
+        let ledger = if ledger_path.exists() {
+            ledger::Ledger::open(&ledger_path).dump()
+        } else {
+            Value::Null
+        };
+
+        let mut files = serde_json::Map::new();
+        for relative in &self.captured_files {
+            let content = std::fs::read_to_string(self.workspace.join(relative)).ok();
+            files.insert(relative.clone(), content.map_or(Value::Null, Value::String));
+        }
+
+        // Normalization order is part of the contract: the ledger first (so
+        // full ids are known before short id prefixes appear in output).
+        let ledger = self.normalizer.value(ledger);
+        let listing = self
+            .normalizer
+            .value(json!(workspace_listing(&self.workspace)));
+        let files = self.normalizer.value(Value::Object(files));
+        let extra = self.normalizer.value(json!(self.extra));
+        let steps: Vec<Value> = std::mem::take(&mut self.steps)
+            .into_iter()
+            .map(|step| self.normalize_step(step))
+            .collect();
+
+        let artifact = json!({
+            "test": self.name,
+            "target": self.target,
+            "steps": steps,
+            "workspace_listing": listing,
+            "files": files,
+            "ledger": ledger,
+            "observed": extra,
+        });
+
+        if let Some(out) = std::env::var_os("RELAY_ORACLE_OUT") {
+            let out = PathBuf::from(out);
+            std::fs::create_dir_all(&out).expect("create oracle out dir");
+            let text = serde_json::to_string_pretty(&artifact).expect("serialize artifact");
+            std::fs::write(out.join(format!("{}.json", self.name)), text + "\n")
+                .expect("write oracle artifact");
+        }
+    }
+
+    fn normalize_step(&mut self, mut step: Value) -> Value {
+        let text_mode = step["mode"] == "Text";
+        for stream in ["stdout", "stderr"] {
+            let raw = step[stream].as_str().unwrap_or_default().to_owned();
+            let mut normalized = self.normalizer.text(&raw);
+            if text_mode {
+                normalized = normalize::layout_free(&normalized);
+            }
+            step[stream] = Value::String(normalized);
+        }
+        step
+    }
+
+    fn base_env(&self) -> BTreeMap<String, OsString> {
+        let mut env = BTreeMap::new();
+        // OS floor needed to start processes at all; everything else is
+        // explicit so the host environment cannot leak into results.
+        for key in [
+            "PATH",
+            "PATHEXT",
+            "COMSPEC",
+            "SYSTEMROOT",
+            "SYSTEMDRIVE",
+            "WINDIR",
+        ] {
+            if let Some(value) = std::env::var_os(key) {
+                env.insert(key.to_owned(), value);
+            }
+        }
+        let tmp = self.root.join("tmp");
+        env.insert("TEMP".to_owned(), tmp.clone().into());
+        env.insert("TMP".to_owned(), tmp.clone().into());
+        env.insert("TMPDIR".to_owned(), tmp.into());
+        env.insert("HOME".to_owned(), self.home.clone().into());
+        env.insert("USERPROFILE".to_owned(), self.home.clone().into());
+        env.insert(
+            "APPDATA".to_owned(),
+            self.home.join("AppData").join("Roaming").into(),
+        );
+        env.insert(
+            "LOCALAPPDATA".to_owned(),
+            self.home.join("AppData").join("Local").into(),
+        );
+        // Terminal facts a user's shell would provide: a wide UTF-8 console.
+        env.insert("COLUMNS".to_owned(), "200".into());
+        env.insert("LANG".to_owned(), "C.UTF-8".into());
+        env.insert("PYTHONIOENCODING".to_owned(), "utf-8".into());
+        env
+    }
+}
+
+/// Absolute, symlink-free path without the Windows verbatim prefix.
+pub fn canonical(path: &Path) -> PathBuf {
+    let canonical = std::fs::canonicalize(path).expect("canonicalize path");
+    let text = canonical.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(stripped) => PathBuf::from(stripped),
+        None => canonical,
+    }
+}
+
+/// Sorted relative paths of every file under the workspace, minus SQLite
+/// side files (journal mode is not observable behavior).
+fn workspace_listing(workspace: &Path) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut pending = vec![workspace.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let relative = path
+                .strip_prefix(workspace)
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default();
+            if ["-wal", "-shm", "-journal"]
+                .iter()
+                .any(|suffix| relative.ends_with(suffix))
+            {
+                continue;
+            }
+            paths.push(relative);
+        }
+    }
+    paths.sort();
+    paths
+}
+
+/// Cargo's target directory, derived from the running test binary
+/// (`<target>/<profile>/deps/<test>`).
+fn target_dir() -> PathBuf {
+    let exe = std::env::current_exe().expect("current test executable");
+    exe.ancestors()
+        .nth(3)
+        .map(Path::to_path_buf)
+        .expect("test binary lives in <target>/<profile>/deps")
+}
+
+/// Path of the fake harness binary cargo builds next to the test binaries.
+pub fn fake_harness_path() -> PathBuf {
+    let exe = std::env::current_exe().expect("current test executable");
+    let profile_dir = exe.ancestors().nth(2).expect("<target>/<profile>");
+    let name = if cfg!(windows) {
+        "fake-harness.exe"
+    } else {
+        "fake-harness"
+    };
+    canonical(&profile_dir.join(name))
+}
+
+/// Same as [`fake_harness_path`], as a string for configs.
+pub fn fake_harness() -> String {
+    fake_harness_path().to_string_lossy().into_owned()
+}
+
+/// Quote a path for a single-quoted YAML scalar.
+pub fn yaml_path(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', "''"))
+}

@@ -1,0 +1,1 @@
+//! Domain records, enums, ids, the task state machine, evidence rules, stage policy and protocol model. Pure: no I/O, no async runtime, no SQLite. Also defines the transport-neutral `Agent` trait that adapters implement.

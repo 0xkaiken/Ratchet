@@ -41,7 +41,7 @@ the desktop app use.
 
 | Area | Decision |
 | --- | --- |
-| Core + CLI + server | **Rust** (stable toolchain, edition 2021, pinned via `rust-toolchain.toml`) |
+| Core + CLI + server | **Rust** (stable toolchain, edition 2024, pinned via `rust-toolchain.toml`) |
 | Desktop shell | **Electron** (main + preload + sandboxed renderer) |
 | Desktop UI | **React + TypeScript**, built with Vite (`electron-vite`) |
 | Desktop ↔ core | Electron main spawns the bundled `relay` binary as a **sidecar** (`relay serve --sidecar`); main talks to it over authenticated loopback HTTP + WebSocket. The renderer never sees the token or the socket. |
@@ -120,21 +120,30 @@ reference repo's `tests/test_architecture.py`):
 
 ```text
 relay-cli ────┐
-relay-server ─┴─► relay-ops ─► relay-engine ─► relay-harness ───┐
-                      │             │          relay-providers ─┤
-                      │             ├────────► relay-store ─────┼─► relay-domain
-                      │             └────────► relay-config ────┤
-                      └─► relay-api ────────────────────────────┘
+relay-server ─┴─► relay-ops ─┬─► relay-engine ─┬─► relay-harness ──┐
+                             │                 ├─► relay-store ────┤
+                             │                 └─► relay-config ───┼─► relay-domain
+                             ├─► relay-providers ──────────────────┤
+                             ├─► relay-harness (adapter registry)  │
+                             └─► relay-api ────────────────────────┘
 
 apps/desktop ── HTTP/WS ──► relay-server (sidecar); no Rust linkage
+relay-e2e, xtask ── depend on no relay crate (black-box by construction)
 ```
 
-* `relay-domain` depends on nothing internal.
+The allowed edges are the `ALLOWED` table in `xtask/src/arch.rs`;
+`cargo xtask arch` fails on any other internal edge.
+
+* `relay-domain` depends on nothing internal. It also defines the
+  transport-neutral `Agent` trait, so adapters (in `relay-harness` and
+  `relay-providers`) and the engine meet on a type neither of them owns.
+* `relay-ops` builds the concrete adapter registry and hands the engine
+  `Arc<dyn Agent>` values. `relay-engine` never depends on
+  `relay-providers`, and it uses `relay-harness` only for the process
+  runtime (Relay-owned verification tool runs), never for adapter modules.
 * Vendor product names appear only in `relay-harness/src/adapters/*`,
   `relay-providers/src/*`, configuration values and their tests
   (App. C.1 carried over).
-* `relay-engine` must not import `relay-server`, `relay-cli` or any adapter
-  module directly; adapters are reached through the registry/factory trait.
 
 ## 3. Rust technology choices
 
@@ -145,7 +154,7 @@ apps/desktop ── HTTP/WS ──► relay-server (sidecar); no Rust linkage
 | Serialization | `serde`, `serde_json` | canonical JSON artifacts (fix packets, loop reports, baseline manifests) must stay byte-identical to Python: sorted keys, same separators — proven by the oracle suite |
 | YAML | a maintained serde YAML crate (chosen in R0, pinned in `Cargo.lock`) | `serde_yaml` is unmaintained, so don't use it |
 | CLI | `clap` (derive) | command/flag surface identical to the Python CLI |
-| Terminal output | `anstream`/`owo-colors` + `comfy-table` | replaces `rich`; `--json` outputs identical |
+| Terminal output | `anstream`/`owo-colors` + `comfy-table` | replaces `rich`; `--json` output byte-identical, human output content-identical (§8 Text mode) |
 | HTTP client | `reqwest` (`rustls-tls`, no OpenSSL) | API adapters |
 | HTTP server | `axum` + `tower-http` | REST + WebSocket |
 | Errors | `thiserror` (libraries), `anyhow` only in `relay-cli` main | |
@@ -177,7 +186,8 @@ one-to-one unless noted:
 | `relay/harness/*` | `relay-harness` |
 | `relay/agents/{claude_code,codex_cli,antigravity_cli}.py` | `relay-harness/src/adapters/` |
 | `relay/agents/openai.py` | `relay-providers` |
-| `relay/agents/{base,config,factory,registry,errors}.py`, `relay/core/agent_factory.py` | `relay-engine::agents` (trait `Agent`, registry, factory) |
+| `relay/agents/{base,errors}.py` | `relay-domain` (trait `Agent`, request/response, errors) |
+| `relay/agents/{config,factory,registry}.py`, `relay/core/agent_factory.py` | `relay-ops` (settings resolution, adapter registry, factory) |
 | `relay/context/*` | `relay-config` |
 | `relay/server/operations.py` | `relay-ops` |
 | `relay/server/app.py` | `relay-server` |
@@ -372,26 +382,55 @@ on this suite.
   resulting `relay` entry point. Locally, `RELAY_REFERENCE_DIR` points at
   an existing checkout, and `cargo xtask reference` verifies it is at the
   pinned commit.
-* Target selection: `RELAY_BIN=<path to relay executable>`. CI runs the suite
-  twice: against the reference entry point and against
-  `target/release/relay`.
-* Each test runs in a fresh temp workspace (own git repo, own `relay.yaml`,
-  own `.relay/`), drives the **public surface only** — CLI args/stdout/exit
-  code, REST/WS — and then inspects the resulting SQLite ledger with a
-  read-only connection.
+* Running it: `cargo xtask oracle --target reference|rust [-- <test filter>]`
+  resolves the binary (reference checkout, or a fresh `cargo build` of
+  `relay-cli`) and runs the `relay-e2e` tests with `RELAY_BIN`,
+  `RELAY_TARGET` and `RELAY_ORACLE_OUT` set. `cargo xtask parity` then diffs
+  `e2e/out/rust` against `e2e/out/reference`.
+* Slice gate: each test declares the slice at which Rust must pass it
+  (`Oracle::start(name, Slice::R1)`). `relay_e2e::RUST_COMPLETED` names the
+  last completed slice; each slice's PR bumps it. Tests of later slices
+  return early on the Rust target, and the reference target always runs
+  everything.
+* Each test runs in a fresh temp workspace (under `target/tmp`, with its own
+  `relay.yaml`, `.relay/`, `HOME`, `TEMP`) and an explicit environment. The
+  host environment never leaks in: the only inherited variables are the OS
+  floor needed to start processes (`PATH`, `SYSTEMROOT`, …). Tests drive
+  the **public surface only** — CLI args/stdout/exit code, REST/WS, files —
+  and then inspect the SQLite ledger with a read-only connection.
 * Fakes (no network, no real harness):
-  * `fake-harness` — one Rust binary that imitates the claude_code /
-    codex_cli / antigravity_cli output formats from a scripted fixture
-    (`FAKE_HARNESS_SCRIPT=<json>`); wired in through the existing
-    `executable_path` config field.
-  * `fake-openai` — an in-process axum server that implements the
-    OpenAI-compatible chat endpoint from scripted fixtures.
-* Normalization: ids, timestamps, durations and absolute paths are replaced
-  with stable placeholders (`<id:1>`, `<ts>`, `<path:workspace>`), keeping
-  the first-seen order, so two implementations produce comparable output.
-* Artifact: each run writes `e2e/out/<target>/<test>.json` (normalized
-  stdout, exit code, ledger dump). CI uploads it, and a parity job diffs the
-  Python and Rust artifact trees — **the diff must be empty**.
+  * `fake-harness` — one Rust binary that imitates the harness CLIs from a
+    scripted fixture. Harness children only get an allow-listed environment,
+    so the script path travels through argv
+    (`extra_args: ['--fake-script', <path>]`), and the binary is wired in
+    through the existing `executable_path` config field. The script can make
+    the fake record what it received (argv, stdin, environment keys, cwd).
+    That record is how "the prompt never rides argv" and "provider keys
+    never reach a harness child" are asserted. `--version`, `login status`
+    and a grandchild mode (for tree-kill tests) are built in.
+  * `fake-openai` — an in-process loopback HTTP server that serves scripted
+    chat-completion responses and records method, path, `Authorization`
+    and JSON body of each request.
+* Normalization: 32-hex ids become `<id:N>` (numbered by first appearance,
+  with the ledger normalized first), 8-hex prefixes of known ids become
+  `<id:N:8>`, ISO-8601 timestamps become `<ts>`, and registered paths and
+  literals (workspace, home, temp root, fake binaries, ports) become named
+  placeholders in every spelling (native, forward-slash, lower-case,
+  JSON-escaped).
+* Output comparison modes. **Exact**: machine output (`--json`, REST
+  bodies) must match after normalization. **Text**: human output (rich
+  tables and panels in the reference) is compared after dropping
+  box-drawing characters and collapsing whitespace. Layout may differ
+  between implementations; content and its order may not.
+* Artifact: each run writes `e2e/out/<target>/<test>.json`: every step's
+  argv, exit code and normalized stdout/stderr, the workspace file listing,
+  captured file contents (byte-exact, e.g. `relay.yaml`, `profile.yaml`),
+  the ledger dump (schema DDL, `user_version`, all rows) and observed fake
+  traffic. CI uploads both targets' trees, and the parity job diffs them.
+  **The diff must be empty.**
+* Determinism: two reference runs of the suite must produce identical
+  artifact trees. This was checked when R0 landed; re-check it whenever the
+  normalizer changes.
 * Coverage checklist (the parity gate): every CLI command and flag in
   `relay --help` trees; every REST/WS endpoint; the four build outcomes
   (PASS gated, PASS direct, budget_exhausted, no_workspace_change);
@@ -415,9 +454,9 @@ don't collide with the §27 `P` phases.
 
 | Slice | Scope | Exit gate |
 | --- | --- | --- |
-| **R0** | Repo bootstrap (branch protection, `reference.toml`, feature-freeze notice in the reference repo), Cargo workspace, toolchain pin, lints, CI matrix (Win/macOS/Linux), architecture test, `e2e/` harness + fakes, oracle tests for `init`/`status`/`ask` written and green on the reference | suite runs against the pinned reference in CI; Rust `relay --version` builds on all targets |
+| **R0** ✅ | Repo bootstrap (branch protection, `reference.toml`, feature-freeze notice in the reference repo), Cargo workspace, toolchain pin, lints, CI matrix (Win/macOS/Linux), architecture test, `e2e/` harness + fakes, oracle tests for `init`/`status`/`ask` written and green on the reference | suite runs against the pinned reference in CI; Rust `relay --version` builds on all targets |
 | **R1** | `relay-domain` + `relay-store` + `relay-config`: schema v9, migrations, triggers, config/protocol loading; `relay init`, `relay status` | oracle `init`/`status` green on Rust; Python↔Rust ledger round-trip test |
-| **R2** | `relay-harness` process runtime + discovery + env policy + sanitization + the three adapters; `relay-providers` openai_compatible; `relay ask` | `ask` oracle incl. timeout/tree-kill/sanitization green |
+| **R2** | `relay-harness` process runtime + discovery + env policy + sanitization + the three adapters; `relay-providers` openai_compatible; `relay ask` | `ask` oracle incl. timeout/tree-kill/sanitization green; R2 first adds the claude_code and antigravity_cli ask oracles (R0 covers codex_cli only) |
 | **R3** | State machine, evidence, permissions/grants, verification tool runs, review parsing (`relay.review.v1`), `relay build` single pass, `relay approve` | build PASS gated + direct oracles green |
 | **R4** | Fix packets, bounded fix loop, baselines, `relay continue`, `--settle-interrupted`, `history`/`inspect` | all build/continue oracles green |
 | **R5** | Bus, delivery, resolver, reply pairing, driver, policy/budgets, protocol runner, `relay discuss`, `task-create`, `message-send` | discussion + messaging oracles green |
@@ -465,7 +504,9 @@ as another `relay-ops` client).
 
 Recorded here and resolved in the slice that needs them:
 
-* R0: YAML crate choice.
+* R1: YAML crate choice (the first slice that parses `relay.yaml`). The
+  emitter must reproduce PyYAML `safe_dump(sort_keys=False)` output
+  byte-for-byte for `.relay/profile.yaml`.
 * R8.0: router, component/styling system, desktop visual design.
 * R8.1: Windows signing provider (EV cert vs Azure Trusted Signing).
 * R9: repository naming. Either keep `relay-rewrite` or rename it to

@@ -1,0 +1,474 @@
+# Native Rewrite — Rust Core, Rust CLI, Electron + React Desktop
+
+Status: accepted direction; not started. Normative rules live in
+`docs/SPEC.md` Appendix E. This document is the technical plan: target
+architecture, technology choices, the behavior-freeze (oracle) strategy,
+the slice order, distribution, and risks.
+
+**Repositories.** The rewrite lives in its own repository,
+`utkuvibing/relay-rewrite` (this one). The Python implementation stays in
+`utkuvibing/relay` as the **reference implementation**, pinned by commit in
+`reference.toml` (§8). The two codebases never share a working tree, so
+no branch can mix Python and Rust changes. `docs/SPEC.md` and `docs/plans/`
+were forked from the reference repo at the pinned commit; from now on this
+repository owns the specification.
+
+## 0. Why
+
+Relay must ship to end users as **two products from one core**:
+
+* `relay` — a CLI installed as a single native executable;
+* **Relay Desktop** — an installable desktop app (`.exe`/MSI on Windows,
+  `.dmg` on macOS, AppImage/deb on Linux).
+
+The Python implementation blocks both:
+
+* **Distribution:** users need Python ≥ 3.11, a virtualenv and eight runtime
+  dependencies (FastAPI, uvicorn, pydantic, httpx, rich, typer, pyyaml,
+  websockets). Freezing it (PyInstaller/Nuitka) gives large, slow-starting,
+  antivirus-flagged binaries, and CI has to build a separate one per OS.
+* **Startup latency:** every CLI call imports the full dependency graph;
+  `relay status` feels slow for a command that reads one SQLite file.
+* **Desktop:** there is no good way to embed Python in a signed,
+  auto-updating desktop installer.
+
+Relay's workload is I/O-bound (it waits on model APIs and harness
+processes), so raw CPU speed is not the goal. The goals are: one
+dependency-free binary, millisecond startup, and a core that both the CLI and
+the desktop app use.
+
+## 1. Decisions
+
+| Area | Decision |
+| --- | --- |
+| Core + CLI + server | **Rust** (stable toolchain, edition 2021, pinned via `rust-toolchain.toml`) |
+| Desktop shell | **Electron** (main + preload + sandboxed renderer) |
+| Desktop UI | **React + TypeScript**, built with Vite (`electron-vite`) |
+| Desktop ↔ core | Electron main spawns the bundled `relay` binary as a **sidecar** (`relay serve --sidecar`); main talks to it over authenticated loopback HTTP + WebSocket. The renderer never sees the token or the socket. |
+| Storage | SQLite through `rusqlite` with the `bundled` feature; **ledger schema v9 carried over unchanged** |
+| Behavior contract | A black-box **oracle E2E suite** that passes against the Python binary first, then against the Rust binary |
+| Repository | Separate repo (`relay-rewrite`). The Python code stays in `utkuvibing/relay`, feature-frozen, as the reference implementation; the oracle suite pins it by commit. It is archived at cut-over (R9). |
+
+### Rejected alternatives
+
+* **Tauri instead of Electron:** smaller installers, but we choose Electron for
+  a uniform Chromium runtime on every OS (no WebView2/WebKitGTK differences),
+  its mature updater/signing tools, and the size of its ecosystem.
+  Installer size (~90–120 MB) is an accepted cost.
+* **napi-rs native addon in Electron main:** rejected. It ties the core to
+  Electron's Node ABI (a rebuild on every Electron upgrade), puts a
+  long-running tokio runtime and harness child processes inside the UI
+  process, and means a harness crash can take the window down. A sidecar
+  keeps the desktop app, the CLI and headless server mode on **one binary
+  and one code path**.
+* **Go:** viable, but Rust's stricter type system fits the existing
+  pyright-strict discipline better, and the compiler catches more
+  agent-written defects at build time.
+* **Freezing the Python code:** addresses none of the startup or size
+  problems.
+
+## 2. Target repository layout
+
+```text
+relay-rewrite/                          # repo root
+├── Cargo.toml                          # [workspace], shared version + lints
+├── rust-toolchain.toml
+├── reference.toml                      # pinned reference impl (repo + commit)
+├── crates/
+│   ├── relay-domain/     # ids, enums, records, state machine, evidence rules,
+│   │                     # stage policy, protocol model, review/finding types.
+│   │                     # No I/O, no tokio, no rusqlite.
+│   ├── relay-store/      # rusqlite store, schema v9 + migrations, append-only
+│   │                     # triggers, EvidenceStore, event log writer
+│   ├── relay-config/     # relay.yaml + protocols/*.yaml loading & validation,
+│   │                     # workspace discovery, env/.env secret resolution
+│   ├── relay-harness/    # process runtime, discovery, env policy,
+│   │                     # sanitization, capabilities, conformance, adapters
+│   │                     # (claude_code, codex_cli, antigravity_cli)
+│   ├── relay-providers/  # API-backed adapters (openai_compatible, …)
+│   ├── relay-engine/     # orchestrator, build driver + fix loop, continue,
+│   │                     # bus, delivery, resolver, policy, protocol runner,
+│   │                     # rooms, room graph/context/freeze, provenance
+│   ├── relay-ops/        # THE facade: one typed operation per user action;
+│   │                     # every transport goes through it (App. E.3)
+│   ├── relay-api/        # wire DTOs (serde) + TS type generation (ts-rs)
+│   ├── relay-server/     # axum REST + WebSocket on loopback; sidecar mode
+│   └── relay-cli/        # clap; builds the `relay` binary
+├── apps/
+│   └── desktop/
+│       ├── package.json
+│       ├── electron.vite.config.ts
+│       ├── electron-builder.yml
+│       └── src/
+│           ├── main/         # sidecar lifecycle, API client, IPC handlers,
+│           │                 # event bridge, updater, window/security policy
+│           ├── preload/      # contextBridge: typed window.relay API
+│           ├── renderer/     # React app
+│           └── shared/
+│               └── api/      # generated TS types (from relay-api) — never hand-edited
+├── e2e/                      # oracle suite (Rust integration-test crate)
+│   ├── Cargo.toml
+│   ├── fakes/                # fake harness + fake OpenAI-compatible server
+│   ├── fixtures/
+│   └── tests/
+├── protocols/                # bundled protocol YAML (embedded via include_str!)
+└── docs/                     # SPEC.md (owned here) + plans/
+```
+
+Crate dependency direction (enforced by an architecture test, like the
+reference repo's `tests/test_architecture.py`):
+
+```text
+relay-cli ────┐
+relay-server ─┴─► relay-ops ─► relay-engine ─► relay-harness ───┐
+                      │             │          relay-providers ─┤
+                      │             ├────────► relay-store ─────┼─► relay-domain
+                      │             └────────► relay-config ────┤
+                      └─► relay-api ────────────────────────────┘
+
+apps/desktop ── HTTP/WS ──► relay-server (sidecar); no Rust linkage
+```
+
+* `relay-domain` depends on nothing internal.
+* Vendor product names appear only in `relay-harness/src/adapters/*`,
+  `relay-providers/src/*`, configuration values and their tests
+  (App. C.1 carried over).
+* `relay-engine` must not import `relay-server`, `relay-cli` or any adapter
+  module directly; adapters are reached through the registry/factory trait.
+
+## 3. Rust technology choices
+
+| Concern | Crate(s) | Notes |
+| --- | --- | --- |
+| Async runtime | `tokio` (multi-thread) | one runtime per process |
+| SQLite | `rusqlite` (`bundled`) | WAL mode; one writer connection plus a read pool; transactions mirror the current Tx boundaries exactly |
+| Serialization | `serde`, `serde_json` | canonical JSON artifacts (fix packets, loop reports, baseline manifests) must stay byte-identical to Python: sorted keys, same separators — proven by the oracle suite |
+| YAML | a maintained serde YAML crate (chosen in R0, pinned in `Cargo.lock`) | `serde_yaml` is unmaintained, so don't use it |
+| CLI | `clap` (derive) | command/flag surface identical to the Python CLI |
+| Terminal output | `anstream`/`owo-colors` + `comfy-table` | replaces `rich`; `--json` outputs identical |
+| HTTP client | `reqwest` (`rustls-tls`, no OpenSSL) | API adapters |
+| HTTP server | `axum` + `tower-http` | REST + WebSocket |
+| Errors | `thiserror` (libraries), `anyhow` only in `relay-cli` main | |
+| Logging | `tracing` | never logs secrets; sanitization rules from `relay/harness/sanitization.py` ported verbatim |
+| Hashing | `sha2` | baseline blobs/manifest digests |
+| IDs | `uuid` v4, rendered as 32-char lowercase hex | same format as Python `uuid.uuid4().hex` |
+| Time | `time` crate, RFC 3339 UTC | same string format as Python-written rows |
+| Windows process tree | `windows-sys` (Job Objects, `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) | direct port of `relay/harness/process.py`; `taskkill /T /F` fallback kept |
+| POSIX process tree | `rustix`/`nix` (`setsid`, `killpg`) | graceful → hard → tree ladder unchanged |
+| Property tests | `proptest` | replaces hypothesis for the invariants suite |
+| TS type generation | `ts-rs` | `relay-api` DTOs → `apps/desktop/src/shared/api/*.ts`; CI fails on drift |
+
+Workspace lints: `unsafe_code = "deny"` everywhere except
+`relay-harness::process::windows`, where `unsafe` is confined to one module
+with a `// SAFETY:` comment on each block. `clippy::pedantic` warnings are
+advisory; `cargo clippy -- -D warnings` is the CI gate.
+
+## 4. Core design notes (port rules)
+
+The rewrite is a **behavior-preserving port**, not a redesign. The Python
+module map (paths in `utkuvibing/relay` at the pinned commit) carries over
+one-to-one unless noted:
+
+| Python | Rust |
+| --- | --- |
+| `relay/storage/{db,models,store,events}.py` | `relay-store` (+ record types in `relay-domain`) |
+| `relay/core/state_machine.py`, `evidence.py`, `stage_policy.py`, `stage_facts.py`, `protocols.py`, `reviews.py`, `finding_integrity.py` | `relay-domain` |
+| `relay/core/orchestrator.py`, `build_ledger.py`, `baseline.py`, `driver.py`, `bus.py`, `delivery.py`, `resolver.py`, `policy.py`, `protocol_*.py`, `room*.py`, `decision_*.py`, `stage_signals.py`, `permissions.py` | `relay-engine` |
+| `relay/harness/*` | `relay-harness` |
+| `relay/agents/{claude_code,codex_cli,antigravity_cli}.py` | `relay-harness/src/adapters/` |
+| `relay/agents/openai.py` | `relay-providers` |
+| `relay/agents/{base,config,factory,registry,errors}.py`, `relay/core/agent_factory.py` | `relay-engine::agents` (trait `Agent`, registry, factory) |
+| `relay/context/*` | `relay-config` |
+| `relay/server/operations.py` | `relay-ops` |
+| `relay/server/app.py` | `relay-server` |
+| `relay/cli/*` | `relay-cli` |
+
+Rules:
+
+1. **Ledger compatibility.** Schema v9 DDL, trigger names, column types, enum
+   string values and JSON column shapes are copied verbatim. A ledger written
+   by Python opens in Rust and vice versa. New columns after R9 go through
+   the normal migration path (`SCHEMA_VERSION` 10+).
+2. **Transactions.** Every atomic unit in the Python code (e.g. structured
+   review PASS + evidence + approval + transition; DIFF artifact +
+   `IMPLEMENTATION_PRODUCED`; the pre-provider Tx1 with
+   `BUILD_RUN_DISPATCHED`/`MESSAGE_DELIVERED`) stays one SQLite transaction.
+   `relay-store` exposes `Store::tx(|tx| …)`, and engine code only mutates
+   through a `&Tx`.
+3. **State machine.** `TaskStateMachine` stays bound to `(task_id, store)` and
+   accepts no evidence arguments (App. A.1). Transitions are a `match` over
+   `(TaskState, TaskState)` with gates resolved from the store.
+4. **Agent trait.** An object-safe trait (`run` returns a boxed future, so
+   agents live behind `Arc<dyn Agent>` in the registry) with
+   `family() -> ExecutionFamily`,
+   `capabilities()`, `run(RunRequest) -> Result<RunOutcome, AgentError>`.
+   Adapters never touch the store.
+5. **Process runtime.** `LaunchSpec`/`ProcessOutcome` semantics are unchanged:
+   prompt via stdin (never argv), bounded capture with drain-discard,
+   deadline ladder, tree guarantee. On Windows the runtime also sets
+   `CREATE_NO_WINDOW` so harness children never flash a console when launched
+   from the desktop sidecar.
+6. **Crash-safe baselines.** The staging → fsync → atomic rename → ledger pin
+   order from P6.3 is kept exactly; `std::fs::rename` over a directory on
+   Windows uses `MoveFileExW` semantics already covered by the current tests.
+7. **No new behavior during R1–R8.** Features, flags and output changes wait
+   until parity. A bug found while porting is fixed in **both** repositories:
+   first an oracle test here, then the fix in `utkuvibing/relay`, then a
+   `reference.toml` pin bump in the same PR as the Rust fix.
+
+## 5. Transport: `relay-ops`, server and sidecar
+
+`relay-ops` exposes one async method per user action, typed with `relay-api`
+DTOs: `init`, `ask`, `build`, `continue_task`, `approve`, `status`,
+`history`, `inspect`, `why`, `task_create`, `message_send`, `discuss`,
+`room_{create,list,resume,close,bind,ask,decide,freeze,graph}`,
+`list_agents`, `events_after(last_sequence)`.
+
+* **CLI local mode:** `relay-cli` calls `relay-ops` in-process (today's default).
+* **CLI server mode:** with `RELAY_SERVER_URL` set, `relay-cli` calls the same
+  operations over REST (today's P9 behavior, same env vars).
+* **Server:** `relay serve` exposes `relay-ops` as `/v1/*` REST plus
+  `/v1/events/ws?last_sequence=N`. Loopback-only bind, required
+  `Authorization: Bearer <token>`, constant-time comparison — identical to
+  `relay/server/app.py`.
+
+The existing endpoint set (`POST /tasks`, `POST /messages`,
+`POST /discussions`, `GET /rooms/{selector}`, `GET /rooms/{selector}/graph`,
+`POST /tasks/{id}/approve`, `GET /status`, `GET /agents`, `GET /events`,
+`WS /events/ws`) is kept. The desktop app needs the rest of `relay-ops`
+on the wire too, so R8 adds endpoints for `ask`, `build`, `continue`,
+`history`, `inspect`, `why`, and the `room *` commands. These are
+additive, versioned under `/v1`, and every one of them goes through the
+same `PermissionGate` (App. C.5/C.7).
+
+Long-running operations (`build`, `continue`, `discuss`, `ask`) return
+`202 {operation_id, task_id?}` immediately; progress arrives through the
+event stream, and the final result is at `GET /v1/operations/{id}`.
+The synchronous CLI server-mode behavior is preserved by the client polling
+or waiting on the stream.
+
+### Sidecar mode
+
+```text
+relay serve --sidecar --workspace <path>
+```
+
+* Binds `127.0.0.1:0` (OS-assigned port).
+* Reads the bearer token as the first line of **stdin** (never argv or env,
+  so it doesn't show up in process listings).
+* Prints exactly one JSON line to stdout when ready:
+  `{"event":"ready","port":<u16>,"schema_version":9,"version":"<semver>"}`.
+* Exits when stdin reaches EOF, i.e. the parent died. This is the orphan
+  guard on every platform: on exit the sidecar tears down its running
+  harness children through the normal process-runtime ladder. On Windows
+  every harness child is already in a kill-on-close Job Object owned by the
+  sidecar, so even a hard sidecar kill takes the harness trees with it.
+* One sidecar per open workspace; the desktop app may open several
+  workspaces, each with its own sidecar.
+
+## 6. Desktop app (Electron + React)
+
+### Process model
+
+```text
+┌──────────── Electron main (Node) ─────────────┐
+│ SidecarManager  spawn / ready / restart / stop│
+│ RelayClient     REST (undici) + WS (ws)        │
+│ IpcHandlers     validate → RelayClient         │
+│ EventBridge     WS events → webContents.send   │
+│ Updater         electron-updater (GH Releases) │
+└──────────┬──────────────────────────┬─────────┘
+           │ contextBridge (preload)  │ stdin token / stdout ready
+┌──────────▼─────────┐        ┌───────▼────────────────────┐
+│ Renderer (React)   │        │ relay serve --sidecar      │
+│ sandbox, no Node   │        │ (the same binary as CLI)   │
+└────────────────────┘        └────────────────────────────┘
+```
+
+### Security baseline (non-negotiable)
+
+* `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`,
+  `webSecurity: true` on every `BrowserWindow`.
+* The renderer loads only the bundled `app://` (custom protocol) or the Vite
+  dev URL in development; `will-navigate` and `setWindowOpenHandler` deny
+  everything else, and external links open through `shell.openExternal`
+  after an allow-list check.
+* Strict CSP: `default-src 'self'; script-src 'self'; connect-src 'self'`.
+  The renderer has **no** network access to the sidecar.
+* The preload exposes one frozen object, `window.relay`, whose methods map
+  1:1 to `relay-ops`; each IPC handler validates its input with `zod`
+  schemas generated from the same DTOs before forwarding.
+* Secrets: the desktop app never stores API keys. It shows which variables
+  are "configured / not configured" (same as `relay status`). An optional
+  later feature may store keys in the OS keychain (`safeStorage`) and inject
+  them into the sidecar's environment. That feature needs its own amendment
+  because it changes App. B.3.
+* Harness authentication stays with the harness (App. B.3): the desktop app
+  may *launch* `claude login` / `codex login` in an external terminal but
+  never reads or stores their sessions.
+
+### Renderer stack
+
+* React 19 + TypeScript (strict) + Vite.
+* Data: TanStack Query for request/response operations, plus an event-store
+  hook fed by `window.relay.onEvent`, which keeps `last_sequence` and resumes
+  after sidecar restarts (gaps are valid, as today).
+* Routing: TanStack Router (file-based) or React Router — chosen in R8.0.
+* Styling/components: decided in the desktop design pass (R8.0), not here.
+* Screens (v1 desktop scope = parity with the CLI, nothing more):
+  workspace picker/init, Rooms list + Room feed + seats, discussion view,
+  build/task timeline (stages, attempts, verification, review findings,
+  fix loop), approval inbox (`approve` is a deliberate, confirmed click
+  that records `human:<name>`), `why` provenance graph, agents/config
+  status, history/inspect.
+
+### Packaging
+
+* `electron-builder`: NSIS installer (+ portable exe) on Windows, `.dmg`
+  (universal) on macOS, AppImage + `.deb` on Linux.
+* The platform's `relay` binary ships in `extraResources/bin/`; the app
+  resolves it relative to `process.resourcesPath`. The installer also offers
+  to put that same binary on `PATH`, so the desktop install doubles as a CLI
+  install.
+* Auto-update: `electron-updater` against GitHub Releases, signed feeds
+  only.
+* Code signing is required for public releases: Windows Authenticode
+  (EV or Azure Trusted Signing) for both the Electron exe and the bundled
+  `relay.exe`; macOS Developer ID + notarization + hardened runtime (the
+  sidecar is signed as a nested binary).
+
+## 7. CLI distribution
+
+* `cargo-dist` produces per-target archives, shell/PowerShell installers,
+  a Homebrew formula and checksums from the same release tag.
+* Targets: `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`,
+  `x86_64-apple-darwin`, `aarch64-apple-darwin`,
+  `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`
+  (plus `x86_64-unknown-linux-musl` for a fully static Linux build).
+* winget manifest submitted from the Windows artifact.
+* Release profile: `lto = "thin"`, `codegen-units = 1`, `strip = true`.
+  Keep the default `panic = "unwind"`: the server must be able to catch a
+  panic per request instead of losing the whole process.
+
+## 8. Oracle E2E suite (behavior freeze)
+
+AGENTS.md prefers E2E tests and repeatable artifacts. The rewrite depends
+on this suite.
+
+* Location: `e2e/`, a Rust integration-test crate (it outlives the Python
+  code).
+* Reference pin: `reference.toml` at the repo root names exactly one
+  commit:
+
+  ```toml
+  [reference]
+  repository = "https://github.com/utkuvibing/relay"
+  commit = "baeef7f3ef7d50585d8183c4550dd22d3250b1ed"  # main after PR #38
+  python = "3.13"
+  ```
+
+  CI checks that repository out at that commit (public repo, no token
+  needed) into `.reference/`, runs `uv sync --locked`, and uses the
+  resulting `relay` entry point. Locally, `RELAY_REFERENCE_DIR` points at
+  an existing checkout, and `cargo xtask reference` verifies it is at the
+  pinned commit.
+* Target selection: `RELAY_BIN=<path to relay executable>`. CI runs the suite
+  twice: against the reference entry point and against
+  `target/release/relay`.
+* Each test runs in a fresh temp workspace (own git repo, own `relay.yaml`,
+  own `.relay/`), drives the **public surface only** — CLI args/stdout/exit
+  code, REST/WS — and then inspects the resulting SQLite ledger with a
+  read-only connection.
+* Fakes (no network, no real harness):
+  * `fake-harness` — one Rust binary that imitates the claude_code /
+    codex_cli / antigravity_cli output formats from a scripted fixture
+    (`FAKE_HARNESS_SCRIPT=<json>`); wired in through the existing
+    `executable_path` config field.
+  * `fake-openai` — an in-process axum server that implements the
+    OpenAI-compatible chat endpoint from scripted fixtures.
+* Normalization: ids, timestamps, durations and absolute paths are replaced
+  with stable placeholders (`<id:1>`, `<ts>`, `<path:workspace>`), keeping
+  the first-seen order, so two implementations produce comparable output.
+* Artifact: each run writes `e2e/out/<target>/<test>.json` (normalized
+  stdout, exit code, ledger dump). CI uploads it, and a parity job diffs the
+  Python and Rust artifact trees — **the diff must be empty**.
+* Coverage checklist (the parity gate): every CLI command and flag in
+  `relay --help` trees; every REST/WS endpoint; the four build outcomes
+  (PASS gated, PASS direct, budget_exhausted, no_workspace_change);
+  `continue` from every persisted stage boundary including
+  `--settle-interrupted`; discussion protocol happy path + escalation;
+  every Room command; `why` including missing historical links; harness
+  timeout + tree-kill (fake harness spawns a grandchild); sanitization of
+  secrets in failure output; ledger opened cross-implementation.
+
+The reference repo's unit/invariant tests under `tests/` are not ported
+file-for-file.
+Their invariants move to `proptest` suites in the owning crate only where an
+invariant can't be seen through E2E (App. A.1 evidence rules,
+append-only triggers, state-machine transition table).
+
+## 9. Slice order
+
+Each slice is merged only when its oracle tests are green on **both**
+implementations and the parity diff is empty. Slice labels use `R` so they
+don't collide with the §27 `P` phases.
+
+| Slice | Scope | Exit gate |
+| --- | --- | --- |
+| **R0** | Repo bootstrap (branch protection, `reference.toml`, feature-freeze notice in the reference repo), Cargo workspace, toolchain pin, lints, CI matrix (Win/macOS/Linux), architecture test, `e2e/` harness + fakes, oracle tests for `init`/`status`/`ask` written and green on the reference | suite runs against the pinned reference in CI; Rust `relay --version` builds on all targets |
+| **R1** | `relay-domain` + `relay-store` + `relay-config`: schema v9, migrations, triggers, config/protocol loading; `relay init`, `relay status` | oracle `init`/`status` green on Rust; Python↔Rust ledger round-trip test |
+| **R2** | `relay-harness` process runtime + discovery + env policy + sanitization + the three adapters; `relay-providers` openai_compatible; `relay ask` | `ask` oracle incl. timeout/tree-kill/sanitization green |
+| **R3** | State machine, evidence, permissions/grants, verification tool runs, review parsing (`relay.review.v1`), `relay build` single pass, `relay approve` | build PASS gated + direct oracles green |
+| **R4** | Fix packets, bounded fix loop, baselines, `relay continue`, `--settle-interrupted`, `history`/`inspect` | all build/continue oracles green |
+| **R5** | Bus, delivery, resolver, reply pairing, driver, policy/budgets, protocol runner, `relay discuss`, `task-create`, `message-send` | discussion + messaging oracles green |
+| **R6** | Rooms: lifecycle, seats, feed, graph, freeze, context reconstruction, micro-interactions; all `relay room *` | Room oracles green |
+| **R7** | Decision provenance, `relay why`; `relay-server` with the current P9 endpoints; CLI server mode | full P0–P9 oracle suite green on Rust; parity diff empty |
+| **R8** | Server endpoint additions + sidecar mode; `apps/desktop` (R8.0 design pass → R8.1 shell/sidecar/IPC → R8.2 screens); desktop E2E with Playwright-for-Electron against fakes | desktop E2E green on Win/macOS/Linux; signed installers built in CI |
+| **R9** | Cut-over: release pipeline (cargo-dist + electron-builder) live, README/Quick start final, `v0.2.0` published from this repo; `utkuvibing/relay` gets a final README pointer and is archived; repo naming decided (§12) | first public signed release |
+
+After R9, the §27 roadmap continues on the Rust codebase (P10 MCP via the
+`rmcp` crate as another `relay-ops` transport, P11, P12 TUI via `ratatui`
+as another `relay-ops` client).
+
+## 10. CI/CD changes
+
+* `ci.yml`: `rust` (fmt, clippy `-D warnings`, `cargo test --workspace` on
+  ubuntu/windows/macos), `oracle-reference` (pinned checkout from
+  `reference.toml`), `oracle-rust`, `oracle-parity` (artifact diff),
+  `ts-types-drift`, and from R8 `desktop` (typecheck, lint, unit tests,
+  Playwright-Electron E2E). The reference repo's own CI is not touched.
+* `release.yml` (from R9): the reference repo's lineage gate and tag/version
+  parity gate are carried over; version parity checks `Cargo.toml`
+  `[workspace.package].version` **and** `apps/desktop/package.json`
+  `version`. Jobs: cargo-dist build
+  matrix → sign → electron-builder matrix (downloads the signed `relay`
+  binaries) → sign/notarize → smoke (installed CLI `init` + `status` in a
+  temp dir; desktop app launches and reaches sidecar `ready`) → publish
+  release + update feed.
+* Pinned action SHAs, `persist-credentials: false` and least-privilege
+  `permissions:` are kept as today.
+
+## 11. Risks
+
+| Risk | Mitigation |
+| --- | --- |
+| Behavior drift during the port | oracle suite + empty parity diff are hard gates per slice; no new features until R9 |
+| Canonical JSON byte drift (digests, fix packets) | dedicated oracle assertions on artifact bytes and digests; one canonical-JSON helper in `relay-domain` |
+| Windows process-tree edge cases | port the Job Object code 1:1; grandchild-kill oracle test on `windows-latest` |
+| Sidecar orphaning | stdin-EOF exit + Job Object on Windows; test kills Electron main with SIGKILL/TerminateProcess and asserts that no `relay`/fake-harness process is left |
+| Electron attack surface | security baseline in §6 is enforced by a test that inspects `webPreferences`, and by the Electronegativity scanner in CI |
+| Installer trust (SmartScreen/Gatekeeper) | signing certificates provisioned before R8.1; unsigned builds are never published |
+| Two implementations to maintain until R9 | shortest-path slice order; the reference repo is feature-frozen from R0 |
+| Reference pin drifts from the reference repo's `main` | the pin moves only with a PR here that also passes parity; the reference repo only accepts bug fixes that come with an oracle test here |
+
+## 12. Open decisions
+
+Recorded here and resolved in the slice that needs them:
+
+* R0: YAML crate choice.
+* R8.0: router, component/styling system, desktop visual design.
+* R8.1: Windows signing provider (EV cert vs Azure Trusted Signing).
+* R9: repository naming. Either keep `relay-rewrite` or rename it to
+  `relay` after renaming the old repo (e.g. `relay-python`) and archiving
+  it; GitHub redirects the old URLs.
+* Post-R9: OS-keychain key storage (needs an App. B.3 amendment).

@@ -1,0 +1,7 @@
+# Pinned reference implementation for the oracle E2E suite.
+# Bump `commit` only in a PR that also passes the parity gate
+# (docs/plans/native-rewrite-plan.md §8).
+[reference]
+repository = "https://github.com/utkuvibing/relay"
+commit = "baeef7f3ef7d50585d8183c4550dd22d3250b1ed"  # main after PR #38
+python = "3.13"

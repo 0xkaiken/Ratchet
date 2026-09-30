@@ -1,0 +1,22 @@
+# Rust
+/target/
+
+# Node / Electron
+node_modules/
+apps/desktop/out/
+apps/desktop/dist/
+apps/desktop/release/
+
+# Oracle suite
+/.reference/
+/e2e/out/
+
+# Relay local state
+.relay/
+.env
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

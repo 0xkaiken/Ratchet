@@ -3046,8 +3046,9 @@ GUI, and not an IDE (§32 boundary upheld).
   (`utkuvibing/relay-rewrite`), which owns this specification from E.2
   ratification onward. The Python implementation in `utkuvibing/relay`
   is the **reference implementation** until the parity gate (E.6) passes,
-  pinned by commit in `reference.toml`. Until then it is feature-frozen and
-  bug fixes land in both repositories; after the gate it is archived.
+  pinned by commit in `reference.toml`. It is not modified by this project:
+  reference bugs found while porting are recorded as known divergences and
+  fixed only in the native build. After the gate it is archived.
 * §28 "Suggested Repository Structure" is superseded by the layout in
   `docs/plans/native-rewrite-plan.md` §2. The module boundaries it names
   (core / agents / harness / context / storage / server / protocols) carry

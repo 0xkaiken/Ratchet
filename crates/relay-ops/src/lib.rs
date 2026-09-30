@@ -4,9 +4,11 @@
 
 pub mod agents;
 mod ask;
+mod tasks;
 mod workspace;
 
 pub use ask::ask;
+pub use tasks::{approve, build, continue_build};
 pub use workspace::{init, status};
 
 use relay_config::ConfigError;
@@ -20,6 +22,9 @@ pub enum OpsError {
     Store(#[from] StoreError),
     #[error("{0}")]
     Io(String),
+    /// A typed pre-execution refusal (build/continue); nothing persisted.
+    #[error("{0}")]
+    Refused(String),
     /// No adapter is registered under the configured name.
     #[error("{0}")]
     UnknownAdapter(String),

@@ -25,9 +25,11 @@ port matches it exactly, and new behavior waits until the parity gate.
    reports no differences, and `cargo xtask arch` and
    `cargo clippy --workspace --all-targets -- -D warnings` pass.
 
-A reference bug found while porting: write an oracle test that pins the
-correct behavior, fix it in `utkuvibing/relay`, then bump `reference.toml`
-in the same PR as the Rust fix.
+The reference repository is read-only for this project: open no branches or
+PRs there. A reference bug found while porting stays in the reference; the
+native build implements the correct behavior, and the difference goes into
+the known-divergences table (`docs/plans/native-rewrite-plan.md` §12) with
+the reference and native behavior side by side.
 
 ## Testing rules
 

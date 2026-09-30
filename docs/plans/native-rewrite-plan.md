@@ -231,9 +231,9 @@ Rules:
    order from P6.3 is kept exactly; `std::fs::rename` over a directory on
    Windows uses `MoveFileExW` semantics already covered by the current tests.
 7. **No new behavior during R1–R8.** Features, flags and output changes wait
-   until parity. A bug found while porting is fixed in **both** repositories:
-   first an oracle test here, then the fix in `utkuvibing/relay`, then a
-   `reference.toml` pin bump in the same PR as the Rust fix.
+   until parity. A reference bug found while porting is **not** fixed in the
+   reference repository, which is read-only for this project: the native
+   build does the correct thing and the difference is recorded in §12.
 
 ## 5. Transport: `relay-ops`, server and sidecar
 
@@ -426,6 +426,14 @@ on this suite.
   literals (workspace, home, temp root, fake binaries, ports) become named
   placeholders in every spelling (native, forward-slash, lower-case,
   JSON-escaped).
+* Timing-dependent content (R3): verification output's `duration=…s` is
+  replaced, and every 64-hex SHA-256 digest becomes one un-numbered
+  `<sha256>` placeholder, because digests of timing-bearing content differ
+  on every run. Build oracles therefore re-derive each pinned digest
+  (review subjects, review output, fix packet → review record, baseline
+  manifest pin, content-addressed blobs) and assert it directly. Step argv
+  is normalized too; the workspace listing excludes `.git/` and is sorted
+  after normalization.
 * Output comparison modes. **Exact**: machine output (`--json`, REST
   bodies) must match after normalization. **Text**: human output (rich
   tables and panels in the reference) is compared after dropping
@@ -463,12 +471,12 @@ don't collide with the §27 `P` phases.
 
 | Slice | Scope | Exit gate |
 | --- | --- | --- |
-| **R0** ✅ | Repo bootstrap (branch protection, `reference.toml`, feature-freeze notice in the reference repo), Cargo workspace, toolchain pin, lints, CI matrix (Win/macOS/Linux), architecture test, `e2e/` harness + fakes, oracle tests for `init`/`status`/`ask` written and green on the reference | suite runs against the pinned reference in CI; Rust `relay --version` builds on all targets |
+| **R0** ✅ | Repo bootstrap (branch protection, `reference.toml`), Cargo workspace, toolchain pin, lints, CI matrix (Win/macOS/Linux), architecture test, `e2e/` harness + fakes, oracle tests for `init`/`status`/`ask` written and green on the reference | suite runs against the pinned reference in CI; Rust `relay --version` builds on all targets |
 | **R1** ✅ | `relay-domain` + `relay-store` + `relay-config`: schema v9, migrations, triggers, config loading; `relay init`, `relay status` (for workspaces without tasks, discussions or a current Room; those panels arrive with R3, R5 and R6, and until then `status` refuses them with exit 2) | oracle `init`/`status` green on Rust; Python↔Rust ledger round-trip test |
 | **R2** ✅ | `relay-harness` process runtime (Job Object / process group tree kill) + discovery + env policy + sanitization + the three adapters; `relay-providers` openai_compatible (reqwest, rustls); `relay-engine` crash-safe `run_ask`; `relay ask` | 15 `ask` oracles green on Rust, parity empty; covers all three harness adapters, API failure mapping, config refusals, redaction, env allowlist and tree kill |
-| **R3** | State machine, evidence, permissions/grants, verification tool runs, review parsing (`relay.review.v1`), `relay build` single pass, `relay approve` | build PASS gated + direct oracles green |
-| **R4** | Fix packets, bounded fix loop, baselines, `relay continue`, `--settle-interrupted`, `history`/`inspect` | all build/continue oracles green |
-| **R5** | Bus, delivery, resolver, reply pairing, driver, policy/budgets, protocol runner, `relay discuss`, `task-create`, `message-send` | discussion + messaging oracles green |
+| **R3** ✅ | The build engine. The reference's single ledger-driven driver serves one-pass builds, the fix loop and resume alike, so the old R3/R4 split was merged. Covers the state machine and evidence contract, verification tool runs, the `relay.review.v1` contract with canonical review records and fix packets, durable baselines and a CPython-exact `difflib` port, `derive_position`, the bounded fix loop, `relay build`, `relay continue` (incl. `--settle-interrupted`), `relay approve`, and `status` task panels. Stage-signal routing, role-bound signal deliverability and Room-bound tasks are refused with exit 2 until R4/R6. | 9 build oracles green on Rust, parity empty, pinned digests re-verified by the tests |
+| **R4** | Bus, delivery, resolver, reply pairing, policy/budgets, multi-hop driver; stage-signal routing inside builds (P6.4 micro-interactions, plan revisions); `task-create`, `message-send`, `history`, `inspect` | messaging + signal oracles green |
+| **R5** | Protocol definitions and runner, stage policy, `relay discuss` with escalation | discussion oracles green |
 | **R6** | Rooms: lifecycle, seats, feed, graph, freeze, context reconstruction, micro-interactions; all `relay room *` | Room oracles green |
 | **R7** | Decision provenance, `relay why`; `relay-server` with the current P9 endpoints; CLI server mode | full P0–P9 oracle suite green on Rust; parity diff empty |
 | **R8** | Server endpoint additions + sidecar mode; `apps/desktop` (R8.0 design pass → R8.1 shell/sidecar/IPC → R8.2 screens); desktop E2E with Playwright-for-Electron against fakes | desktop E2E green on Win/macOS/Linux; signed installers built in CI |
@@ -507,7 +515,7 @@ as another `relay-ops` client).
 | Electron attack surface | security baseline in §6 is enforced by a test that inspects `webPreferences`, and by the Electronegativity scanner in CI |
 | Installer trust (SmartScreen/Gatekeeper) | signing certificates provisioned before R8.1; unsigned builds are never published |
 | Two implementations to maintain until R9 | shortest-path slice order; the reference repo is feature-frozen from R0 |
-| Reference pin drifts from the reference repo's `main` | the pin moves only with a PR here that also passes parity; the reference repo only accepts bug fixes that come with an oracle test here |
+| Reference pin drifts from the reference repo's `main` | the pin moves only with a PR here that also passes parity; this project never changes the reference repo |
 
 ## 12. Known divergences
 
@@ -516,13 +524,14 @@ a decision: fix the reference (oracle test first), or accept it here.
 
 | Since | Behavior | Reference | Native | Plan |
 | --- | --- | --- | --- | --- |
-| R1 | `init` / `status` with an invalid `relay.yaml` | uncaught `ConfigError`: rich traceback on stderr, exit 1 | `ERROR <same message>` on stdout, exit 1 | reference bug: fix it to print `ERROR`, then pin an oracle test |
+| R1 | `init` / `status` with an invalid `relay.yaml` | uncaught `ConfigError`: rich traceback on stderr, exit 1 | `ERROR <same message>` on stdout, exit 1 | accepted: reference bug, stays in the reference |
 | R1 | YAML syntax error text in `ConfigError` | PyYAML's error text after `invalid YAML — ` | `yaml-rust2`'s error text | accepted: the prefix and exit code match, parser diagnostics can't |
 | R1 | long `profile.yaml` scalars | PyYAML folds plain/quoted scalars past column 80 | no folding | accepted until a real profile value reaches 80 columns; oracle would catch it |
-| R2 | model output containing rich markup (`[x]`, `[/x]`) in `ask` | rich interprets it: tags vanish, an unmatched closing tag crashes the command | printed verbatim | reference bug: escape markup in the reference's `ask_result`, then pin an oracle test |
+| R2 | model output containing rich markup (`[x]`, `[/x]`) in `ask` | rich interprets it: tags vanish, an unmatched closing tag crashes the command | printed verbatim | accepted: reference bug, stays in the reference |
 | R2 | a UTF-8 character split across two 64 KiB reads of harness output | decoded per chunk: two U+FFFD | decoded incrementally: the character | accepted (the native behavior is the correct one; outputs rarely hit it) |
 | R2 | CLI usage errors and `--help` text | typer/click wording | clap wording | accepted: exit code 2 matches; usage text is not a contract |
 | R2 | `ask` panel width on an interactive terminal | the terminal width | `COLUMNS`, else 80 | accepted until a terminal-size dependency is justified; content is unaffected |
+| R3 | a pinned baseline that is corrupt when `relay build` reaches a dispatch (only possible after tampering mid-build) | uncaught `BaselineIntegrityError`: traceback, exit 1 | `ERROR <message>`, exit 1 | accepted: `relay continue` refuses it identically in both |
 
 ## 13. Open decisions
 

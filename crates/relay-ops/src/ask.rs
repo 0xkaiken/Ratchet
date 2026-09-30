@@ -55,6 +55,7 @@ pub async fn ask(
         &request,
         settings.model.clone(),
         None,
+        None,
     )
     .await?;
     Ok(AskReport {

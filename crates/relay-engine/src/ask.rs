@@ -27,12 +27,17 @@ pub struct AskOutcome {
     pub cause: Option<AgentError>,
 }
 
+/// Extra events committed inside Tx1 (e.g. the build dispatch marker that
+/// binds the run to a build stage).
+pub type PreProvider<'a> = &'a dyn Fn(&Run, &Artifact) -> Vec<EventLogEntry>;
+
 pub async fn run_ask(
     store: &mut Store,
     agent: &dyn Agent,
     request: &AgentRequest,
     model: Option<String>,
     agent_name: Option<&str>,
+    pre_provider: Option<PreProvider<'_>>,
 ) -> Result<AskOutcome, StoreError> {
     let mut run = Run::started(
         agent_name.unwrap_or(agent.name()),
@@ -53,6 +58,11 @@ pub async fn run_ask(
                 vec![format!("run:{}", run.id), format!("artifact:{}", input.id)],
             ),
         )?;
+        if let Some(hook) = pre_provider {
+            for entry in hook(&run, &input) {
+                insert_event(conn, &entry)?;
+            }
+        }
         Ok(())
     })?;
 

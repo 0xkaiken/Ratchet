@@ -17,6 +17,8 @@ pub struct Normalizer {
     id_re: Regex,
     prefix_re: Regex,
     ts_re: Regex,
+    digest_re: Regex,
+    duration_re: Regex,
 }
 
 impl Default for Normalizer {
@@ -30,6 +32,12 @@ impl Normalizer {
         Normalizer {
             literals: Vec::new(),
             ids: HashMap::new(),
+            // SHA-256 digests become one un-numbered placeholder: content with
+            // timing data hashes differently on every run, and equal durations
+            // would make numbering depend on luck. Oracle tests re-derive and
+            // check every digest they depend on separately.
+            digest_re: Regex::new(r"\b[0-9a-f]{64}\b").expect("digest regex"),
+            duration_re: Regex::new(r"duration=\d+\.\d+s").expect("duration regex"),
             id_re: Regex::new(r"\b[0-9a-f]{32}\b").expect("id regex"),
             prefix_re: Regex::new(r"\b[0-9a-f]{8}\b").expect("prefix regex"),
             ts_re: Regex::new(
@@ -73,6 +81,13 @@ impl Normalizer {
         for (literal, placeholder) in &self.literals {
             out = out.replace(literal.as_str(), placeholder);
         }
+
+        out = self.digest_re.replace_all(&out, "<sha256>").into_owned();
+
+        out = self
+            .duration_re
+            .replace_all(&out, "duration=<secs>s")
+            .into_owned();
 
         let ids = &mut self.ids;
         out = self

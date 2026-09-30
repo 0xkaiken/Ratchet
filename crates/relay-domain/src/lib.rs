@@ -7,9 +7,15 @@
 //! (SPEC App. E.5); change none of them without a schema migration.
 
 pub mod agent;
+pub mod build_records;
+pub mod difflib;
 pub mod ids;
+pub mod json;
+pub mod lifecycle;
 pub mod pyjson;
 pub mod records;
+pub mod review;
+pub mod signal;
 pub mod timestamp;
 pub mod vocab;
 pub mod workspace;

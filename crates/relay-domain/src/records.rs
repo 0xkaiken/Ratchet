@@ -1,6 +1,8 @@
 //! Run, Artifact and event-log records (SPEC §5, §15, App. B.1).
 
-use crate::vocab::{Action, AgentRole, ApprovalStatus, EvidenceKind, TaskState, string_enum};
+use crate::vocab::{
+    Action, AgentRole, ApprovalStatus, EvidenceKind, MessageType, TaskState, string_enum,
+};
 use crate::{Timestamp, new_id};
 
 string_enum! {
@@ -257,6 +259,105 @@ pub struct Approval {
     pub decided_at: Option<String>,
     pub task_id: Option<String>,
     pub created_at: String,
+}
+
+/// First-class inter-agent communication record (SPEC §5/§9, App. D.5).
+/// Append-only: every field is final at insert. `recipient` stores the
+/// resolved logical agent; `recipient_role` keeps the original role address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub id: String,
+    pub stage_key: Option<String>,
+    pub sender: String,
+    pub recipient: Option<String>,
+    pub recipient_role: Option<String>,
+    /// Authorship provenance: the Run that authored the message.
+    pub run_id: Option<String>,
+    pub reply_to_id: Option<String>,
+    pub room_id: Option<String>,
+    pub task_id: Option<String>,
+    pub kind: MessageType,
+    pub content: String,
+    pub blocking: bool,
+    pub references: Vec<String>,
+    pub created_at: String,
+}
+
+impl Message {
+    pub fn new(sender: &str, kind: MessageType, content: impl Into<String>) -> Message {
+        Message {
+            id: new_id(),
+            stage_key: None,
+            sender: sender.to_owned(),
+            recipient: None,
+            recipient_role: None,
+            run_id: None,
+            reply_to_id: None,
+            room_id: None,
+            task_id: None,
+            kind,
+            content: content.into(),
+            blocking: false,
+            references: Vec::new(),
+            created_at: Timestamp::now().to_string(),
+        }
+    }
+}
+
+string_enum! {
+    DecisionStatus {
+        Proposed = "proposed",
+        Accepted = "accepted",
+        Rejected = "rejected",
+        Superseded = "superseded",
+    }
+}
+
+/// A decision emerging from discussion, with full provenance (SPEC §5/§16).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decision {
+    pub id: String,
+    pub statement: String,
+    pub rationale: Option<String>,
+    pub proposed_by: Option<String>,
+    pub supported_by: Vec<String>,
+    pub challenged_by: Vec<String>,
+    pub verified_by: Option<String>,
+    pub accepted_by: Option<String>,
+    pub alternatives_considered: Vec<String>,
+    pub primary_objection: Option<String>,
+    pub status: DecisionStatus,
+    pub room_id: Option<String>,
+    pub task_id: Option<String>,
+    pub references: Vec<String>,
+    /// The canonical reply this decision was promoted from.
+    pub source_reply_id: Option<String>,
+    pub supersedes_decision_id: Option<String>,
+    pub created_at: String,
+}
+
+impl Decision {
+    pub fn new(statement: &str, status: DecisionStatus) -> Decision {
+        Decision {
+            id: new_id(),
+            statement: statement.to_owned(),
+            rationale: None,
+            proposed_by: None,
+            supported_by: Vec::new(),
+            challenged_by: Vec::new(),
+            verified_by: None,
+            accepted_by: None,
+            alternatives_considered: Vec::new(),
+            primary_objection: None,
+            status,
+            room_id: None,
+            task_id: None,
+            references: Vec::new(),
+            source_reply_id: None,
+            supersedes_decision_id: None,
+            created_at: Timestamp::now().to_string(),
+        }
+    }
 }
 
 /// One tool execution. `arguments_json` is the reference's Python

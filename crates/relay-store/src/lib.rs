@@ -75,6 +75,21 @@ impl Store {
         Ok(value)
     }
 
+    /// Like [`Store::transaction`], for bodies with their own error type:
+    /// any error rolls the whole transaction back.
+    pub fn try_transaction<T, E: From<StoreError>>(
+        &mut self,
+        body: impl FnOnce(&Connection) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(StoreError::from)?;
+        let value = body(&tx)?;
+        tx.commit().map_err(StoreError::from)?;
+        Ok(value)
+    }
+
     /// The underlying connection, for reads outside a transaction.
     pub fn conn(&self) -> &Connection {
         &self.conn

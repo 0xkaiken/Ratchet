@@ -17,6 +17,7 @@ use relay_domain::agent::{Agent, AgentError, AgentRequest, AgentResponse};
 use relay_domain::records::{Artifact, ArtifactKind, EventLogEntry, EventType, Run, RunStatus};
 use relay_store::records::{insert_artifact, insert_event, insert_run, update_run};
 use relay_store::{Store, StoreError};
+use rusqlite::Connection;
 
 #[derive(Debug, Clone)]
 pub struct AskOutcome {
@@ -31,6 +32,24 @@ pub struct AskOutcome {
 /// binds the run to a build stage).
 pub type PreProvider<'a> = &'a dyn Fn(&Run, &Artifact) -> Vec<EventLogEntry>;
 
+/// A Tx1 hook that reads committed state and may veto the run: a refusal
+/// rolls the staged run back atomically (reference delivery binding hook).
+pub type BindingHook<'a, E> =
+    &'a dyn Fn(&Connection, &Run, &Artifact) -> Result<Vec<EventLogEntry>, E>;
+
+#[derive(Debug)]
+pub enum AskError<E> {
+    Store(StoreError),
+    /// The binding hook vetoed the run; nothing was persisted.
+    Hook(E),
+}
+
+impl<E> From<StoreError> for AskError<E> {
+    fn from(err: StoreError) -> Self {
+        AskError::Store(err)
+    }
+}
+
 pub async fn run_ask(
     store: &mut Store,
     agent: &dyn Agent,
@@ -39,6 +58,29 @@ pub async fn run_ask(
     agent_name: Option<&str>,
     pre_provider: Option<PreProvider<'_>>,
 ) -> Result<AskOutcome, StoreError> {
+    let hook = pre_provider.map(|hook| {
+        move |_: &Connection, run: &Run, input: &Artifact| {
+            Ok::<_, std::convert::Infallible>(hook(run, input))
+        }
+    });
+    let bound: Option<BindingHook<'_, std::convert::Infallible>> =
+        hook.as_ref().map(|h| h as BindingHook<'_, _>);
+    run_ask_bound(store, agent, request, model, agent_name, bound)
+        .await
+        .map_err(|err| match err {
+            AskError::Store(err) => err,
+            AskError::Hook(never) => match never {},
+        })
+}
+
+pub async fn run_ask_bound<E>(
+    store: &mut Store,
+    agent: &dyn Agent,
+    request: &AgentRequest,
+    model: Option<String>,
+    agent_name: Option<&str>,
+    hook: Option<BindingHook<'_, E>>,
+) -> Result<AskOutcome, AskError<E>> {
     let mut run = Run::started(
         agent_name.unwrap_or(agent.name()),
         request.role,
@@ -46,7 +88,8 @@ pub async fn run_ask(
         request.task_id.clone(),
     );
 
-    store.transaction(|conn| {
+    let mut vetoed: Option<E> = None;
+    let staged = store.transaction(|conn| {
         insert_run(conn, &run)?;
         let input = Artifact::for_run(ArtifactKind::RunInput, &run.id, &request.prompt);
         insert_artifact(conn, &input)?;
@@ -58,13 +101,25 @@ pub async fn run_ask(
                 vec![format!("run:{}", run.id), format!("artifact:{}", input.id)],
             ),
         )?;
-        if let Some(hook) = pre_provider {
-            for entry in hook(&run, &input) {
-                insert_event(conn, &entry)?;
+        if let Some(hook) = hook {
+            match hook(conn, &run, &input) {
+                Ok(entries) => {
+                    for entry in entries {
+                        insert_event(conn, &entry)?;
+                    }
+                }
+                Err(refusal) => {
+                    vetoed = Some(refusal);
+                    return Err(StoreError::InvalidRow("binding hook refused".to_owned()));
+                }
             }
         }
         Ok(())
-    })?;
+    });
+    if let Some(refusal) = vetoed {
+        return Err(AskError::Hook(refusal));
+    }
+    staged?;
 
     match agent.run(request).await {
         Err(err) => {

@@ -24,7 +24,9 @@ use relay_domain::review::{
     ReviewContractError, ReviewReport, ReviewSources, ReviewSubject, Verdict, decode_fix_packet,
     encode_fix_packet, encode_invalid_review_diagnostic, encode_review_record, parse_review,
 };
-use relay_domain::signal::parse_stage_signal;
+use relay_domain::signal::{
+    SignalDeliveryContext, StageSignal, check_signal_legal, exchange_appendix, parse_stage_signal,
+};
 use relay_domain::vocab::{Action, AgentRole, ApprovalStatus, EvidenceKind, TaskState};
 use relay_domain::{Timestamp, new_id};
 use relay_harness::discovery::which;
@@ -43,6 +45,10 @@ use crate::baseline::{
     sha256_hex, tracked_workspace_files, workspace_state_digest,
 };
 use crate::ledger::{AttemptRecords, BuildPosition, NextAction, derive_position, dispatch_marker};
+use crate::signals::{
+    SignalResolution, SignalServices, notes_appendix, persist_signal_diagnostic,
+    resolve_open_signal, send_note_signal, signal_appendix,
+};
 
 const PLAN_DIRECTIVE: &str = "You are the planner. Produce a concise, executable implementation plan for the task below. Output only the plan as markdown with the sections: Goal, Steps, Files, Verification.\n\nTASK:\n";
 
@@ -106,6 +112,9 @@ pub enum LoopStop {
     ReviewBlocked,
     LoopDisabled,
     NoBlockingInput,
+    /// A blocking micro-exchange stalled or a run emitted an invalid
+    /// signal; a durable record explains the park.
+    CommunicationBlocked,
 }
 
 impl LoopStop {
@@ -119,6 +128,7 @@ impl LoopStop {
             LoopStop::ReviewBlocked => "review_blocked",
             LoopStop::LoopDisabled => "loop_disabled",
             LoopStop::NoBlockingInput => "no_blocking_input",
+            LoopStop::CommunicationBlocked => "communication_blocked",
         }
     }
 }
@@ -130,6 +140,10 @@ pub enum ReviewDisposition {
     InvalidOutput,
     InvalidContext,
     RunFailed,
+    /// The run emitted a valid blocking stage signal; nothing was minted.
+    Signal,
+    /// The run's output claimed the signal contract but failed it.
+    SignalInvalid,
 }
 
 impl ReviewDisposition {
@@ -140,6 +154,8 @@ impl ReviewDisposition {
             ReviewDisposition::InvalidOutput => "invalid_output",
             ReviewDisposition::InvalidContext => "invalid_context",
             ReviewDisposition::RunFailed => "run_failed",
+            ReviewDisposition::Signal => "signal",
+            ReviewDisposition::SignalInvalid => "signal_invalid",
         }
     }
 }
@@ -149,6 +165,7 @@ pub struct ReviewResult {
     pub disposition: ReviewDisposition,
     pub review_artifact_id: Option<String>,
     pub fix_packet_artifact_id: Option<String>,
+    pub diagnostic_artifact_id: Option<String>,
     pub reason_code: Option<String>,
     pub finding_count: usize,
 }
@@ -165,6 +182,8 @@ pub struct BuildOutcome {
     pub prior_attempts: usize,
     pub resumed_from: Option<TaskState>,
     pub stop: Option<LoopStop>,
+    /// The escalation or signal diagnostic explaining a communication park.
+    pub signal_escalation_id: Option<String>,
 }
 
 /// The agents one build uses. `planner` and `reviewer` are already bound to
@@ -178,6 +197,8 @@ pub struct BuildAgents<'a> {
     pub model: Option<String>,
     pub review_name: &'a str,
     pub review_model: Option<String>,
+    /// Bus, delivery and resolver for in-build micro-interactions.
+    pub signals: &'a SignalServices<'a>,
 }
 
 impl std::fmt::Debug for BuildAgents<'_> {
@@ -193,8 +214,6 @@ pub struct BuildPolicy {
     pub verification: Option<VerificationConfig>,
     pub direct_approval: bool,
     pub max_fix_loops: usize,
-    /// `relay.yaml` role bindings (signal deliverability, App. D.7).
-    pub role_bindings: Vec<(String, String)>,
 }
 
 // ---------------------------------------------------------------------------
@@ -345,50 +364,30 @@ fn persist_report(
 }
 
 // ---------------------------------------------------------------------------
-// Signals (slice R4 routes them; R3 only proves none are in play)
+// Stage signals (P6.4)
 // ---------------------------------------------------------------------------
 
-/// Legal signal targets per emitting stage role (reference
-/// `_STAGE_SIGNAL_LEGALITY`).
-fn legal_targets(role: AgentRole) -> &'static [&'static str] {
-    match role {
-        AgentRole::Implementer => &["planner", "reviewer"],
-        AgentRole::Reviewer => &["implementer", "planner"],
-        _ => &[],
-    }
+/// A stage run's whole output, read against the signal contract.
+enum StageOutput {
+    Ordinary,
+    /// A valid, legal, blocking signal: the run mints nothing.
+    Blocking,
+    /// A valid, legal `note`: sent best-effort, the stage proceeds.
+    Note(StageSignal),
+    /// Output that claims the contract but fails it.
+    Invalid(&'static str),
 }
 
-/// The prompt appendix advertising deliverable signals. With no role
-/// binding resolving to another agent nothing is deliverable and the
-/// appendix is empty — the only case this slice handles.
-fn signal_appendix(
-    policy: &BuildPolicy,
-    role: AgentRole,
-    sender: &str,
-) -> Result<String, BuildError> {
-    let deliverable = legal_targets(role).iter().any(|target| {
-        policy
-            .role_bindings
-            .iter()
-            .any(|(r, agent)| r == target && agent != sender)
-    });
-    if deliverable {
-        return Err(BuildError::Unported {
-            what: "builds with deliverable stage signals (role bindings)",
-            slice: "R4",
-        });
+fn classify_output(output: &str, role: AgentRole) -> StageOutput {
+    match parse_stage_signal(output) {
+        Err(code) => StageOutput::Invalid(code),
+        Ok(None) => StageOutput::Ordinary,
+        Ok(Some(signal)) => match check_signal_legal(&signal, role) {
+            Err(code) => StageOutput::Invalid(code),
+            Ok(()) if signal.is_blocking() => StageOutput::Blocking,
+            Ok(()) => StageOutput::Note(signal),
+        },
     }
-    Ok(String::new())
-}
-
-fn refuse_signal_output(output: &str) -> Result<(), BuildError> {
-    if parse_stage_signal(output) != Ok(None) {
-        return Err(BuildError::Unported {
-            what: "builds whose stage runs emit stage signals",
-            slice: "R4",
-        });
-    }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -858,9 +857,19 @@ fn result(disposition: ReviewDisposition) -> ReviewResult {
         disposition,
         review_artifact_id: None,
         fix_packet_artifact_id: None,
+        diagnostic_artifact_id: None,
         reason_code: None,
         finding_count: 0,
     }
+}
+
+/// `(signal_message_id, reply_message_id)` a continuation run resumes from.
+type Continuation = Option<(String, String)>;
+
+fn continuation_refs(continuation: &Continuation) -> Option<(&str, &str)> {
+    continuation
+        .as_ref()
+        .map(|(message, reply)| (message.as_str(), reply.as_str()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -873,6 +882,7 @@ async fn run_review(
     subject: ReviewSubject,
     direct_approval: bool,
     prompt_suffix: &str,
+    continuation: Continuation,
 ) -> Result<ReviewStage, BuildError> {
     let prompt = review_prompt(
         &task.id,
@@ -896,8 +906,15 @@ async fn run_review(
         ..request.clone()
     };
     let task_id = task.id.clone();
-    let hook =
-        move |run: &Run, _: &Artifact| vec![dispatch_marker(&task_id, &run.id, "review", None)];
+    let hook = move |run: &Run, _: &Artifact| {
+        vec![dispatch_marker(
+            &task_id,
+            &run.id,
+            "review",
+            None,
+            continuation_refs(&continuation),
+        )]
+    };
     let outcome = run_ask(
         store,
         agents.reviewer,
@@ -913,7 +930,32 @@ async fn run_review(
             result: result(ReviewDisposition::RunFailed),
         });
     };
-    refuse_signal_output(&response.output)?;
+
+    // A review run may answer with a stage signal instead of a verdict;
+    // the signal branch never mints review artifacts.
+    let invalid_code = match classify_output(&response.output, outcome.run.role) {
+        StageOutput::Ordinary => None,
+        StageOutput::Blocking => {
+            return Ok(ReviewStage {
+                task: task.clone(),
+                result: result(ReviewDisposition::Signal),
+            });
+        }
+        // Reviewer notes are refused by stage legality.
+        StageOutput::Note(_) => Some("kind_not_permitted"),
+        StageOutput::Invalid(code) => Some(code),
+    };
+    if let Some(code) = invalid_code {
+        let diagnostic = persist_signal_diagnostic(store, task, &outcome.run, "review", code)?;
+        return Ok(ReviewStage {
+            task: task.clone(),
+            result: ReviewResult {
+                diagnostic_artifact_id: Some(diagnostic.id),
+                reason_code: Some(code.to_owned()),
+                ..result(ReviewDisposition::SignalInvalid)
+            },
+        });
+    }
 
     let outputs =
         rows::artifacts_for_run_kind(store.conn(), &outcome.run.id, ArtifactKind::RunOutput)?;
@@ -1131,6 +1173,10 @@ struct Attempt {
     ask: AskOutcome,
     tool_run_ids: Vec<String>,
     diff_artifact_id: Option<String>,
+    /// The run emitted a valid blocking signal (resolved on next derive).
+    signal: bool,
+    /// The run's intended-but-invalid signal diagnostic.
+    signal_invalid: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1144,6 +1190,7 @@ async fn run_implementation_attempt(
     previous_state_digest: &str,
     stage: &'static str,
     attempt_number: usize,
+    continuation: Continuation,
 ) -> Result<Attempt, BuildError> {
     let task_id = task.id.clone();
     let hook = move |run: &Run, _: &Artifact| {
@@ -1152,6 +1199,7 @@ async fn run_implementation_attempt(
             &run.id,
             stage,
             Some(attempt_number),
+            continuation_refs(&continuation),
         )]
     };
     let outcome = run_ask(
@@ -1163,27 +1211,54 @@ async fn run_implementation_attempt(
         Some(&hook),
     )
     .await?;
+    let unchanged = |task: &Task, ask: AskOutcome, tool_run_ids: Vec<String>| Attempt {
+        task: task.clone(),
+        ask,
+        tool_run_ids,
+        diff_artifact_id: None,
+        signal: false,
+        signal_invalid: None,
+    };
     let Some(response) = outcome.response.clone() else {
-        return Ok(Attempt {
-            task: task.clone(),
-            ask: outcome,
-            tool_run_ids: Vec::new(),
-            diff_artifact_id: None,
-        });
+        return Ok(unchanged(task, outcome, Vec::new()));
     };
     let tool_run_ids = record_observed_events(store, &outcome)?;
-    refuse_signal_output(&response.output)?;
+
+    // A run may end its whole output with a stage signal instead of work;
+    // detection precedes diff extraction so a signal run never mints a DIFF.
+    match classify_output(&response.output, outcome.run.role) {
+        StageOutput::Ordinary => {}
+        StageOutput::Invalid(code) => {
+            let diagnostic = persist_signal_diagnostic(store, task, &outcome.run, stage, code)?;
+            return Ok(Attempt {
+                signal_invalid: Some(diagnostic.id),
+                ..unchanged(task, outcome, tool_run_ids)
+            });
+        }
+        StageOutput::Blocking => {
+            return Ok(Attempt {
+                signal: true,
+                ..unchanged(task, outcome, tool_run_ids)
+            });
+        }
+        StageOutput::Note(signal) => {
+            send_note_signal(
+                store,
+                agents.signals,
+                task,
+                &outcome.run,
+                &signal,
+                stage,
+                Some(attempt_number),
+            )?;
+        }
+    }
 
     let current = tracked_workspace_files(root, baseline);
     let diff_text = render_workspace_diff(&baseline.files, &current);
     let digest = workspace_state_digest(&current);
     if diff_text.trim().is_empty() || digest == previous_state_digest {
-        return Ok(Attempt {
-            task: task.clone(),
-            ask: outcome,
-            tool_run_ids,
-            diff_artifact_id: None,
-        });
+        return Ok(unchanged(task, outcome, tool_run_ids));
     }
 
     let diff = task_artifact(
@@ -1233,6 +1308,8 @@ async fn run_implementation_attempt(
         ask: outcome,
         tool_run_ids,
         diff_artifact_id: Some(diff.id),
+        signal: false,
+        signal_invalid: None,
     })
 }
 
@@ -1289,6 +1366,7 @@ async fn drive(
     let mut tool_run_ids: Vec<String> = Vec::new();
     let mut diff_artifact_id: Option<String> = None;
     let mut review: Option<ReviewResult> = None;
+    let mut signal_escalation_id: Option<String> = None;
 
     loop {
         let position = derive_position(store.conn(), &task.id)?;
@@ -1306,7 +1384,7 @@ async fn drive(
                 };
                 let task_id = task.id.clone();
                 let hook = move |run: &Run, _: &Artifact| {
-                    vec![dispatch_marker(&task_id, &run.id, "plan", None)]
+                    vec![dispatch_marker(&task_id, &run.id, "plan", None, None)]
                 };
                 let outcome = run_ask(
                     store,
@@ -1365,7 +1443,20 @@ async fn drive(
                         break;
                     }
                 };
-                let suffix = signal_appendix(policy, AgentRole::Reviewer, agents.review_name)?;
+                // An answered review-stage signal resumes the review as a
+                // continuation run carrying the exchange's provenance.
+                let continuation = position.pending_signal.as_ref().and_then(|s| {
+                    Some((s.message.as_ref()?.id.clone(), s.reply.as_ref()?.id.clone()))
+                });
+                let mut suffix = signal_appendix(
+                    store.conn(),
+                    agents.signals,
+                    &task,
+                    AgentRole::Reviewer,
+                    agents.review_name,
+                )?;
+                suffix += &exchange_appendix(&position.exchanges);
+                suffix += &notes_appendix(store.conn(), &task.id, AgentRole::Reviewer)?;
                 let stage = run_review(
                     store,
                     &task,
@@ -1375,13 +1466,22 @@ async fn drive(
                     subject,
                     policy.direct_approval,
                     &suffix,
+                    continuation,
                 )
                 .await?;
                 task = stage.task;
+                let disposition = stage.result.disposition;
+                if disposition == ReviewDisposition::SignalInvalid {
+                    signal_escalation_id = stage.result.diagnostic_artifact_id.clone();
+                }
                 review = Some(stage.result);
-                match task.state {
-                    TaskState::Implementing => continue,
-                    TaskState::Reviewing => {
+                match (disposition, task.state) {
+                    (ReviewDisposition::SignalInvalid, _) => {
+                        stop = Some(LoopStop::CommunicationBlocked);
+                        break;
+                    }
+                    (ReviewDisposition::Signal, _) | (_, TaskState::Implementing) => continue,
+                    (_, TaskState::Reviewing) => {
                         stop = Some(LoopStop::ReviewBlocked);
                         break;
                     }
@@ -1389,6 +1489,45 @@ async fn drive(
                         stop = Some(LoopStop::PassPromoted);
                         break;
                     }
+                }
+            }
+            NextAction::RecoverSignal => {
+                // Crash-gap recovery: persist the lost diagnostic and park —
+                // never a fresh attempt, never a diff or verdict.
+                if let Some(invalid) = &position.invalid_signal {
+                    let diagnostic = persist_signal_diagnostic(
+                        store,
+                        &task,
+                        &invalid.run,
+                        &invalid.stage,
+                        invalid.code,
+                    )?;
+                    signal_escalation_id = Some(diagnostic.id);
+                }
+                stop = Some(LoopStop::CommunicationBlocked);
+                break;
+            }
+            NextAction::ResolveSignal => {
+                let Some(open) = &position.pending_signal else {
+                    stop = Some(LoopStop::CommunicationBlocked);
+                    break;
+                };
+                let context = SignalDeliveryContext {
+                    plan_artifact_id: position.plan_artifact.as_ref().map(|p| p.id.clone()),
+                    plan_content: position
+                        .plan_artifact
+                        .as_ref()
+                        .and_then(|p| p.content.clone()),
+                    request_prompt: Some(position.request.prompt.clone()),
+                    blocker_artifact_id: position.pending_input.as_ref().map(|a| a.id.clone()),
+                };
+                match resolve_open_signal(store, agents.signals, &task, open, &context).await? {
+                    SignalResolution::Escalated(artifact) => {
+                        signal_escalation_id = Some(artifact.id);
+                        stop = Some(LoopStop::CommunicationBlocked);
+                        break;
+                    }
+                    SignalResolution::Answered { .. } => {}
                 }
             }
             NextAction::Dispatch => {
@@ -1416,15 +1555,32 @@ async fn drive(
                     });
                 }
                 let Some(base) = baseline.as_ref() else { break };
-                if position.attempts() >= 1 && position.fix_runs_used() >= policy.max_fix_loops {
-                    stop = Some(if policy.max_fix_loops > 0 {
-                        LoopStop::BudgetExhausted
-                    } else {
-                        LoopStop::LoopDisabled
-                    });
-                    break;
-                }
-                let attempt_number = position.attempts() + 1;
+                // An ANSWERED pending signal re-dispatches the same attempt
+                // as a continuation; the fix budget is consulted only for a
+                // genuinely new implementer/fix dispatch.
+                let answered = position.pending_signal.as_ref().and_then(|s| {
+                    Some((
+                        s.message.as_ref()?.id.clone(),
+                        s.reply.as_ref()?.id.clone(),
+                        s.attempt?,
+                    ))
+                });
+                let (continuation, attempt_number) = match answered {
+                    Some((message, reply, attempt)) => (Some((message, reply)), attempt),
+                    None => {
+                        if position.attempts() >= 1
+                            && position.fix_runs_used() >= policy.max_fix_loops
+                        {
+                            stop = Some(if policy.max_fix_loops > 0 {
+                                LoopStop::BudgetExhausted
+                            } else {
+                                LoopStop::LoopDisabled
+                            });
+                            break;
+                        }
+                        (None, position.attempts() + 1)
+                    }
+                };
                 let plan = position
                     .plan_artifact
                     .as_ref()
@@ -1451,8 +1607,15 @@ async fn drive(
                         )
                     }
                 };
-                prompt +=
-                    &signal_appendix(policy, AgentRole::Implementer, agents.implementer_name)?;
+                prompt += &signal_appendix(
+                    store.conn(),
+                    agents.signals,
+                    &task,
+                    AgentRole::Implementer,
+                    agents.implementer_name,
+                )?;
+                prompt += &exchange_appendix(&position.exchanges);
+                prompt += &notes_appendix(store.conn(), &task.id, AgentRole::Implementer)?;
                 let previous_digest = workspace_state_digest(&tracked_workspace_files(root, base));
                 let attempt_request = AgentRequest {
                     prompt,
@@ -1468,6 +1631,7 @@ async fn drive(
                     &previous_digest,
                     stage,
                     attempt_number,
+                    continuation,
                 )
                 .await?;
                 task = attempt.task;
@@ -1479,6 +1643,14 @@ async fn drive(
                 if failed {
                     stop = Some(LoopStop::RunFailed);
                     break;
+                }
+                if let Some(diagnostic) = attempt.signal_invalid {
+                    signal_escalation_id = Some(diagnostic);
+                    stop = Some(LoopStop::CommunicationBlocked);
+                    break;
+                }
+                if attempt.signal {
+                    continue;
                 }
                 if attempt.diff_artifact_id.is_none() {
                     stop = Some(if position.attempts() == 0 {
@@ -1524,6 +1696,7 @@ async fn drive(
         prior_attempts,
         resumed_from,
         stop,
+        signal_escalation_id,
     })
 }
 
@@ -1589,7 +1762,11 @@ pub async fn run_build(
 fn settle_interrupted(store: &mut Store, position: &BuildPosition) -> Result<(), BuildError> {
     let task_id = position.task.id.clone();
     store.transaction(|conn| {
-        for run in &position.in_flight_runs {
+        for run in position
+            .in_flight_runs
+            .iter()
+            .chain(&position.in_flight_delivery_runs)
+        {
             let mut settled = run.clone();
             settled.status = RunStatus::Cancelled;
             settled.ended_at = Some(Timestamp::now().to_string());
@@ -1627,6 +1804,19 @@ fn settle_interrupted(store: &mut Store, position: &BuildPosition) -> Result<(),
         Ok(())
     })?;
     Ok(())
+}
+
+/// Interrupted build-owned runs, signal delivery runs and verification
+/// tool runs, in the reference's listing order; `None` when there are none.
+pub fn interrupted_ids(position: &BuildPosition) -> Option<Vec<String>> {
+    let ids: Vec<String> = position
+        .in_flight_runs
+        .iter()
+        .chain(&position.in_flight_delivery_runs)
+        .map(|r| r.id.clone())
+        .chain(position.in_flight_tool_runs.iter().map(|t| t.id.clone()))
+        .collect();
+    (!ids.is_empty()).then_some(ids)
 }
 
 /// Resume a parked build (reference `continue_build`).
@@ -1693,14 +1883,8 @@ pub async fn continue_build(
         ),
         None => None,
     };
-    if !position.in_flight_runs.is_empty() || !position.in_flight_tool_runs.is_empty() {
+    if let Some(ids) = interrupted_ids(&position) {
         if !settle {
-            let ids: Vec<&str> = position
-                .in_flight_runs
-                .iter()
-                .map(|r| r.id.as_str())
-                .chain(position.in_flight_tool_runs.iter().map(|t| t.id.as_str()))
-                .collect();
             return refusal(
                 "run_in_flight",
                 format!(
@@ -1714,6 +1898,7 @@ pub async fn continue_build(
         position = derive_position(store.conn(), &task.id)?;
     }
     if position.next_action == NextAction::Dispatch
+        && position.pending_signal.is_none()
         && position.attempts() >= 1
         && position.fix_runs_used() >= policy.max_fix_loops
     {

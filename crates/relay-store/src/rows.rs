@@ -4,11 +4,14 @@
 
 use relay_domain::json::{Json, parse_strict};
 use relay_domain::lifecycle::validate_provenance;
+use relay_domain::pyjson::dumps_str_list;
 use relay_domain::records::{
-    Approval, Artifact, ArtifactKind, EventLogEntry, EventType, EvidenceRecord, Run, RunStatus,
-    Task, ToolRun,
+    Approval, Artifact, ArtifactKind, Decision, DecisionStatus, EventLogEntry, EventType,
+    EvidenceRecord, Message, Run, RunStatus, Task, ToolRun,
 };
-use relay_domain::vocab::{Action, AgentRole, ApprovalStatus, EvidenceKind, TaskState};
+use relay_domain::vocab::{
+    Action, AgentRole, ApprovalStatus, EvidenceKind, MessageType, TaskState,
+};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{Result, StoreError};
@@ -560,9 +563,141 @@ pub fn events_of_type_for_task(
     )
 }
 
+/// Events whose references carry `reference` (reference-list membership,
+/// as the reference's in-Python filters test it).
+pub fn events_referencing(conn: &Connection, reference: &str) -> Result<Vec<EventLogEntry>> {
+    Ok(all_events(conn)?
+        .into_iter()
+        .filter(|e| e.references.iter().any(|r| r == reference))
+        .collect())
+}
+
+/// `COUNT(*)` of one event type in an exact room/task scope (`IS`
+/// comparisons, so `None` matches NULL).
+pub fn count_events_in_scope(
+    conn: &Connection,
+    kind: EventType,
+    room_id: Option<&str>,
+    task_id: Option<&str>,
+) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM event_log WHERE type = ? AND room_id IS ? AND task_id IS ?",
+        params![kind.as_str(), room_id, task_id],
+        |row| row.get(0),
+    )?)
+}
+
 // ---------------------------------------------------------------------------
-// Messages (only what later slices' records need detecting)
+// Runs listing
 // ---------------------------------------------------------------------------
+
+/// Runs newest first (`started_at DESC, rowid DESC`).
+pub fn recent_runs(conn: &Connection, limit: usize) -> Result<Vec<Run>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {RUN_COLUMNS} FROM runs ORDER BY started_at DESC, rowid DESC LIMIT {limit}"
+    ))?;
+    let rows = stmt
+        .query_map([], run_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter().map(finish_run).collect()
+}
+
+/// Every artifact of one run, in insertion order.
+pub fn artifacts_for_run(conn: &Connection, run_id: &str) -> Result<Vec<Artifact>> {
+    query_artifacts(conn, "WHERE run_id = ? ORDER BY rowid ASC", &[run_id])
+}
+
+pub fn load_evidence(conn: &Connection, id: &str) -> Result<Option<EvidenceRecord>> {
+    conn.query_row(
+        &format!("SELECT {EVIDENCE_COLUMNS} FROM evidence_records WHERE id = ?"),
+        [id],
+        evidence_row,
+    )
+    .optional()?
+    .map(finish_evidence)
+    .transpose()
+}
+
+// ---------------------------------------------------------------------------
+// Messages (append-only)
+// ---------------------------------------------------------------------------
+
+const MESSAGE_COLUMNS: &str = "id, stage_key, sender, recipient, recipient_role, run_id, \
+    reply_to_id, room_id, task_id, type, content, blocking, references_json, created_at";
+
+pub fn insert_message(conn: &Connection, m: &Message) -> Result<()> {
+    conn.execute(
+        &format!(
+            "INSERT INTO messages ({MESSAGE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ),
+        params![
+            m.id,
+            m.stage_key,
+            m.sender,
+            m.recipient,
+            m.recipient_role,
+            m.run_id,
+            m.reply_to_id,
+            m.room_id,
+            m.task_id,
+            m.kind.as_str(),
+            m.content,
+            m.blocking,
+            dumps_str_list(&m.references),
+            m.created_at,
+        ],
+    )?;
+    Ok(())
+}
+
+type MessageRow = (Message, String, String);
+
+fn message_row(row: &Row<'_>) -> rusqlite::Result<MessageRow> {
+    Ok((
+        Message {
+            id: row.get(0)?,
+            stage_key: row.get(1)?,
+            sender: row.get(2)?,
+            recipient: row.get(3)?,
+            recipient_role: row.get(4)?,
+            run_id: row.get(5)?,
+            reply_to_id: row.get(6)?,
+            room_id: row.get(7)?,
+            task_id: row.get(8)?,
+            kind: MessageType::Note,
+            content: row.get(10)?,
+            blocking: row.get::<_, i64>(11)? != 0,
+            references: Vec::new(),
+            created_at: row.get(13)?,
+        },
+        row.get(9)?,
+        row.get(12)?,
+    ))
+}
+
+fn finish_message((mut message, kind, refs): MessageRow) -> Result<Message> {
+    message.kind = parse(MessageType::parse, "message type", kind)?;
+    message.references = decode_references(&refs)?;
+    Ok(message)
+}
+
+fn query_messages(
+    conn: &Connection,
+    clause: &str,
+    args: &[&dyn rusqlite::ToSql],
+) -> Result<Vec<Message>> {
+    let mut stmt = conn.prepare(&format!("SELECT {MESSAGE_COLUMNS} FROM messages {clause}"))?;
+    let rows = stmt
+        .query_map(args, message_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter().map(finish_message).collect()
+}
+
+pub fn load_message(conn: &Connection, id: &str) -> Result<Option<Message>> {
+    Ok(query_messages(conn, "WHERE id = ?", &[&id])?
+        .into_iter()
+        .next())
+}
 
 pub fn count_messages_for_task(conn: &Connection, task_id: &str) -> Result<i64> {
     Ok(conn.query_row(
@@ -570,4 +705,166 @@ pub fn count_messages_for_task(conn: &Connection, task_id: &str) -> Result<i64> 
         [task_id],
         |row| row.get(0),
     )?)
+}
+
+/// Direct replies of one message, oldest first.
+pub fn replies_to(conn: &Connection, message_id: &str) -> Result<Vec<Message>> {
+    query_messages(
+        conn,
+        "WHERE reply_to_id = ? ORDER BY rowid ASC",
+        &[&message_id],
+    )
+}
+
+/// Blocking task-scoped messages authored by one run, oldest first.
+pub fn blocking_messages_by_run(
+    conn: &Connection,
+    task_id: &str,
+    run_id: &str,
+) -> Result<Vec<Message>> {
+    query_messages(
+        conn,
+        "WHERE run_id = ? AND task_id = ? AND blocking = 1 ORDER BY rowid ASC",
+        &[&run_id, &task_id],
+    )
+}
+
+/// NOTE messages of one task addressed to one role, oldest first.
+pub fn notes_for_role(conn: &Connection, task_id: &str, role: &str) -> Result<Vec<Message>> {
+    query_messages(
+        conn,
+        "WHERE task_id = ? AND type = ? AND recipient_role = ? ORDER BY rowid ASC",
+        &[&task_id, &MessageType::Note.as_str(), &role],
+    )
+}
+
+/// Senders of blocking messages in an exact room/task scope.
+pub fn blocking_senders_in_scope(
+    conn: &Connection,
+    room_id: Option<&str>,
+    task_id: Option<&str>,
+) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT sender FROM messages WHERE blocking = 1 AND room_id IS ? AND task_id IS ?",
+    )?;
+    let rows = stmt
+        .query_map(params![room_id, task_id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+// ---------------------------------------------------------------------------
+// Decisions
+// ---------------------------------------------------------------------------
+
+const DECISION_COLUMNS: &str = "id, statement, rationale, proposed_by, supported_by_json, \
+    challenged_by_json, verified_by, accepted_by, alternatives_considered_json, \
+    primary_objection, status, room_id, task_id, references_json, source_reply_id, \
+    supersedes_decision_id, created_at";
+
+pub fn insert_decision(conn: &Connection, d: &Decision) -> Result<()> {
+    conn.execute(
+        &format!(
+            "INSERT INTO decisions ({DECISION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ),
+        params![
+            d.id,
+            d.statement,
+            d.rationale,
+            d.proposed_by,
+            dumps_str_list(&d.supported_by),
+            dumps_str_list(&d.challenged_by),
+            d.verified_by,
+            d.accepted_by,
+            dumps_str_list(&d.alternatives_considered),
+            d.primary_objection,
+            d.status.as_str(),
+            d.room_id,
+            d.task_id,
+            dumps_str_list(&d.references),
+            d.source_reply_id,
+            d.supersedes_decision_id,
+            d.created_at,
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn load_decision(conn: &Connection, id: &str) -> Result<Option<Decision>> {
+    let row = conn
+        .query_row(
+            &format!("SELECT {DECISION_COLUMNS} FROM decisions WHERE id = ?"),
+            [id],
+            |row| {
+                Ok((
+                    [
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, String>(8)?,
+                        row.get::<_, String>(10)?,
+                        row.get::<_, String>(13)?,
+                        row.get::<_, String>(16)?,
+                    ],
+                    [
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<String>>(6)?,
+                        row.get::<_, Option<String>>(7)?,
+                        row.get::<_, Option<String>>(9)?,
+                        row.get::<_, Option<String>>(11)?,
+                        row.get::<_, Option<String>>(12)?,
+                        row.get::<_, Option<String>>(14)?,
+                        row.get::<_, Option<String>>(15)?,
+                    ],
+                ))
+            },
+        )
+        .optional()?;
+    let Some((
+        [
+            id,
+            statement,
+            supported,
+            challenged,
+            alternatives,
+            status,
+            refs,
+            created_at,
+        ],
+        [
+            rationale,
+            proposed_by,
+            verified_by,
+            accepted_by,
+            primary_objection,
+            room_id,
+            task_id,
+            source_reply_id,
+            supersedes_decision_id,
+        ],
+    )) = row
+    else {
+        return Ok(None);
+    };
+    Ok(Some(Decision {
+        id,
+        statement,
+        rationale,
+        proposed_by,
+        supported_by: decode_references(&supported)?,
+        challenged_by: decode_references(&challenged)?,
+        verified_by,
+        accepted_by,
+        alternatives_considered: decode_references(&alternatives)?,
+        primary_objection,
+        status: parse(DecisionStatus::parse, "decision status", status)?,
+        room_id,
+        task_id,
+        references: decode_references(&refs)?,
+        source_reply_id,
+        supersedes_decision_id,
+        created_at,
+    }))
 }

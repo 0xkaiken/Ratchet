@@ -9,10 +9,13 @@
 pub mod agent;
 pub mod build_records;
 pub mod difflib;
+pub mod dump;
 pub mod ids;
 pub mod json;
 pub mod lifecycle;
+pub mod policy;
 pub mod pyjson;
+pub mod pytext;
 pub mod records;
 pub mod review;
 pub mod signal;

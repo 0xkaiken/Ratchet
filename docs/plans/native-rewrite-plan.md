@@ -435,10 +435,15 @@ on this suite.
   is normalized too; the workspace listing excludes `.git/` and is sorted
   after normalization.
 * Output comparison modes. **Exact**: machine output (`--json`, REST
-  bodies) must match after normalization. **Text**: human output (rich
+  bodies) must match after normalization; stream line terminators are
+  presentation, so `\r\n` compares as `\n` (Python's text-mode stdout
+  writes CRLF on Windows, a native binary LF). **Text**: human output (rich
   tables and panels in the reference) is compared after dropping
   box-drawing characters and collapsing whitespace. Layout may differ
-  between implementations; content and its order may not.
+  between implementations; content and its order may not. Panels fold long
+  lines at the console width, so a test whose panels carry long
+  single-line JSON sets a width that never folds (a fold inside a random
+  id defeats id normalization).
 * Artifact: each run writes `e2e/out/<target>/<test>.json`: every step's
   argv, exit code and normalized stdout/stderr, the workspace file listing,
   captured file contents (byte-exact, e.g. `relay.yaml`, `profile.yaml`),
@@ -475,7 +480,7 @@ don't collide with the §27 `P` phases.
 | **R1** ✅ | `relay-domain` + `relay-store` + `relay-config`: schema v9, migrations, triggers, config loading; `relay init`, `relay status` (for workspaces without tasks, discussions or a current Room; those panels arrive with R3, R5 and R6, and until then `status` refuses them with exit 2) | oracle `init`/`status` green on Rust; Python↔Rust ledger round-trip test |
 | **R2** ✅ | `relay-harness` process runtime (Job Object / process group tree kill) + discovery + env policy + sanitization + the three adapters; `relay-providers` openai_compatible (reqwest, rustls); `relay-engine` crash-safe `run_ask`; `relay ask` | 15 `ask` oracles green on Rust, parity empty; covers all three harness adapters, API failure mapping, config refusals, redaction, env allowlist and tree kill |
 | **R3** ✅ | The build engine. The reference's single ledger-driven driver serves one-pass builds, the fix loop and resume alike, so the old R3/R4 split was merged. Covers the state machine and evidence contract, verification tool runs, the `relay.review.v1` contract with canonical review records and fix packets, durable baselines and a CPython-exact `difflib` port, `derive_position`, the bounded fix loop, `relay build`, `relay continue` (incl. `--settle-interrupted`), `relay approve`, and `status` task panels. Stage-signal routing, role-bound signal deliverability and Room-bound tasks are refused with exit 2 until R4/R6. | 9 build oracles green on Rust, parity empty, pinned digests re-verified by the tests |
-| **R4** | Bus, delivery, resolver, reply pairing, policy/budgets, multi-hop driver; stage-signal routing inside builds (P6.4 micro-interactions, plan revisions); `task-create`, `message-send`, `history`, `inspect` | messaging + signal oracles green |
+| **R4** ✅ | The conversation bus (validation matrix, reply pairing, thread depth), config role resolver, communication policy and ledger budgets, at-most-once delivery with reply materialization and recovery, and stage-signal routing inside builds: clarification/challenge/proposal exchanges resumed as same-attempt continuations, best-effort notes, planner decisions promoted to `Decision` records with plan supersession, invalid-signal diagnostics and durable escalations. Commands: `task-create`, `message-send`, `history`, `inspect`. The reference's multi-hop `driver.py` has no CLI surface (only its unit tests reach it) and is not ported; Room-scoped traffic and the P7.4 session-resume fallback stay with R6. | 11 new oracles (8 signal, 3 messaging/history) green on Rust, parity empty across all 42 |
 | **R5** | Protocol definitions and runner, stage policy, `relay discuss` with escalation | discussion oracles green |
 | **R6** | Rooms: lifecycle, seats, feed, graph, freeze, context reconstruction, micro-interactions; all `relay room *` | Room oracles green |
 | **R7** | Decision provenance, `relay why`; `relay-server` with the current P9 endpoints; CLI server mode | full P0–P9 oracle suite green on Rust; parity diff empty |
@@ -530,7 +535,9 @@ a decision: fix the reference (oracle test first), or accept it here.
 | R2 | model output containing rich markup (`[x]`, `[/x]`) in `ask` | rich interprets it: tags vanish, an unmatched closing tag crashes the command | printed verbatim | accepted: reference bug, stays in the reference |
 | R2 | a UTF-8 character split across two 64 KiB reads of harness output | decoded per chunk: two U+FFFD | decoded incrementally: the character | accepted (the native behavior is the correct one; outputs rarely hit it) |
 | R2 | CLI usage errors and `--help` text | typer/click wording | clap wording | accepted: exit code 2 matches; usage text is not a contract |
-| R2 | `ask` panel width on an interactive terminal | the terminal width | `COLUMNS`, else 80 | accepted until a terminal-size dependency is justified; content is unaffected |
+| R2 | `ask` panel width on an interactive terminal | the terminal width | `COLUMNS`, else 80 | accepted until a terminal-size dependency is justified; content is unaffected. Non-interactive output matches rich exactly, including its Windows `legacy_windows` column (R4) |
+| R4 | artifact content with rich markup in `history --full` panels | interpreted like `ask` output (R2) | printed verbatim | accepted: same reference bug as R2 |
+| R4 | stdout line endings of machine output on Windows | CRLF (Python text-mode stdout) | LF | accepted: presentation only; the oracle compares streams with `\r\n` as `\n` (§8) |
 | R3 | a pinned baseline that is corrupt when `relay build` reaches a dispatch (only possible after tampering mid-build) | uncaught `BaselineIntegrityError`: traceback, exit 1 | `ERROR <message>`, exit 1 | accepted: `relay continue` refuses it identically in both |
 
 ## 13. Open decisions

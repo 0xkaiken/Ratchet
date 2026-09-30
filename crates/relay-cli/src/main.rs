@@ -9,6 +9,7 @@ use std::process::ExitCode;
 
 use clap::{Arg, Command};
 use relay_api::StatusReport;
+use relay_domain::dump;
 use relay_domain::vocab::AgentRole;
 use relay_ops::{OpsError, ProcessEnv};
 
@@ -19,11 +20,7 @@ use crate::render::{
 
 /// Slice that ports each not-yet-ported reference command.
 const COMMAND_SLICES: &[(&str, &str)] = &[
-    ("history", "R4"),
-    ("inspect", "R4"),
     ("discuss", "R5"),
-    ("task-create", "R5"),
-    ("message-send", "R5"),
     ("room", "R6"),
     ("why", "R7"),
     ("serve", "R7"),
@@ -103,6 +100,58 @@ fn cli() -> Command {
                     "Human identity recorded as provenance (human:<name>) - explicit, never inferred.",
                 )),
         )
+        .subcommand(
+            Command::new("task-create")
+                .about("Create a draft task without starting execution.")
+                .arg(Arg::new("title").required(true)),
+        )
+        .subcommand(
+            Command::new("message-send")
+                .about("Persist an addressed human message without invoking an agent.")
+                .arg(Arg::new("recipient").required(true))
+                .arg(Arg::new("content").required(true))
+                .arg(Arg::new("by").long("by").required(true))
+                .arg(Arg::new("room").long("room"))
+                .arg(Arg::new("task").long("task"))
+                .arg(Arg::new("type").long("type").default_value("note")),
+        )
+        .subcommand(
+            Command::new("history")
+                .about("List persisted runs, or inspect one run in full detail.")
+                .arg(
+                    Arg::new("limit")
+                        .long("limit")
+                        .default_value("10")
+                        .value_parser(clap::value_parser!(u32).range(1..))
+                        .help("How many runs to list."),
+                )
+                .arg(
+                    Arg::new("json")
+                        .long("json")
+                        .action(clap::ArgAction::SetTrue)
+                        .help("Machine-readable output."),
+                )
+                .arg(
+                    Arg::new("full")
+                        .long("full")
+                        .help("Run id to inspect in detail."),
+                ),
+        )
+        .subcommand(
+            Command::new("inspect")
+                .about("Show one task's full ledger: transitions, evidence, approvals, artifacts.")
+                .arg(
+                    Arg::new("task_id")
+                        .required(true)
+                        .help("Task id (or unique prefix) as shown by status."),
+                )
+                .arg(
+                    Arg::new("json")
+                        .long("json")
+                        .action(clap::ArgAction::SetTrue)
+                        .help("Machine-readable task ledger."),
+                ),
+        )
         .allow_external_subcommands(true)
 }
 
@@ -115,6 +164,10 @@ fn main() -> ExitCode {
         Some(("build", args)) => build(args),
         Some(("continue", args)) => continue_build(args),
         Some(("approve", args)) => approve(args),
+        Some(("task-create", args)) => task_create(args),
+        Some(("message-send", args)) => message_send(args),
+        Some(("history", args)) => history(args),
+        Some(("inspect", args)) => inspect(args),
         Some((command, _)) => return unported(command),
         None => {
             eprintln!("usage: relay <COMMAND>");
@@ -290,6 +343,63 @@ fn continue_build(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
         args.get_flag("settle_interrupted"),
     )?;
     print_build(&report);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn task_create(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
+    let task = relay_ops::create_task(&cwd()?, arg(args, "title").unwrap_or_default())?;
+    anstream::println!("{}", dump::task(&task).python());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn message_send(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
+    let message = relay_ops::send_message(
+        &cwd()?,
+        &relay_ops::HumanMessage {
+            by: arg(args, "by").unwrap_or_default(),
+            recipient: arg(args, "recipient").unwrap_or_default(),
+            content: arg(args, "content").unwrap_or_default(),
+            room: arg(args, "room"),
+            task: arg(args, "task"),
+            kind: arg(args, "type").unwrap_or("note"),
+        },
+    )?;
+    anstream::println!("{}", dump::message(&message).python());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn history(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
+    let root = cwd()?;
+    if let Some(run_id) = arg(args, "full") {
+        let Some(detail) = relay_ops::run_detail(&root, run_id)? else {
+            anstream::println!("{} no run with id '{run_id}'", styled(RED, "ERROR"));
+            return Ok(ExitCode::FAILURE);
+        };
+        for line in render::run_detail(&detail) {
+            anstream::println!("{line}");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let limit = args.get_one::<u32>("limit").copied().unwrap_or(10) as usize;
+    let runs = relay_ops::history(&root, limit)?;
+    if args.get_flag("json") {
+        let payload = relay_domain::json::Json::Array(runs.iter().map(dump::run).collect());
+        anstream::println!("{}", payload.python_indented(2));
+    } else {
+        anstream::println!("{}", render::history_table(&runs));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn inspect(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
+    let ledger = relay_ops::inspect(&cwd()?, arg(args, "task_id").unwrap_or_default())?;
+    if args.get_flag("json") {
+        println!("{}", ledger.payload().python_indented(2));
+    } else {
+        for line in render::inspect_task(&ledger) {
+            anstream::println!("{line}");
+        }
+    }
     Ok(ExitCode::SUCCESS)
 }
 

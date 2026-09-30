@@ -14,6 +14,7 @@
 pub mod fake_openai;
 pub mod ledger;
 pub mod normalize;
+pub mod scripts;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -40,7 +41,7 @@ pub enum Slice {
 
 /// The last slice the Rust build has completed. Bumped by each slice's PR;
 /// oracle tests of later slices are skipped on the Rust target.
-pub const RUST_COMPLETED: Option<Slice> = Some(Slice::R3);
+pub const RUST_COMPLETED: Option<Slice> = Some(Slice::R4);
 
 /// How a step's stdout/stderr is compared.
 #[derive(Debug, Clone, Copy)]
@@ -340,6 +341,10 @@ impl Oracle {
             let mut normalized = self.normalizer.text(&raw);
             if text_mode {
                 normalized = normalize::layout_free(&normalized);
+            } else {
+                // Stream line terminators are presentation: Python text-mode
+                // stdout writes CRLF on Windows, a native binary writes LF.
+                normalized = normalized.replace("\r\n", "\n");
             }
             step[stream] = Value::String(normalized);
         }

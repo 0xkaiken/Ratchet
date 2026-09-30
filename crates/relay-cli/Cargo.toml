@@ -12,6 +12,8 @@ name = "relay"
 path = "src/main.rs"
 
 [dependencies]
+anstream = { workspace = true }
+anstyle = { workspace = true }
 clap = { workspace = true }
 relay-api = { workspace = true }
 relay-ops = { workspace = true }

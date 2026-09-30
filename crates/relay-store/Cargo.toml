@@ -8,6 +8,11 @@ publish.workspace = true
 
 [dependencies]
 relay-domain = { workspace = true }
+rusqlite = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

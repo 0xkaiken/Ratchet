@@ -152,9 +152,9 @@ The allowed edges are the `ALLOWED` table in `xtask/src/arch.rs`;
 | Async runtime | `tokio` (multi-thread) | one runtime per process |
 | SQLite | `rusqlite` (`bundled`) | WAL mode; one writer connection plus a read pool; transactions mirror the current Tx boundaries exactly |
 | Serialization | `serde`, `serde_json` | canonical JSON artifacts (fix packets, loop reports, baseline manifests) must stay byte-identical to Python: sorted keys, same separators — proven by the oracle suite |
-| YAML | a maintained serde YAML crate (chosen in R0, pinned in `Cargo.lock`) | `serde_yaml` is unmaintained, so don't use it |
+| YAML | `yaml-rust2` event parser (decided in R1) | `relay-config::yaml` ports PyYAML `safe_load` resolution on top of it (YAML 1.1: plain `yes`/`on` are booleans, `0x1F`/`1:30` ints, the scalar style decides) and `safe_dump` scalar styling; validation is hand-written to reproduce pydantic's coercions, error order and wording. `serde_yaml` is unmaintained. |
 | CLI | `clap` (derive) | command/flag surface identical to the Python CLI |
-| Terminal output | `anstream`/`owo-colors` + `comfy-table` | replaces `rich`; `--json` output byte-identical, human output content-identical (§8 Text mode) |
+| Terminal output | `anstream` + `anstyle`, small in-house table renderer | replaces `rich`; `--json` output byte-identical, human output content-identical (§8 Text mode) |
 | HTTP client | `reqwest` (`rustls-tls`, no OpenSSL) | API adapters |
 | HTTP server | `axum` + `tower-http` | REST + WebSocket |
 | Errors | `thiserror` (libraries), `anyhow` only in `relay-cli` main | |
@@ -167,9 +167,13 @@ The allowed edges are the `ALLOWED` table in `xtask/src/arch.rs`;
 | Property tests | `proptest` | replaces hypothesis for the invariants suite |
 | TS type generation | `ts-rs` | `relay-api` DTOs → `apps/desktop/src/shared/api/*.ts`; CI fails on drift |
 
-Workspace lints: `unsafe_code = "deny"` everywhere except
-`relay-harness::process::windows`, where `unsafe` is confined to one module
-with a `// SAFETY:` comment on each block. `clippy::pedantic` warnings are
+Workspace lints: `unsafe_code = "deny"` everywhere except platform FFI
+modules, each confined to one `#[allow(unsafe_code)]` module with a
+`// SAFETY:` comment on every block: `relay-harness::process::windows`
+(Job Objects) and `relay-config::identity::windows_case` (CPython's
+`normcase` calls `LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE)`;
+its table differs from Unicode lower-casing, e.g. `İ` stays, so the same
+API is called rather than approximated). `clippy::pedantic` warnings are
 advisory; `cargo clippy -- -D warnings` is the CI gate.
 
 ## 4. Core design notes (port rules)
@@ -196,9 +200,14 @@ one-to-one unless noted:
 Rules:
 
 1. **Ledger compatibility.** Schema v9 DDL, trigger names, column types, enum
-   string values and JSON column shapes are copied verbatim. A ledger written
-   by Python opens in Rust and vice versa. New columns after R9 go through
-   the normal migration path (`SCHEMA_VERSION` 10+).
+   string values and JSON column shapes are copied verbatim. The v1–v9
+   migration statements are generated from the reference
+   (`cargo xtask gen-migrations`, drift-checked in CI) and only the v8
+   finalizer is ported by hand. Timestamps are written in Python's
+   `isoformat()` text, and `relay.yaml`/`profile.yaml` in Python text mode
+   (CRLF on Windows). A ledger written by Python opens in Rust and vice versa
+   (`oracle_cross_ledger`). New columns after R9 go through the normal
+   migration path (`SCHEMA_VERSION` 10+).
 2. **Transactions.** Every atomic unit in the Python code (e.g. structured
    review PASS + evidence + approval + transition; DIFF artifact +
    `IMPLEMENTATION_PRODUCED`; the pre-provider Tx1 with
@@ -455,7 +464,7 @@ don't collide with the §27 `P` phases.
 | Slice | Scope | Exit gate |
 | --- | --- | --- |
 | **R0** ✅ | Repo bootstrap (branch protection, `reference.toml`, feature-freeze notice in the reference repo), Cargo workspace, toolchain pin, lints, CI matrix (Win/macOS/Linux), architecture test, `e2e/` harness + fakes, oracle tests for `init`/`status`/`ask` written and green on the reference | suite runs against the pinned reference in CI; Rust `relay --version` builds on all targets |
-| **R1** | `relay-domain` + `relay-store` + `relay-config`: schema v9, migrations, triggers, config/protocol loading; `relay init`, `relay status` | oracle `init`/`status` green on Rust; Python↔Rust ledger round-trip test |
+| **R1** ✅ | `relay-domain` + `relay-store` + `relay-config`: schema v9, migrations, triggers, config loading; `relay init`, `relay status` (for workspaces without tasks, discussions or a current Room; those panels arrive with R3, R5 and R6, and until then `status` refuses them with exit 2) | oracle `init`/`status` green on Rust; Python↔Rust ledger round-trip test |
 | **R2** | `relay-harness` process runtime + discovery + env policy + sanitization + the three adapters; `relay-providers` openai_compatible; `relay ask` | `ask` oracle incl. timeout/tree-kill/sanitization green; R2 first adds the claude_code and antigravity_cli ask oracles (R0 covers codex_cli only) |
 | **R3** | State machine, evidence, permissions/grants, verification tool runs, review parsing (`relay.review.v1`), `relay build` single pass, `relay approve` | build PASS gated + direct oracles green |
 | **R4** | Fix packets, bounded fix loop, baselines, `relay continue`, `--settle-interrupted`, `history`/`inspect` | all build/continue oracles green |
@@ -500,13 +509,22 @@ as another `relay-ops` client).
 | Two implementations to maintain until R9 | shortest-path slice order; the reference repo is feature-frozen from R0 |
 | Reference pin drifts from the reference repo's `main` | the pin moves only with a PR here that also passes parity; the reference repo only accepts bug fixes that come with an oracle test here |
 
-## 12. Open decisions
+## 12. Known divergences
+
+Places where the port deliberately differs from the reference. Each needs
+a decision: fix the reference (oracle test first), or accept it here.
+
+| Since | Behavior | Reference | Native | Plan |
+| --- | --- | --- | --- | --- |
+| R1 | `init` / `status` with an invalid `relay.yaml` | uncaught `ConfigError`: rich traceback on stderr, exit 1 | `ERROR <same message>` on stdout, exit 1 | reference bug: fix it to print `ERROR`, then pin an oracle test |
+| R1 | YAML syntax error text in `ConfigError` | PyYAML's error text after `invalid YAML — ` | `yaml-rust2`'s error text | accepted: the prefix and exit code match, parser diagnostics can't |
+| R1 | long `profile.yaml` scalars | PyYAML folds plain/quoted scalars past column 80 | no folding | accepted until a real profile value reaches 80 columns; oracle would catch it |
+
+## 13. Open decisions
 
 Recorded here and resolved in the slice that needs them:
 
-* R1: YAML crate choice (the first slice that parses `relay.yaml`). The
-  emitter must reproduce PyYAML `safe_dump(sort_keys=False)` output
-  byte-for-byte for `.relay/profile.yaml`.
+
 * R8.0: router, component/styling system, desktop visual design.
 * R8.1: Windows signing provider (EV cert vs Azure Trusted Signing).
 * R9: repository naming. Either keep `relay-rewrite` or rename it to

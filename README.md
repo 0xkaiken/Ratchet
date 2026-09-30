@@ -19,14 +19,16 @@ oracle test suite passes identically against both implementations.
 
 ## Status
 
-R0 done: workspace, CI and oracle suite are in place, and the suite is
-green against the reference. The native `relay` binary does not port any
-command yet (R1 next).
+R1 done: the native `relay` binary runs `init` and `status` with parity
+against the reference (identical ledger, files and output), and ledgers
+move freely between the two implementations. `status` for workspaces with
+tasks, discussions or a current Room follows in R3–R6. R2 (`ask`) is next.
 
 | Slice | Scope |
 | --- | --- |
 | R0 ✅ | Workspace, CI, oracle suite skeleton |
-| R1–R7 | Port the core, CLI and server to Rust (P0–P9 behavior) |
+| R1 ✅ | Ledger schema v9, config, discovery; `init`, `status` |
+| R2–R7 | Port the rest of the core, CLI and server (P0–P9 behavior) |
 | R8 | Sidecar mode + Relay Desktop |
 | R9 | Cut-over, first signed release |
 
@@ -41,6 +43,7 @@ cargo xtask arch                          # crate dependency directions
 cargo xtask oracle --target reference     # oracle suite vs. the pinned Python reference
 cargo xtask oracle --target rust          # oracle suite vs. the native build
 cargo xtask parity                        # the two artifact trees must match
+cargo xtask gen-migrations                # regenerate store migrations from the reference
 ```
 
 ## Documents

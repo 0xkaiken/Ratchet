@@ -77,9 +77,15 @@ impl Normalizer {
     }
 
     pub fn text(&mut self, input: &str) -> String {
-        let mut out = input.to_owned();
+        // Timestamps first: their fractional seconds may contain a numeric
+        // literal (a server port) by chance.
+        let mut out = self.ts_re.replace_all(input, "<ts>").into_owned();
         for (literal, placeholder) in &self.literals {
-            out = out.replace(literal.as_str(), placeholder);
+            out = if literal.bytes().all(|b| b.is_ascii_digit()) {
+                replace_standalone(&out, literal, placeholder)
+            } else {
+                out.replace(literal.as_str(), placeholder)
+            };
         }
 
         out = self.digest_re.replace_all(&out, "<sha256>").into_owned();
@@ -114,8 +120,7 @@ impl Normalizer {
                 }
             })
             .into_owned();
-
-        self.ts_re.replace_all(&out, "<ts>").into_owned()
+        out
     }
 
     /// Normalize every string (and object key) in a JSON value, depth-first
@@ -132,6 +137,29 @@ impl Normalizer {
             other => other,
         }
     }
+}
+
+/// Replace a numeric literal only where it is not part of a longer
+/// alphanumeric run (a port inside an id, digest or count is not the port).
+fn replace_standalone(text: &str, literal: &str, placeholder: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for (start, _) in text.match_indices(literal) {
+        if start < last {
+            continue;
+        }
+        let end = start + literal.len();
+        let joined = |i: Option<&u8>| i.is_some_and(u8::is_ascii_alphanumeric);
+        if joined(start.checked_sub(1).and_then(|i| bytes.get(i))) || joined(bytes.get(end)) {
+            continue;
+        }
+        out.push_str(&text[last..start]);
+        out.push_str(placeholder);
+        last = end;
+    }
+    out.push_str(&text[last..]);
+    out
 }
 
 /// Layout-insensitive form of human output: drop box-drawing characters and
@@ -175,6 +203,16 @@ mod tests {
         n.literal("/tmp/x", "<root>");
         n.literal("/tmp/x/ws", "<workspace>");
         assert_eq!(n.text("/tmp/x/ws/a /tmp/x/b"), "<workspace>/a <root>/b");
+    }
+
+    #[test]
+    fn numeric_literals_only_replace_standalone_numbers() {
+        let mut n = Normalizer::new();
+        n.literal("53281", "<port>");
+        assert_eq!(
+            n.text("2026-10-01T00:28:12.553281+00:00 http://127.0.0.1:53281/v1 x53281"),
+            "<ts> http://127.0.0.1:<port>/v1 x53281"
+        );
     }
 
     #[test]

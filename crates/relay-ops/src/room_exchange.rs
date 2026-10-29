@@ -6,14 +6,15 @@
 use std::path::Path;
 
 use relay_config::load_config;
-use relay_domain::records::{Message, Room};
-use relay_domain::vocab::{BackendType, HarnessCapability, MessageType};
+use relay_domain::records::{Decision, Message, Room};
+use relay_domain::vocab::{AgentRole, BackendType, HarnessCapability, MessageType};
 use relay_engine::bus::{BusError, ConversationBus, DEFAULT_MAX_THREAD_DEPTH, RoleResolver};
 use relay_engine::delivery::{
     DeliveryContext, DeliveryError, MessageDelivery, PreparedRecipient, deliveries_for_message,
     latest_session_ref, prepare_recipient,
 };
 use relay_engine::room_context::{build_room_participant_context, render_room_context};
+use relay_engine::room_records::{ROOM_DECISION_CONTRACT, promote_room_decision};
 use relay_engine::rooms::{self, RoomError};
 use relay_store::Store;
 
@@ -151,6 +152,7 @@ pub(crate) async fn exchange(request: &SeatRequest<'_>) -> Result<RoomExchange, 
         .send(&mut store, message, DEFAULT_MAX_THREAD_DEPTH)
         .map_err(|err| match err {
             BusError::Store(err) => OpsError::Store(err),
+            BusError::RoomClosed(text) => refused(format!("Room exchange refused: {text}")),
             other => refused(other.to_string()),
         })?;
     let mut context = participant_context(&store, &room, &role, &agent_name, &prepared)?;
@@ -288,4 +290,46 @@ pub async fn room_ask(
         role_check: &|_| Ok(()),
     })
     .await
+}
+
+/// `relay room decide @planner <question> --by <id> [--room <selector>]`:
+/// a proposal to the planner seat under the strict decision contract; a
+/// valid reply is promoted into a canonical Room decision.
+pub async fn room_decide(
+    root: &Path,
+    env: &dyn Env,
+    target: &str,
+    question: &str,
+    by: &str,
+    room: Option<&str>,
+) -> Result<(RoomExchange, Option<Decision>), OpsError> {
+    let exchange = exchange(&SeatRequest {
+        root,
+        env,
+        by,
+        target,
+        content: question,
+        room,
+        kind: MessageType::Proposal,
+        reply_type: Some(MessageType::FinalPosition),
+        contract: ROOM_DECISION_CONTRACT,
+        role_check: &|role| {
+            if role == AgentRole::Planner.as_str() {
+                Ok(())
+            } else {
+                Err(refused(
+                    "room decide addresses the planner seat only (@planner)",
+                ))
+            }
+        },
+    })
+    .await?;
+    let mut store = open_store(root)?;
+    let decision = promote_room_decision(
+        &mut store,
+        &exchange.room,
+        &exchange.request,
+        &exchange.reply,
+    )?;
+    Ok((exchange, decision))
 }

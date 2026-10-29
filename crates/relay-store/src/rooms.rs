@@ -435,6 +435,10 @@ fn finding_row(row: &Row<'_>) -> rusqlite::Result<Finding> {
     })
 }
 
+pub fn load_finding(conn: &Connection, id: &str) -> Result<Option<Finding>> {
+    Ok(query_findings(conn, "WHERE id = ?", id)?.into_iter().next())
+}
+
 /// A Room's findings in insertion order.
 pub fn findings_for_room(conn: &Connection, room_id: &str) -> Result<Vec<Finding>> {
     query_findings(conn, "WHERE room_id = ? ORDER BY rowid ASC", room_id)

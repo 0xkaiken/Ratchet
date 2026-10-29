@@ -245,6 +245,31 @@ fn room_command() -> Command {
                 ),
         )
         .subcommand(
+            Command::new("decide")
+                .about("Ask the planner seat for a canonical Room decision (P7.3).")
+                .arg(
+                    Arg::new("target")
+                        .required(true)
+                        .help("Persisted Room role in @role form (must be @planner)."),
+                )
+                .arg(
+                    Arg::new("question")
+                        .required(true)
+                        .help("Consequential question for the decision-maker seat."),
+                )
+                .arg(
+                    Arg::new("by")
+                        .long("by")
+                        .required(true)
+                        .help("Bare human identity recorded as human:<id> provenance."),
+                )
+                .arg(
+                    Arg::new("room")
+                        .long("room")
+                        .help("Room name, ID, or unique ID prefix; defaults to the active Room."),
+                ),
+        )
+        .subcommand(
             Command::new("bind")
                 .about("Create or rebind one stable role seat.")
                 .arg(selector())
@@ -646,6 +671,30 @@ fn room(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
                 arg(args, "room"),
             ))?;
             render::room_exchange(&exchange);
+        }
+        Some(("decide", args)) => {
+            let (exchange, decision) = runtime()?.block_on(relay_ops::room_decide(
+                &root,
+                &ProcessEnv,
+                arg(args, "target").unwrap_or_default(),
+                arg(args, "question").unwrap_or_default(),
+                arg(args, "by").unwrap_or_default(),
+                arg(args, "room"),
+            ))?;
+            render::room_exchange(&exchange);
+            let Some(decision) = decision else {
+                anstream::println!(
+                    "{} no canonical decision promoted: the reply did not carry a valid relay.room_decision.v1 object",
+                    styled(RED, "ERROR")
+                );
+                return Ok(ExitCode::FAILURE);
+            };
+            println!(
+                "Decision {} [{}]: {}",
+                decision.id,
+                decision.status.as_str(),
+                decision.statement
+            );
         }
         Some(("bind", args)) => {
             let state = relay_ops::bind_room(

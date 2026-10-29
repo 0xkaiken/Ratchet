@@ -19,15 +19,21 @@ oracle test suite passes identically against both implementations.
 
 ## Status
 
-R5 done: the native `relay` binary runs `init`, `status`, `ask`, `build`,
+R6 done: the native `relay` binary runs `init`, `status`, `ask`, `build`,
 `continue`, `approve`, `task-create`, `message-send`, `history`, `inspect`,
-`discuss` and `inspect-discussion` with parity against the reference
-(identical ledger, prompts, diffs, canonical records, files and output),
-and ledgers move freely between the two implementations. Builds route
-stage signals through the conversation bus, and bounded discussions run a
-declarative protocol (the bundled three-round debate or a custom YAML) in a
-dedicated Room, stop at their budgets with a durable escalation, and resume
-from the ledger. R6 (Rooms, `relay room *`) is next.
+`discuss`, `inspect-discussion` and every `relay room` command with parity
+against the reference (identical ledger, prompts, diffs, canonical records,
+files and output), and ledgers move freely between the two implementations.
+Builds route stage signals through the conversation bus, and bounded
+discussions run a declarative protocol (the bundled three-round debate or a
+custom YAML) in a dedicated Room, stop at their budgets with a durable
+escalation, and resume from the ledger. Persistent Rooms hold stable role
+seats and a canonical feed. Their seats answer targeted asks with a
+reconstructed participant context and an honest session-resume fallback,
+and promote consequential decisions. A human freeze of a planner's Room
+plan binds a Room task that builds like any other, and `room graph` shows
+the canonical plan, decision and finding graph. R7 (decision provenance,
+`relay why`, server mode) is next.
 
 | Slice | Scope |
 | --- | --- |
@@ -37,7 +43,8 @@ from the ledger. R6 (Rooms, `relay room *`) is next.
 | R3 ✅ | Build engine: lifecycle, verification, review contract, fix loop; `build`, `continue`, `approve` |
 | R4 ✅ | Conversation bus, delivery, policy, in-build stage signals; `task-create`, `message-send`, `history`, `inspect` |
 | R5 ✅ | Protocol definitions and runner, stage policy, discussion view; `discuss`, `inspect-discussion` |
-| R6–R7 | Port the rest of the core, CLI and server (P0–P9 behavior) |
+| R6 ✅ | Rooms: lifecycle, seats, feed, participant context, decisions, freeze, Room-bound builds, graph; `relay room *`, `message-send --room` |
+| R7 | Decision provenance, `relay why`, server mode (the rest of P0–P9) |
 | R8 | Sidecar mode + Relay Desktop |
 | R9 | Cut-over, first signed release |
 

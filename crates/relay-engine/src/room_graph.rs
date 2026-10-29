@@ -1,18 +1,24 @@
 //! The canonical Room graph read model (reference `relay/core/room_graph.py`,
 //! P7.3; App. D.3): one plan chain per Room-bound task (human freezes and
-//! P6.4 revisions), re-derived fail-closed from raw canonical records.
+//! P6.4 revisions), Room decisions with their promotion source and
+//! supersession edges, and Room findings with their review records — all
+//! re-derived fail-closed from raw canonical records.
 
 use std::collections::{HashMap, HashSet};
 
 use relay_domain::build_records::RoomPlanFreeze;
 use relay_domain::records::{
-    Artifact, ArtifactKind, DecisionStatus, EventLogEntry, EventType, RunStatus,
+    Artifact, ArtifactKind, Decision, DecisionStatus, EventLogEntry, EventType, Finding, Message,
+    Room, Run, RunStatus,
 };
 use relay_domain::signal::PlanRevision;
 use relay_domain::vocab::{AgentRole, EvidenceKind, MessageType};
-use relay_store::{StoreError, rows};
+use relay_store::{StoreError, rooms, rows};
 use rusqlite::Connection;
 
+use crate::decision_references::{
+    ReferenceError, resolve_finding_source, validate_decision_references,
+};
 use crate::delivery::DELIVERY_SENDER;
 use crate::room_feed::first_line;
 
@@ -524,5 +530,177 @@ pub fn resolve_room_plan_chain(
     Ok(RoomPlanChain {
         task_id: task_id.to_owned(),
         nodes: chain_nodes(conn, room_id, task_id)?,
+    })
+}
+
+/// One Room-scoped decision with its durable provenance.
+#[derive(Debug, Clone)]
+pub struct RoomDecisionNode {
+    pub decision: Decision,
+    pub source_reply: Message,
+    pub superseded_by: Option<String>,
+}
+
+/// One Room-scoped finding with its source review record.
+#[derive(Debug, Clone)]
+pub struct RoomFindingNode {
+    pub finding: Finding,
+    pub review_artifact: Artifact,
+    pub review_run: Run,
+}
+
+/// The complete canonical graph of one Room.
+#[derive(Debug, Clone)]
+pub struct RoomGraph {
+    pub room: Room,
+    pub plans: Vec<RoomPlanChain>,
+    pub decisions: Vec<RoomDecisionNode>,
+    pub findings: Vec<RoomFindingNode>,
+}
+
+fn decision_nodes(conn: &Connection, room_id: &str) -> Result<Vec<RoomDecisionNode>, GraphError> {
+    let decisions = rows::decisions_for_room_by_time(conn, room_id)?;
+    let by_id: HashMap<&str, &Decision> = decisions.iter().map(|d| (d.id.as_str(), d)).collect();
+    // Supersession edges first: a predecessor's node is built before its
+    // successor appears in iteration order.
+    let mut successors: HashMap<String, String> = HashMap::new();
+    for decision in &decisions {
+        let Some(target) = decision.supersedes_decision_id.as_deref() else {
+            continue;
+        };
+        let Some(predecessor) = by_id.get(target) else {
+            return fail(format!(
+                "Room decision '{}' supersedes a foreign decision",
+                decision.id
+            ));
+        };
+        if successors.contains_key(&predecessor.id) {
+            return fail(format!(
+                "Room decision '{}' has two successors",
+                predecessor.id
+            ));
+        }
+        successors.insert(predecessor.id.clone(), decision.id.clone());
+    }
+    let mut nodes = Vec::new();
+    for decision in &decisions {
+        let Some(source) = decision.source_reply_id.as_deref() else {
+            return fail(format!(
+                "Room decision '{}' has no promotion source (source_reply_id)",
+                decision.id
+            ));
+        };
+        let reply =
+            rows::load_message(conn, source)?.filter(|r| r.room_id.as_deref() == Some(room_id));
+        let Some(reply) = reply else {
+            return fail(format!(
+                "Room decision '{}' names a missing or foreign promotion reply",
+                decision.id
+            ));
+        };
+        match validate_decision_references(conn, decision) {
+            Ok(()) => {}
+            Err(ReferenceError::Invalid(text)) => {
+                return fail(format!(
+                    "Room decision '{}' cites an invalid reference: {text}",
+                    decision.id
+                ));
+            }
+            Err(ReferenceError::Store(err)) => return Err(err.into()),
+        }
+        if decision.status == DecisionStatus::Superseded && !successors.contains_key(&decision.id) {
+            return fail(format!(
+                "Room decision '{}' is superseded without a successor",
+                decision.id
+            ));
+        }
+        if let Some(target) = decision.supersedes_decision_id.as_deref() {
+            let predecessor = by_id[target];
+            if predecessor.status != DecisionStatus::Superseded {
+                return fail(format!(
+                    "Room decision '{}' supersedes a decision that is not superseded",
+                    decision.id
+                ));
+            }
+            if decision.status != DecisionStatus::Accepted {
+                return fail(format!(
+                    "Room decision '{}' is not accepted but supersedes another",
+                    decision.id
+                ));
+            }
+            let marker = single_marker(
+                conn,
+                room_id,
+                EventType::DecisionSuperseded,
+                &format!("decision:{}", decision.id),
+                &format!("supersession of '{}'", predecessor.id),
+            )?;
+            if !marker
+                .references
+                .contains(&format!("supersedes_decision:{}", predecessor.id))
+            {
+                return fail(format!(
+                    "supersession marker for '{}' contradicts the canonical edge",
+                    predecessor.id
+                ));
+            }
+        }
+        if decision.status == DecisionStatus::Rejected && decision.accepted_by.is_some() {
+            return fail(format!(
+                "rejected Room decision '{}' carries an accepted_by producer",
+                decision.id
+            ));
+        }
+        nodes.push(RoomDecisionNode {
+            decision: decision.clone(),
+            source_reply: reply,
+            superseded_by: successors.get(&decision.id).cloned(),
+        });
+    }
+    Ok(nodes)
+}
+
+fn finding_nodes(conn: &Connection, room_id: &str) -> Result<Vec<RoomFindingNode>, GraphError> {
+    let mut nodes = Vec::new();
+    for finding in rooms::findings_for_room_by_time(conn, room_id)? {
+        if finding.room_id != room_id {
+            return fail(format!("finding '{}' belongs to another Room", finding.id));
+        }
+        let (review_artifact, review_run) = match resolve_finding_source(conn, &finding) {
+            Ok(source) => source,
+            Err(ReferenceError::Invalid(text)) => return fail(text),
+            Err(ReferenceError::Store(err)) => return Err(err.into()),
+        };
+        nodes.push(RoomFindingNode {
+            finding,
+            review_artifact,
+            review_run,
+        });
+    }
+    Ok(nodes)
+}
+
+/// Reconstruct and validate one Room's canonical graph (read-only).
+pub fn build_room_graph(conn: &Connection, room_id: &str) -> Result<RoomGraph, GraphError> {
+    let Some(room) = rooms::load_room(conn, room_id)? else {
+        return fail(format!("Room '{room_id}' does not exist"));
+    };
+    let mut tasks: Vec<_> = rows::all_tasks(conn)?
+        .into_iter()
+        .filter(|t| t.room_id.as_deref() == Some(room_id))
+        .collect();
+    tasks.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+    let mut plans = Vec::new();
+    for task in &tasks {
+        let chain = resolve_room_plan_chain(conn, room_id, &task.id)?;
+        if !chain.nodes.is_empty() {
+            plans.push(chain);
+        }
+    }
+    Ok(RoomGraph {
+        room,
+        plans,
+        decisions: decision_nodes(conn, room_id)?,
+        findings: finding_nodes(conn, room_id)?,
     })
 }

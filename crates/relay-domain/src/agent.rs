@@ -116,6 +116,19 @@ pub trait Agent: Send + Sync {
     fn capabilities(&self) -> Vec<HarnessCapability> {
         Vec::new()
     }
+    /// Whether the agent's profile opts into persisting its harness session
+    /// handle (`persist_session_ref`); API agents never do.
+    fn persists_session_ref(&self) -> bool {
+        false
+    }
+    /// The adapter's own shape check of a session continuation handle,
+    /// returning its resume flags.
+    fn resume_arguments(&self, _session_ref: &str) -> Result<Vec<String>, AgentError> {
+        Err(AgentError::new(
+            AgentErrorKind::UnsupportedCapability,
+            format!("{}: session resume is not supported", self.name()),
+        ))
+    }
     /// Execute exactly one run. Failures are returned, never panicked.
     fn run<'a>(
         &'a self,

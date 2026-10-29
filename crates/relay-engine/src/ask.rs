@@ -13,7 +13,7 @@
 //! one-shot ask creates no Message and no Task (App. A.2/B.1).
 
 use relay_domain::Timestamp;
-use relay_domain::agent::{Agent, AgentError, AgentRequest, AgentResponse};
+use relay_domain::agent::{Agent, AgentError, AgentErrorKind, AgentRequest, AgentResponse};
 use relay_domain::records::{Artifact, ArtifactKind, EventLogEntry, EventType, Run, RunStatus};
 use relay_store::records::{insert_artifact, insert_event, insert_run, update_run};
 use relay_store::{Store, StoreError};
@@ -136,6 +136,23 @@ pub async fn run_ask_bound<E>(
                         vec![format!("run:{}", run.id)],
                     ),
                 )?;
+                if request.resume_session_ref.is_some()
+                    && err.kind == AgentErrorKind::SessionResumeUnavailable
+                {
+                    // P7.4 durable eligibility: committed with the failure so
+                    // the owed one-time fresh fallback survives a crash.
+                    let mut rejected = EventLogEntry::new(
+                        EventType::RunSessionResumeRejected,
+                        format!(
+                            "agent '{}' positively rejected the supplied session continuation reference — the delivery initiation's one-time fresh fallback remains owed",
+                            run.agent
+                        ),
+                        vec![format!("run:{}", run.id)],
+                    );
+                    rejected.room_id = request.room_id.clone();
+                    rejected.task_id = run.task_id.clone();
+                    insert_event(conn, &rejected)?;
+                }
                 Ok(())
             })?;
             Ok(AskOutcome {

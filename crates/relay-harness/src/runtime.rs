@@ -403,6 +403,14 @@ impl<P: HarnessProfile> Agent for HarnessAgent<P> {
         self.profile.capabilities().to_vec()
     }
 
+    fn persists_session_ref(&self) -> bool {
+        self.options.as_ref().is_some_and(|o| o.persist_session_ref)
+    }
+
+    fn resume_arguments(&self, session_ref: &str) -> Result<Vec<String>, AgentError> {
+        self.profile.resume_arguments(session_ref)
+    }
+
     fn run<'a>(
         &'a self,
         request: &'a AgentRequest,

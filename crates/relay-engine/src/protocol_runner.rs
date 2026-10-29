@@ -508,7 +508,7 @@ impl ProtocolRunner<'_> {
                         DeliveryError::Pending(_) | DeliveryError::Duplicate(_) => {
                             (StopReason::DeliveryPending, None)
                         }
-                        DeliveryError::Refusal(_) => {
+                        DeliveryError::Refusal(_) | DeliveryError::DuplicateFallback(_) => {
                             // A cancellation may have become terminal since the facts read.
                             if failed(store.conn(), &requests)? {
                                 (StopReason::RequestFailed, None)
@@ -520,7 +520,7 @@ impl ProtocolRunner<'_> {
                             Some(stop) => stop,
                             None => return Err(input()),
                         },
-                        DeliveryError::Room(_) | DeliveryError::Unported { .. } => {
+                        DeliveryError::Room(_) => {
                             return Err(input());
                         }
                     };

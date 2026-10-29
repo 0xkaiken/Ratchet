@@ -254,6 +254,24 @@ pub fn artifacts_for_room_kind(
     )
 }
 
+/// Every artifact of one kind, in insertion order.
+pub fn artifacts_of_kind(conn: &Connection, kind: ArtifactKind) -> Result<Vec<Artifact>> {
+    query_artifacts(conn, "WHERE kind = ? ORDER BY rowid ASC", &[kind.as_str()])
+}
+
+/// One Room task's artifacts, in insertion order.
+pub fn artifacts_for_room_task(
+    conn: &Connection,
+    room_id: &str,
+    task_id: &str,
+) -> Result<Vec<Artifact>> {
+    query_artifacts(
+        conn,
+        "WHERE room_id = ? AND task_id = ? ORDER BY rowid ASC",
+        &[room_id, task_id],
+    )
+}
+
 /// `relay inspect` order: `created_at ASC, rowid ASC`.
 pub fn artifacts_for_task(conn: &Connection, task_id: &str) -> Result<Vec<Artifact>> {
     query_artifacts(
@@ -825,6 +843,15 @@ pub fn load_decision(conn: &Connection, id: &str) -> Result<Option<Decision>> {
 /// A Room's decisions in insertion order.
 pub fn decisions_for_room(conn: &Connection, room_id: &str) -> Result<Vec<Decision>> {
     query_decisions(conn, "WHERE room_id = ? ORDER BY rowid ASC", &[room_id])
+}
+
+/// A Room's decisions oldest first (`created_at ASC, rowid ASC`).
+pub fn decisions_for_room_by_time(conn: &Connection, room_id: &str) -> Result<Vec<Decision>> {
+    query_decisions(
+        conn,
+        "WHERE room_id = ? ORDER BY created_at ASC, rowid ASC",
+        &[room_id],
+    )
 }
 
 type DecisionRow = ([String; 8], [Option<String>; 9]);

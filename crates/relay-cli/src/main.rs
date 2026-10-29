@@ -220,6 +220,31 @@ fn room_command() -> Command {
                 .arg(selector()),
         )
         .subcommand(
+            Command::new("ask")
+                .about("Ask one persisted Room role and save the canonical request/reply pair.")
+                .arg(
+                    Arg::new("target")
+                        .required(true)
+                        .help("Persisted Room role in @role form."),
+                )
+                .arg(
+                    Arg::new("prompt")
+                        .required(true)
+                        .help("Question for the addressed Room seat."),
+                )
+                .arg(
+                    Arg::new("by")
+                        .long("by")
+                        .required(true)
+                        .help("Bare human identity recorded as human:<id> provenance."),
+                )
+                .arg(
+                    Arg::new("room")
+                        .long("room")
+                        .help("Room name, ID, or unique ID prefix; defaults to the active Room."),
+                ),
+        )
+        .subcommand(
             Command::new("bind")
                 .about("Create or rebind one stable role seat.")
                 .arg(selector())
@@ -610,6 +635,17 @@ fn room(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
         Some(("close", args)) => {
             let room = relay_ops::close_room(&root, &selector(args))?;
             render::room(&room, false);
+        }
+        Some(("ask", args)) => {
+            let exchange = runtime()?.block_on(relay_ops::room_ask(
+                &root,
+                &ProcessEnv,
+                arg(args, "target").unwrap_or_default(),
+                arg(args, "prompt").unwrap_or_default(),
+                arg(args, "by").unwrap_or_default(),
+                arg(args, "room"),
+            ))?;
+            render::room_exchange(&exchange);
         }
         Some(("bind", args)) => {
             let state = relay_ops::bind_room(

@@ -437,11 +437,22 @@ fn finding_row(row: &Row<'_>) -> rusqlite::Result<Finding> {
 
 /// A Room's findings in insertion order.
 pub fn findings_for_room(conn: &Connection, room_id: &str) -> Result<Vec<Finding>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {FINDING_COLUMNS} FROM findings WHERE room_id = ? ORDER BY rowid ASC"
-    ))?;
+    query_findings(conn, "WHERE room_id = ? ORDER BY rowid ASC", room_id)
+}
+
+/// A Room's findings oldest first (`created_at ASC, rowid ASC`).
+pub fn findings_for_room_by_time(conn: &Connection, room_id: &str) -> Result<Vec<Finding>> {
+    query_findings(
+        conn,
+        "WHERE room_id = ? ORDER BY created_at ASC, rowid ASC",
+        room_id,
+    )
+}
+
+fn query_findings(conn: &Connection, clause: &str, arg: &str) -> Result<Vec<Finding>> {
+    let mut stmt = conn.prepare(&format!("SELECT {FINDING_COLUMNS} FROM findings {clause}"))?;
     let rows = stmt
-        .query_map([room_id], finding_row)?
+        .query_map([arg], finding_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }

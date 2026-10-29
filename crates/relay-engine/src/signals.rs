@@ -8,7 +8,6 @@
 //! coordination input, never authority.
 
 use relay_domain::Timestamp;
-use relay_domain::lifecycle::validate_provenance;
 use relay_domain::new_id;
 use relay_domain::policy::{PolicyEnvelope, PolicyRefusal, Principal};
 use relay_domain::pytext::prefix;
@@ -28,6 +27,7 @@ use rusqlite::Connection;
 
 use crate::BuildError;
 use crate::bus::{BusError, ConversationBus, DEFAULT_MAX_THREAD_DEPTH, PolicyGate, RoleResolver};
+use crate::decision_references::{ReferenceError, validate_decision_references};
 use crate::delivery::{AgentFactory, DeliveryError, MessageDelivery, deliveries_for_message};
 
 /// The communication seams the build driver consumes.
@@ -602,155 +602,6 @@ fn decision_promoted(
     )
 }
 
-/// Reference `_scope` for a task- or Room-scoped decision.
-fn in_scope(
-    conn: &Connection,
-    decision: &Decision,
-    task_id: Option<&str>,
-    room_id: Option<&str>,
-    evidence: bool,
-) -> Result<bool, StoreError> {
-    if let Some(decision_task) = decision.task_id.as_deref() {
-        if task_id != Some(decision_task) {
-            return Ok(false);
-        }
-        return Ok(room_id == decision.room_id.as_deref()
-            || (evidence && decision.room_id.is_some() && room_id.is_none()));
-    }
-    let Some(decision_room) = decision.room_id.as_deref() else {
-        return Ok(false);
-    };
-    let Some(task_id) = task_id else {
-        return Ok(room_id == Some(decision_room));
-    };
-    Ok(rows::load_task(conn, task_id)?.is_some_and(|t| {
-        t.room_id.as_deref() == Some(decision_room)
-            && (room_id == Some(decision_room) || (evidence && room_id.is_none()))
-    }))
-}
-
-/// One explicit citation (reference `validate_decision_reference`);
-/// `Ok(false)` when it is missing, foreign, cyclic or malformed.
-fn reference_is_valid(
-    conn: &Connection,
-    decision: &Decision,
-    reference: &str,
-    seen: &[String],
-) -> Result<bool, StoreError> {
-    let Some((kind, record_id)) = reference.split_once(':') else {
-        return Ok(false);
-    };
-    if record_id.is_empty() {
-        return Ok(false);
-    }
-    match kind {
-        "message" => Ok(match rows::load_message(conn, record_id)? {
-            Some(m) => in_scope(
-                conn,
-                decision,
-                m.task_id.as_deref(),
-                m.room_id.as_deref(),
-                false,
-            )?,
-            None => false,
-        }),
-        // Findings are Room records (slice R6); a task-only decision can
-        // never cite one in scope.
-        "finding" => Ok(false),
-        "plan" | "artifact" => Ok(match rows::load_artifact(conn, record_id)? {
-            Some(a) if kind != "plan" || a.kind == ArtifactKind::Plan => in_scope(
-                conn,
-                decision,
-                a.task_id.as_deref(),
-                a.room_id.as_deref(),
-                false,
-            )?,
-            _ => false,
-        }),
-        "evidence" => {
-            let Some(record) = rows::load_evidence(conn, record_id)? else {
-                return Ok(false);
-            };
-            if validate_provenance(&record).is_err() {
-                return Ok(false);
-            }
-            let Some(task) = rows::load_task(conn, &record.task_id)? else {
-                return Ok(false);
-            };
-            if !in_scope(conn, decision, Some(&task.id), None, true)? {
-                return Ok(false);
-            }
-            if let Some(run_id) = &record.run_id
-                && !rows::load_run(conn, run_id)?
-                    .is_some_and(|r| r.task_id.as_deref() == Some(record.task_id.as_str()))
-            {
-                return Ok(false);
-            }
-            if let Some(tool_run_id) = &record.tool_run_id {
-                let parent =
-                    match rows::load_tool_run(conn, tool_run_id)?.and_then(|t| t.parent_run_id) {
-                        Some(parent_id) => rows::load_run(conn, &parent_id)?,
-                        None => None,
-                    };
-                if !parent.is_some_and(|p| p.task_id.as_deref() == Some(record.task_id.as_str())) {
-                    return Ok(false);
-                }
-            }
-            if let Some(artifact_id) = &record.artifact_id
-                && !rows::load_artifact(conn, artifact_id)?
-                    .is_some_and(|a| a.task_id.as_deref() == Some(record.task_id.as_str()))
-            {
-                return Ok(false);
-            }
-            Ok(true)
-        }
-        "decision" => {
-            let Some(record) = rows::load_decision(conn, record_id)? else {
-                return Ok(false);
-            };
-            if record.id == decision.id
-                || seen.contains(&record.id)
-                || !in_scope(
-                    conn,
-                    decision,
-                    record.task_id.as_deref(),
-                    record.room_id.as_deref(),
-                    false,
-                )?
-            {
-                return Ok(false);
-            }
-            let mut deeper = seen.to_vec();
-            deeper.push(record.id.clone());
-            for child in record
-                .references
-                .iter()
-                .filter(|r| r.starts_with("decision:"))
-            {
-                if !reference_is_valid(conn, decision, child, &deeper)? {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        }
-        _ => Ok(false),
-    }
-}
-
-fn references_are_valid(conn: &Connection, decision: &Decision) -> Result<bool, StoreError> {
-    if let Some(task_id) = &decision.task_id
-        && !rows::load_task(conn, task_id)?.is_some_and(|t| t.room_id == decision.room_id)
-    {
-        return Ok(false);
-    }
-    for reference in &decision.references {
-        if !reference_is_valid(conn, decision, reference, &[])? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 fn event_between(
     kind: EventType,
     task: &Task,
@@ -805,8 +656,10 @@ fn promote_planner_decision(
             },
         )
     };
-    if !references_are_valid(store.conn(), &decision)? {
-        return Ok(None);
+    match validate_decision_references(store.conn(), &decision) {
+        Ok(()) => {}
+        Err(ReferenceError::Invalid(_)) => return Ok(None),
+        Err(ReferenceError::Store(err)) => return Err(err.into()),
     }
     let exchange_refs = vec![
         format!("task:{}", task.id),

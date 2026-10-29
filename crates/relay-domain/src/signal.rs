@@ -772,3 +772,63 @@ mod tests {
         assert_eq!(Escalation::decode(&encoded), Some(escalation));
     }
 }
+
+/// A strict `relay.room_decision.v1` reply (P7.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomDecisionPayload {
+    pub accept: bool,
+    pub statement: String,
+    pub rationale: Option<String>,
+    pub references: Vec<String>,
+    pub supersedes_decision_id: Option<String>,
+}
+
+/// Strictly decode a `relay room decide` reply; `None` for ordinary prose
+/// or any object that fails validation (it then promotes nothing).
+pub fn parse_room_decision(text: &str) -> Option<RoomDecisionPayload> {
+    if !text.contains("relay.room_decision.v1") {
+        return None;
+    }
+    let value = parse_strict(text, MAX_SIGNAL_DEPTH).ok()?;
+    if !only_keys(
+        &value,
+        &[
+            "schema_version",
+            "outcome",
+            "statement",
+            "rationale",
+            "references",
+            "supersedes_decision_id",
+        ],
+    ) {
+        return None;
+    }
+    if value.get("schema_version")?.as_str()? != "relay.room_decision.v1" {
+        return None;
+    }
+    let accept = match value.get("outcome")?.as_str()? {
+        "accept" => true,
+        "reject" => false,
+        _ => return None,
+    };
+    let statement = bounded_text(value.get("statement")?)?;
+    let rationale = match value.get("rationale") {
+        None | Some(Json::Null) => None,
+        Some(v) => Some(bounded_text(v)?),
+    };
+    let references = str_tuple(value.get("references"))?;
+    let supersedes_decision_id = match value.get("supersedes_decision_id") {
+        None | Some(Json::Null) => None,
+        Some(v) => Some(v.as_str().filter(|s| !s.is_empty())?.to_owned()),
+    };
+    if !accept && supersedes_decision_id.is_some() {
+        return None;
+    }
+    Some(RoomDecisionPayload {
+        accept,
+        statement,
+        rationale,
+        references,
+        supersedes_decision_id,
+    })
+}

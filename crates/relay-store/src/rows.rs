@@ -840,6 +840,36 @@ pub fn load_decision(conn: &Connection, id: &str) -> Result<Option<Decision>> {
         .next())
 }
 
+/// The decision promoted from one canonical reply, if any.
+pub fn decision_for_reply(conn: &Connection, reply_id: &str) -> Result<Option<Decision>> {
+    Ok(query_decisions(
+        conn,
+        "WHERE source_reply_id = ? ORDER BY rowid ASC",
+        &[reply_id],
+    )?
+    .into_iter()
+    .next())
+}
+
+/// Decisions that name `decision_id` as their superseded predecessor.
+pub fn decisions_superseding(conn: &Connection, decision_id: &str) -> Result<Vec<Decision>> {
+    query_decisions(conn, "WHERE supersedes_decision_id = ?", &[decision_id])
+}
+
+/// Rewrite a decision's status (reference `update_model(Decision)`; the
+/// other columns are immutable in practice).
+pub fn update_decision_status(
+    conn: &Connection,
+    decision_id: &str,
+    status: DecisionStatus,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE decisions SET status = ? WHERE id = ?",
+        params![status.as_str(), decision_id],
+    )?;
+    Ok(())
+}
+
 /// A Room's decisions in insertion order.
 pub fn decisions_for_room(conn: &Connection, room_id: &str) -> Result<Vec<Decision>> {
     query_decisions(conn, "WHERE room_id = ? ORDER BY rowid ASC", &[room_id])

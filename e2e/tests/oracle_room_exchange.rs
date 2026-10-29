@@ -258,3 +258,160 @@ fn room_ask_resumes_and_falls_back() {
     o.attach("harness_records", json!(records));
     o.finish();
 }
+
+fn decision(outcome: &str, statement: &str, extra: &Value) -> FakeResponse {
+    let mut payload = json!({
+        "schema_version": "relay.room_decision.v1",
+        "outcome": outcome,
+        "statement": statement,
+    });
+    if let (Some(target), Some(fields)) = (payload.as_object_mut(), extra.as_object()) {
+        target.extend(fields.clone());
+    }
+    FakeResponse::completion(&payload.to_string(), 20, 10)
+}
+
+fn decide<'a>(question: &'a str, extra: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec!["room", "decide", "@planner", question, "--by", "utku"];
+    args.extend_from_slice(extra);
+    args
+}
+
+fn ids(o: &Oracle, table: &str) -> Vec<String> {
+    o.ledger()
+        .rows(table)
+        .iter()
+        .filter_map(|row| row["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// `relay room decide` asks the planner seat for a strict
+/// `relay.room_decision.v1` reply and promotes a valid one into a canonical
+/// Room decision; anything else promotes nothing.
+#[test]
+fn room_decide_promotes_decisions() {
+    let Some(mut o) = Oracle::start("room_decide_promotes_decisions", Slice::R6(3)) else {
+        return;
+    };
+    o.set_env("OPENAI_API_KEY", TEST_KEY);
+    let config = |base_url: &str| {
+        format!(
+            "agents:\n{}{}roles:\n  planner: pl\n  implementer: codex\n",
+            api_agent("pl", base_url),
+            api_agent("codex", base_url),
+        )
+    };
+    let serve = |o: &mut Oracle, responses: Vec<FakeResponse>, label: &str| {
+        let server = FakeOpenAi::start(responses);
+        o.placeholder(&server.port().to_string(), label);
+        o.write("relay.yaml", &config(&server.base_url()));
+        server
+    };
+
+    let first = serve(
+        &mut o,
+        vec![FakeResponse::completion("Cache reads, not writes.", 10, 5)],
+        "<port-1>",
+    );
+    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.relay(&["room", "create", "Design"]).exit_code, 0);
+    assert_eq!(o.relay(&ask("Where do we cache?", &[])).exit_code, 0);
+    let asked = ids(&o, "messages")[0].clone();
+    let wrong_seat = o.relay(&["room", "decide", "@implementer", "x", "--by", "utku"]);
+    assert_eq!(wrong_seat.exit_code, 1, "{wrong_seat:?}");
+    assert!(
+        wrong_seat
+            .stdout
+            .contains("addresses the planner seat only"),
+        "{wrong_seat:?}"
+    );
+
+    let second = serve(
+        &mut o,
+        vec![
+            decision(
+                "accept",
+                "Adopt a read-through cache.",
+                &json!({"rationale": "Reads dominate.", "references": [format!("message:{asked}")]}),
+            ),
+            FakeResponse::completion("I think we should cache.", 10, 5),
+            decision("reject", "Shard the cache now.", &json!({})),
+            decision(
+                "accept",
+                "Cite a ghost.",
+                &json!({"references": ["message:does-not-exist"]}),
+            ),
+            decision(
+                "reject",
+                "Reject and supersede.",
+                &json!({"supersedes_decision_id": "anything"}),
+            ),
+        ],
+        "<port-2>",
+    );
+    let accepted = o.relay(&decide("Read-through or write-through?", &[]));
+    assert_eq!(accepted.exit_code, 0, "{accepted:?}");
+    assert!(
+        accepted
+            .stdout
+            .contains("[accepted]: Adopt a read-through cache."),
+        "{accepted:?}"
+    );
+    let first_decision = ids(&o, "decisions")[0].clone();
+    for (question, outcome) in [
+        ("Prose please?", 1),
+        ("Shard now?", 0),
+        ("Ghost?", 1),
+        ("Both?", 1),
+    ] {
+        let step = o.relay(&decide(question, &["--room", "design"]));
+        assert_eq!(step.exit_code, outcome, "{question}: {step:?}");
+        if outcome == 1 {
+            assert!(
+                step.stdout.contains("ERROR no canonical decision promoted"),
+                "{step:?}"
+            );
+        }
+    }
+    assert_eq!(o.ledger().count("decisions"), 2);
+
+    let third = serve(
+        &mut o,
+        vec![
+            decision(
+                "accept",
+                "Adopt a write-through cache.",
+                &json!({"supersedes_decision_id": first_decision}),
+            ),
+            decision(
+                "accept",
+                "Supersede it again.",
+                &json!({"supersedes_decision_id": first_decision}),
+            ),
+            FakeResponse::completion("Noted.", 10, 5),
+        ],
+        "<port-3>",
+    );
+    let superseding = o.relay(&decide("Switch to write-through?", &[]));
+    assert_eq!(superseding.exit_code, 0, "{superseding:?}");
+    let stale = o.relay(&decide("Again?", &[]));
+    assert_eq!(stale.exit_code, 1, "{stale:?}");
+    // The planner's next context lists the live accepted decisions.
+    assert_eq!(o.relay(&ask("What did we decide?", &[])).exit_code, 0);
+    let feed = o.relay(&["room", "resume", "Design"]);
+    assert_eq!(feed.exit_code, 0, "{feed:?}");
+    for expected in [
+        "decision_accepted pl: accepted: Adopt a read-through cache.",
+        "decision_rejected pl: rejected: Shard the cache now.",
+        "decision_superseded relay:rooms: superseded by",
+    ] {
+        assert!(feed.stdout.contains(expected), "{expected}: {feed:?}");
+    }
+
+    let requests: Vec<Value> = [first, second, third]
+        .into_iter()
+        .map(FakeOpenAi::finish)
+        .collect();
+    o.attach("openai_requests", json!(requests));
+    o.finish();
+}

@@ -56,6 +56,20 @@ pub(crate) fn role_resolver(config: &RelayConfig) -> RoleResolver {
     )
 }
 
+/// A persisted Room's seats route roles; configured agents stay known
+/// senders (reference `seat_resolver_for_room`).
+pub(crate) fn seat_resolver(room: &Room, config: &RelayConfig) -> RoleResolver {
+    let mut known: Vec<String> = room.members.iter().map(|m| m.agent.clone()).collect();
+    known.extend(config.agents.iter().map(|(n, _)| n.clone()));
+    RoleResolver::new(
+        room.members
+            .iter()
+            .map(|m| (m.role.clone(), m.agent.clone()))
+            .collect(),
+        known,
+    )
+}
+
 /// Frozen communication policy (reference `policy_from_config`).
 pub(crate) fn policy_gate(config: &RelayConfig) -> PolicyGate {
     let communication = config.communication.as_ref();
@@ -379,17 +393,7 @@ fn with_signals<T>(
 ) -> T {
     let resolver = match room {
         None => role_resolver(config),
-        Some(room) => {
-            let mut known: Vec<String> = room.members.iter().map(|m| m.agent.clone()).collect();
-            known.extend(config.agents.iter().map(|(n, _)| n.clone()));
-            RoleResolver::new(
-                room.members
-                    .iter()
-                    .map(|m| (m.role.clone(), m.agent.clone()))
-                    .collect(),
-                known,
-            )
-        }
+        Some(room) => seat_resolver(room, config),
     };
     let gate = policy_gate(config);
     let factory = ConfigAgentFactory { config, env, root };

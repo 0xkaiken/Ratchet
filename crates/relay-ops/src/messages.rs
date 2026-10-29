@@ -1,6 +1,7 @@
 //! `task-create` and `message-send` (reference
 //! `relay/server/operations.py::create_task/send_message`): draft tasks and
-//! addressed human messages persisted without invoking any agent.
+//! addressed human messages, task- or Room-scoped, persisted without
+//! invoking any agent.
 
 use std::path::Path;
 
@@ -14,7 +15,7 @@ use relay_store::records::insert_event;
 use relay_store::{Store, rows};
 
 use crate::OpsError;
-use crate::tasks::{policy_gate, role_resolver};
+use crate::tasks::{policy_gate, role_resolver, seat_resolver};
 
 /// A safe, expected refusal at the operations boundary (reference
 /// `OperationError`).
@@ -111,21 +112,31 @@ pub fn send_message(root: &Path, request: &HumanMessage<'_>) -> Result<Message, 
         return Err(refused("message content must not be empty"));
     }
     let config = load_config(root)?;
-    workspace(&store, root)?;
-    if request.room.is_some() {
-        return Err(OpsError::Unported {
-            what: "Room-addressed messages",
-            slice: "R6",
-        });
-    }
-    let task_id = match request.task {
-        Some(selector) => Some(select_task(&store, selector)?.id),
+    let workspace = workspace(&store, root)?;
+    let room = match request.room {
+        Some(selector) => Some(
+            relay_engine::rooms::resolve(store.conn(), &workspace.id, selector)
+                .map_err(OpsError::from)?,
+        ),
         None => None,
     };
-    if task_id.is_none() {
+    let task_id = match request.task {
+        Some(selector) => {
+            let task = select_task(&store, selector)?;
+            if let Some(room) = &room
+                && task.room_id.as_deref() != Some(room.id.as_str())
+            {
+                return Err(refused("task does not belong to the selected Room"));
+            }
+            Some(task.id)
+        }
+        None => None,
+    };
+    if room.is_none() && task_id.is_none() {
         return Err(refused("message needs a Room or task"));
     }
     let mut message = Message {
+        room_id: room.as_ref().map(|r| r.id.clone()),
         task_id,
         ..Message::new(&format!("human:{by}"), kind, request.content)
     };
@@ -133,7 +144,11 @@ pub fn send_message(root: &Path, request: &HumanMessage<'_>) -> Result<Message, 
         Some(role) => message.recipient_role = Some(role.to_owned()),
         None => message.recipient = Some(request.recipient.to_owned()),
     }
-    let resolver = role_resolver(&config);
+    // A Room routes roles through its persisted seats (P7.3).
+    let resolver = match &room {
+        Some(room) => seat_resolver(room, &config),
+        None => role_resolver(&config),
+    };
     let gate = policy_gate(&config);
     ConversationBus::new(Some(&resolver), Some(&gate))
         .send(&mut store, message, DEFAULT_MAX_THREAD_DEPTH)

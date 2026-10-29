@@ -222,3 +222,110 @@ fn history_lists_and_details_runs() {
     assert_eq!(missing.exit_code, 1, "{missing:?}");
     o.finish();
 }
+
+/// `message-send --room` persists a human message into a Room: role
+/// addresses resolve through the Room's seats, the Room's OPEN fence
+/// applies, and a task named alongside must belong to that Room.
+#[test]
+fn message_send_to_rooms() {
+    let Some(mut o) = Oracle::start("message_send_to_rooms", Slice::R6(6)) else {
+        return;
+    };
+    prepared(&mut o);
+    assert_eq!(o.relay(&["room", "create", "Design"]).exit_code, 0);
+    // A rebound seat routes the role, not the config binding.
+    assert_eq!(
+        o.relay(&["room", "bind", "Design", "planner", "codex"])
+            .exit_code,
+        0
+    );
+    let to_seat = o.relay_exact(&[
+        "message-send",
+        "@planner",
+        "Please plan in the Room.",
+        "--by",
+        "utku",
+        "--room",
+        "design",
+    ]);
+    assert_eq!(to_seat.exit_code, 0, "{to_seat:?}");
+    assert!(
+        to_seat.stdout.contains("\"recipient\": \"codex\""),
+        "{to_seat:?}"
+    );
+    let direct = o.relay_exact(&[
+        "message-send",
+        "pl",
+        "FYI",
+        "--by",
+        "utku",
+        "--room",
+        "Design",
+        "--type",
+        "note",
+    ]);
+    assert_eq!(direct.exit_code, 0, "{direct:?}");
+
+    let created = o.relay_exact(&["task-create", "Standalone"]);
+    let task: serde_json::Value = serde_json::from_str(created.stdout.trim()).expect("task json");
+    let id = task["id"].as_str().expect("id").to_owned();
+    for (args, expected) in [
+        (
+            vec![
+                "message-send",
+                "pl",
+                "x",
+                "--by",
+                "utku",
+                "--room",
+                "Design",
+                "--task",
+                &id,
+            ],
+            "task does not belong to the selected Room",
+        ),
+        (
+            vec![
+                "message-send",
+                "pl",
+                "x",
+                "--by",
+                "utku",
+                "--room",
+                "Nowhere",
+            ],
+            "does not exist in this workspace",
+        ),
+        (
+            vec![
+                "message-send",
+                "@reviewer",
+                "x",
+                "--by",
+                "utku",
+                "--room",
+                "Design",
+            ],
+            "",
+        ),
+    ] {
+        let refused = o.relay(&args);
+        assert_eq!(refused.exit_code, 1, "{refused:?}");
+        assert!(refused.stdout.contains(expected), "{expected}: {refused:?}");
+    }
+
+    assert_eq!(o.relay(&["room", "close", "Design"]).exit_code, 0);
+    let closed = o.relay(&[
+        "message-send",
+        "pl",
+        "Anyone?",
+        "--by",
+        "utku",
+        "--room",
+        "Design",
+    ]);
+    assert_eq!(closed.exit_code, 1, "{closed:?}");
+    assert!(closed.stdout.contains("is closed"), "{closed:?}");
+    assert_eq!(o.relay(&["room", "resume", "Design"]).exit_code, 0);
+    o.finish();
+}

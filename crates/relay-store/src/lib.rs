@@ -49,6 +49,18 @@ impl Store {
         Ok(store)
     }
 
+    /// Open an existing ledger read-only, without migrating it (reference
+    /// `_open_db_readonly`): SQLite refuses every write on this connection.
+    /// The caller checks [`Store::schema_version`].
+    pub fn open_read_only(path: &Path) -> Result<Store> {
+        let conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.execute_batch("PRAGMA query_only=ON; PRAGMA busy_timeout=5000;")?;
+        Ok(Store { conn })
+    }
+
     /// Run `body` in one `BEGIN IMMEDIATE` transaction: committed when it
     /// returns `Ok`, rolled back otherwise (reference `store.transaction()`).
     pub fn transaction<T>(&mut self, body: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {

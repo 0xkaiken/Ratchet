@@ -82,20 +82,28 @@ impl Json {
     /// escaped).
     pub fn pydantic(&self) -> String {
         let mut out = String::new();
-        self.write_pydantic(&mut out);
+        self.write_raw(&mut out, ",", ":");
         out
     }
 
-    fn write_pydantic(&self, out: &mut String) {
+    /// `json.dumps(ensure_ascii=False)`: insertion order, spaced
+    /// separators, non-ASCII written raw.
+    pub fn python_unicode(&self) -> String {
+        let mut out = String::new();
+        self.write_raw(&mut out, ", ", ": ");
+        out
+    }
+
+    fn write_raw(&self, out: &mut String, item_sep: &str, key_sep: &str) {
         match self {
             Json::Str(s) => write_raw_str(out, s),
             Json::Array(items) => {
                 out.push('[');
                 for (i, item) in items.iter().enumerate() {
                     if i > 0 {
-                        out.push(',');
+                        out.push_str(item_sep);
                     }
-                    item.write_pydantic(out);
+                    item.write_raw(out, item_sep, key_sep);
                 }
                 out.push(']');
             }
@@ -103,15 +111,15 @@ impl Json {
                 out.push('{');
                 for (i, (key, value)) in pairs.iter().enumerate() {
                     if i > 0 {
-                        out.push(',');
+                        out.push_str(item_sep);
                     }
                     write_raw_str(out, key);
-                    out.push(':');
-                    value.write_pydantic(out);
+                    out.push_str(key_sep);
+                    value.write_raw(out, item_sep, key_sep);
                 }
                 out.push('}');
             }
-            other => other.write(out, false, ",", ":"),
+            other => other.write(out, false, item_sep, key_sep),
         }
     }
 

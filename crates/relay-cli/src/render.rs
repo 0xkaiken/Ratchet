@@ -837,6 +837,147 @@ pub fn room_graph_json(graph: &relay_ops::RoomGraph) -> String {
     .python()
 }
 
+/// Python truthiness of a provenance field: non-empty string or list.
+fn truthy(value: Option<&Json>) -> bool {
+    match value {
+        Some(Json::Str(text)) => !text.is_empty(),
+        Some(Json::Array(items)) => !items.is_empty(),
+        _ => false,
+    }
+}
+
+fn text<'a>(value: &'a Json, key: &str) -> Option<&'a str> {
+    value
+        .get(key)
+        .and_then(Json::as_str)
+        .filter(|t| !t.is_empty())
+}
+
+fn joined(value: Option<&Json>, key: Option<&str>) -> String {
+    match value {
+        Some(Json::Array(items)) => items
+            .iter()
+            .filter_map(|item| match key {
+                Some(key) => item.get(key).and_then(Json::as_str),
+                None => item.as_str(),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => String::new(),
+    }
+}
+
+/// `relay why` human output (reference `relay/cli/main.py::why`), one line
+/// per entry.
+pub fn decision_provenance(view: &Json) -> Vec<String> {
+    let empty = Json::Null;
+    let item = view.get("decision").unwrap_or(&empty);
+    let mut lines = vec![
+        format!(
+            "Decision {} [{}]: {}",
+            text(item, "id").unwrap_or_default(),
+            text(item, "status").unwrap_or_default(),
+            text(item, "statement").unwrap_or_default(),
+        ),
+        format!(
+            "Reason: {}",
+            text(item, "rationale").unwrap_or("not recorded")
+        ),
+        format!(
+            "Proposed by: {}",
+            text(item, "proposed_by").unwrap_or("not recorded")
+        ),
+        format!(
+            "Accepted by: {}",
+            text(item, "accepted_by").unwrap_or("not applicable")
+        ),
+    ];
+    let canonical = view.get("canonical_fields").unwrap_or(&empty);
+    let fields = [
+        ("supported_by", "Supported by"),
+        ("challenged_by", "Challenged by"),
+        ("verified_by", "Repository verification"),
+        ("alternatives_considered", "Rejected alternative"),
+        ("primary_objection", "Primary objection"),
+    ];
+    if fields.iter().any(|(key, _)| truthy(canonical.get(key))) {
+        lines.push("Recorded on Decision:".to_owned());
+        for (key, label) in fields {
+            let value = canonical.get(key);
+            if truthy(value) {
+                let shown = match value {
+                    Some(Json::Str(text)) => text.clone(),
+                    other => joined(other, None),
+                };
+                lines.push(format!("{label}: {shown}"));
+            }
+        }
+    }
+    let exchange = view.get("exchange").unwrap_or(&empty);
+    lines.push(format!(
+        "Exchange: {} -> {}",
+        text(exchange, "proposal_message_id").unwrap_or("?"),
+        text(exchange, "reply_message_id").unwrap_or("?"),
+    ));
+    if let Some(proposal) = text(exchange, "proposal_text") {
+        lines.push(format!("Proposal: {proposal}"));
+    }
+    if let Some(reply) = text(exchange, "reply_text") {
+        lines.push(format!("Reply: {reply}"));
+    }
+    if let Some(Json::Array(nodes)) = view.get("citation_nodes") {
+        for node in nodes {
+            lines.push(format!(
+                "Cited {} [{}] by {}: {}",
+                node.get("reference")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default(),
+                node.get("kind").and_then(Json::as_str).unwrap_or_default(),
+                node.get("by").and_then(Json::as_str).unwrap_or_default(),
+                node.get("summary")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default(),
+            ));
+        }
+    }
+    lines.push("Decision graph:".to_owned());
+    if let Some(Json::Object(classes)) = view.get("graph").and_then(|g| g.get("nodes")) {
+        for (kind, nodes) in classes {
+            let refs = joined(Some(nodes), Some("provenance_ref"));
+            let refs = if refs.is_empty() {
+                "(unrecorded)".to_owned()
+            } else {
+                refs
+            };
+            lines.push(format!("  {kind}: {refs}"));
+        }
+    }
+    for (key, label) in [
+        ("support", "Support"),
+        ("objections", "Objections"),
+        ("evidence", "Evidence"),
+        ("alternatives", "Alternatives"),
+        ("references", "References"),
+    ] {
+        if truthy(view.get(key)) {
+            lines.push(format!("{label}: {}", joined(view.get(key), None)));
+        }
+    }
+    if let Some(successor) = view
+        .get("supersession")
+        .and_then(|s| text(s, "successor_id"))
+    {
+        lines.push(format!("Superseded by: {successor}"));
+    }
+    if truthy(view.get("gaps")) {
+        lines.push(format!(
+            "Provenance gaps: {}",
+            joined(view.get("gaps"), None)
+        ));
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

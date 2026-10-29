@@ -19,7 +19,7 @@ use crate::render::{
 };
 
 /// Slice that ports each not-yet-ported reference command.
-const COMMAND_SLICES: &[(&str, &str)] = &[("why", "R7"), ("serve", "R7")];
+const COMMAND_SLICES: &[(&str, &str)] = &[("serve", "R7")];
 
 fn cli() -> Command {
     Command::new("relay")
@@ -181,6 +181,21 @@ fn cli() -> Command {
                         .long("json")
                         .action(clap::ArgAction::SetTrue)
                         .help("Machine-readable discussion."),
+                ),
+        )
+        .subcommand(
+            Command::new("why")
+                .about("Explain a canonical Room or build decision from persisted records.")
+                .arg(
+                    Arg::new("decision_id")
+                        .required(true)
+                        .help("Decision ID or unique ID prefix."),
+                )
+                .arg(
+                    Arg::new("json")
+                        .long("json")
+                        .action(clap::ArgAction::SetTrue)
+                        .help("Versioned provenance JSON."),
                 ),
         )
         .subcommand(room_command())
@@ -375,6 +390,7 @@ fn main() -> ExitCode {
         Some(("discuss", args)) => discuss(args),
         Some(("inspect-discussion", args)) => inspect_discussion(args),
         Some(("room", args)) => room(args),
+        Some(("why", args)) => Ok(why(args)),
         Some((command, _)) => return unported(command),
         None => {
             eprintln!("usage: relay <COMMAND>");
@@ -636,6 +652,27 @@ fn history(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
         anstream::println!("{}", render::history_table(&runs));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Errors go to stderr, unstyled (reference `typer.echo(..., err=True)`).
+fn why(args: &clap::ArgMatches) -> ExitCode {
+    let view =
+        cwd().and_then(|root| relay_ops::why(&root, arg(args, "decision_id").unwrap_or_default()));
+    let view = match view {
+        Ok(view) => view,
+        Err(err) => {
+            anstream::eprintln!("ERROR {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if args.get_flag("json") {
+        anstream::println!("{}", view.python_unicode());
+    } else {
+        for line in render::decision_provenance(&view) {
+            anstream::println!("{line}");
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 fn inspect(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {

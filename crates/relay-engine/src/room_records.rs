@@ -3,8 +3,11 @@
 //! canonical `Decision` — Relay's explicit act, never a message side
 //! effect.
 
+use relay_domain::json::Json;
 use relay_domain::pytext;
-use relay_domain::records::{Decision, DecisionStatus, EventLogEntry, EventType, Message, Room};
+use relay_domain::records::{
+    Decision, DecisionStatus, EventLogEntry, EventType, Finding, Message, Room,
+};
 use relay_domain::signal::parse_room_decision;
 use relay_store::records::insert_event;
 use relay_store::{Store, StoreError, rows};
@@ -199,4 +202,63 @@ pub fn promote_room_decision(
         }
         Ok(Some(decision))
     })
+}
+
+/// Canonical Room findings for one review record of a Room-bound task
+/// (reference `build_review_findings`): unsaved rows plus their
+/// FINDING_RECORDED markers, persisted by the caller with the review
+/// artifacts. A standalone task mints nothing.
+pub fn build_review_findings(
+    task: &relay_domain::records::Task,
+    review_artifact: &relay_domain::records::Artifact,
+    review_run: &relay_domain::records::Run,
+    report: &relay_domain::review::ReviewReport,
+) -> (Vec<Finding>, Vec<EventLogEntry>) {
+    let Some(room_id) = task.room_id.as_deref() else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut findings = Vec::new();
+    let mut events = Vec::new();
+    for item in &report.findings {
+        let location = item.location.as_ref().map(|l| {
+            let line = |v: Option<i64>| v.map_or(Json::Null, |n| Json::Int(n.to_string()));
+            Json::object(vec![
+                ("path", Json::str(&l.path)),
+                ("start_line", line(l.start_line)),
+                ("end_line", line(l.end_line)),
+            ])
+            .python()
+        });
+        let finding = Finding {
+            id: relay_domain::new_id(),
+            room_id: room_id.to_owned(),
+            task_id: task.id.clone(),
+            review_artifact_id: review_artifact.id.clone(),
+            review_run_id: review_run.id.clone(),
+            source_finding_id: item.id.clone(),
+            severity: item.severity.clone(),
+            title: item.title.clone(),
+            description: item.description.clone(),
+            requested_change: item.requested_change.clone(),
+            validation_expectation: item.validation_expectation.clone(),
+            location_json: location,
+            created_at: relay_domain::Timestamp::now().to_string(),
+        };
+        let mut entry = EventLogEntry::new(
+            EventType::FindingRecorded,
+            format!("{} finding: {}", item.severity, item.title),
+            vec![
+                format!("room:{room_id}"),
+                format!("task:{}", task.id),
+                format!("finding:{}", finding.id),
+                format!("artifact:{}", review_artifact.id),
+            ],
+        );
+        entry.room_id = Some(room_id.to_owned());
+        entry.task_id = Some(task.id.clone());
+        entry.sender = Some(ROOM_RECORDS_SENDER.to_owned());
+        events.push(entry);
+        findings.push(finding);
+    }
+    (findings, events)
 }

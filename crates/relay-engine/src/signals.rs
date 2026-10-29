@@ -29,6 +29,7 @@ use crate::BuildError;
 use crate::bus::{BusError, ConversationBus, DEFAULT_MAX_THREAD_DEPTH, PolicyGate, RoleResolver};
 use crate::decision_references::{ReferenceError, validate_decision_references};
 use crate::delivery::{AgentFactory, DeliveryError, MessageDelivery, deliveries_for_message};
+use crate::room_feed::first_line;
 
 /// The communication seams the build driver consumes.
 pub struct SignalServices<'a> {
@@ -358,6 +359,13 @@ pub fn send_note_signal(
     {
         Ok(_) => Ok(None),
         Err(BusError::Store(err)) => Err(err.into()),
+        // P7.3: the Room's OPEN fence refused the note; a note is
+        // coordination input, so the stage never parks on it.
+        Err(BusError::RoomClosed(text)) => Ok(escalate(
+            store,
+            "room_closed",
+            &room_closed_detail(task, &text),
+        )?),
         Err(err) => Ok(escalate(store, "policy_refused", &err.to_string())?),
     }
 }
@@ -380,9 +388,18 @@ enum Sent {
     Escalated(Artifact),
 }
 
-fn escalate_send_error(err: BusError) -> Result<(&'static str, String), BuildError> {
+/// Human-actionable detail for a Room-fence refusal (P7.3).
+fn room_closed_detail(task: &Task, refusal: &str) -> String {
+    format!(
+        "Room traffic for task '{}' is fenced: {refusal} — resume the Room (relay room resume <room>) and run 'relay continue' again",
+        task.id
+    )
+}
+
+fn escalate_send_error(task: &Task, err: BusError) -> Result<(&'static str, String), BuildError> {
     Ok(match err {
         BusError::Store(err) => return Err(err.into()),
+        BusError::RoomClosed(text) => ("room_closed", room_closed_detail(task, &text)),
         BusError::Policy(
             PolicyRefusal::BlockingBudgetExhausted(t)
             | PolicyRefusal::StageBlockingBudgetExhausted(t),
@@ -429,7 +446,7 @@ fn send_signal(
                 .send(store, message, DEFAULT_MAX_THREAD_DEPTH)
             {
                 Ok(saved) => return Ok(Sent::Message(saved)),
-                Err(err) => escalate_send_error(err)?,
+                Err(err) => escalate_send_error(task, err)?,
             }
         }
     };
@@ -542,6 +559,7 @@ pub async fn resolve_open_signal(
                     let (reason, detail) = match err {
                         DeliveryError::Store(err) => return Err(err.into()),
                         DeliveryError::Pending(t) => ("delivery_pending", t),
+                        DeliveryError::Room(t) => ("room_closed", room_closed_detail(task, &t)),
                         DeliveryError::Bus(BusError::Policy(p)) => match p {
                             PolicyRefusal::BlockingBudgetExhausted(t)
                             | PolicyRefusal::StageBlockingBudgetExhausted(t) => {
@@ -661,12 +679,15 @@ fn promote_planner_decision(
         Err(ReferenceError::Invalid(_)) => return Ok(None),
         Err(ReferenceError::Store(err)) => return Err(err.into()),
     }
-    let exchange_refs = vec![
+    let mut exchange_refs = vec![
         format!("task:{}", task.id),
         format!("decision:{}", decision.id),
         format!("message:{}", message.id),
         format!("message:{}", reply.id),
     ];
+    if let Some(room) = &task.room_id {
+        exchange_refs.insert(0, format!("room:{room}"));
+    }
     let proposed = event_between(
         EventType::DecisionProposed,
         task,
@@ -700,6 +721,7 @@ fn promote_planner_decision(
             let plan = Artifact {
                 kind: ArtifactKind::Plan,
                 content: payload.revised_plan.clone(),
+                room_id: task.room_id.clone(),
                 ..report(task, reply.run_id.as_deref(), String::new())
             };
             let link = PlanRevision {
@@ -711,7 +733,10 @@ fn promote_planner_decision(
                 reply_message_id: reply.id.clone(),
                 author_run_id: reply.run_id.clone().unwrap_or_default(),
             };
-            let link_artifact = report(task, reply.run_id.as_deref(), link.encode());
+            let link_artifact = Artifact {
+                room_id: task.room_id.clone(),
+                ..report(task, reply.run_id.as_deref(), link.encode())
+            };
             let mut evidence = EvidenceRecord::new(
                 EvidenceKind::PlanProduced,
                 &task.id,
@@ -745,6 +770,31 @@ fn promote_planner_decision(
             rows::record_evidence(conn, evidence)?;
             insert_event(conn, &created(plan))?;
             insert_event(conn, &created(link))?;
+            if let (Some(room), Some(current)) = (&task.room_id, current_plan_artifact_id) {
+                // P7.3: a Room-bound task's revised plan becomes the Room's
+                // canonical tip — the feed's entry marker for the new plan.
+                let mut revised = EventLogEntry::new(
+                    EventType::RoomPlanRevised,
+                    format!(
+                        "plan revised by decision {}: {}",
+                        decision.id,
+                        first_line(plan.content.as_deref().unwrap_or_default())
+                    ),
+                    vec![
+                        format!("room:{room}"),
+                        format!("task:{}", task.id),
+                        format!("plan:{}", plan.id),
+                        format!("supersedes_plan:{current}"),
+                        format!("decision:{}", decision.id),
+                        format!("message:{}", message.id),
+                        format!("message:{}", reply.id),
+                    ],
+                );
+                revised.room_id = Some(room.clone());
+                revised.task_id = Some(task.id.clone());
+                revised.sender = Some(SIGNAL_SENDER.to_owned());
+                insert_event(conn, &revised)?;
+            }
         }
         Ok(())
     })?;

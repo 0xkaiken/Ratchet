@@ -147,3 +147,80 @@ impl LoopRecord {
         .canonical()
     }
 }
+
+/// `relay.room.plan_freeze.v1`: the human freeze of one planner-authored
+/// plan (P7.3), and the chain edge when it supersedes a plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomPlanFreeze {
+    pub room_id: String,
+    pub task_id: String,
+    pub plan_artifact_id: String,
+    pub supersedes_plan_artifact_id: Option<String>,
+    /// The canonical planner clarification-response reply frozen.
+    pub source_message_id: String,
+    /// The delivery run that authored that reply.
+    pub source_run_id: String,
+    /// `human:<id>`.
+    pub frozen_by: String,
+}
+
+impl RoomPlanFreeze {
+    pub fn encode(&self) -> String {
+        Json::object(vec![
+            ("schema_version", Json::str("relay.room.plan_freeze.v1")),
+            ("room_id", Json::str(&self.room_id)),
+            ("task_id", Json::str(&self.task_id)),
+            ("plan_artifact_id", Json::str(&self.plan_artifact_id)),
+            (
+                "supersedes_plan_artifact_id",
+                Json::opt_str(self.supersedes_plan_artifact_id.as_deref()),
+            ),
+            ("source_message_id", Json::str(&self.source_message_id)),
+            ("source_run_id", Json::str(&self.source_run_id)),
+            ("frozen_by", Json::str(&self.frozen_by)),
+        ])
+        .canonical()
+    }
+
+    pub fn decode(content: &str) -> Option<RoomPlanFreeze> {
+        let value = parse_strict(content, 64).ok()?;
+        let Json::Object(pairs) = &value else {
+            return None;
+        };
+        const FIELDS: [&str; 8] = [
+            "schema_version",
+            "room_id",
+            "task_id",
+            "plan_artifact_id",
+            "supersedes_plan_artifact_id",
+            "source_message_id",
+            "source_run_id",
+            "frozen_by",
+        ];
+        if !pairs.iter().all(|(k, _)| FIELDS.contains(&k.as_str()))
+            || value.get("schema_version")?.as_str()? != "relay.room.plan_freeze.v1"
+        {
+            return None;
+        }
+        let id = |name: &str| {
+            value
+                .get(name)
+                .and_then(Json::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let supersedes_plan_artifact_id = match value.get("supersedes_plan_artifact_id") {
+            None | Some(Json::Null) => None,
+            Some(_) => Some(id("supersedes_plan_artifact_id")?),
+        };
+        Some(RoomPlanFreeze {
+            room_id: id("room_id")?,
+            task_id: id("task_id")?,
+            plan_artifact_id: id("plan_artifact_id")?,
+            supersedes_plan_artifact_id,
+            source_message_id: id("source_message_id")?,
+            source_run_id: id("source_run_id")?,
+            frozen_by: id("frozen_by")?,
+        })
+    }
+}

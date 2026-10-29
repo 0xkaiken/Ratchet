@@ -219,12 +219,6 @@ fn participant_context(
     agent_name: &str,
     prepared: &PreparedRecipient,
 ) -> Result<DeliveryContext, OpsError> {
-    if room.active_task_id.is_some() {
-        return Err(OpsError::Unported {
-            what: "Room exchanges with an active Room task",
-            slice: "R6.4",
-        });
-    }
     let agent = prepared.agent.as_ref();
     let mut resume = None;
     if agent.backend() == BackendType::Harness
@@ -237,16 +231,8 @@ fn participant_context(
     {
         resume = Some(prior);
     }
-    let no_chain = |_: &rusqlite::Connection, _: &str, _: &str| Ok(Vec::new());
-    let ctx = build_room_participant_context(
-        store.conn(),
-        &room.id,
-        role,
-        agent_name,
-        None,
-        "fresh",
-        &no_chain,
-    )?;
+    let ctx =
+        build_room_participant_context(store.conn(), &room.id, role, agent_name, None, "fresh")?;
     let fresh = render_room_context(&ctx);
     let Some(reference) = resume else {
         return Ok(DeliveryContext {

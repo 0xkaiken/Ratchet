@@ -14,7 +14,9 @@ use relay_domain::lifecycle::{TaskStateMachine, transitions};
 use relay_domain::policy::{
     CommunicationBudgets, CommunicationPolicy, DEFAULT_BUDGETS, PolicyEdge,
 };
-use relay_domain::records::{Approval, Artifact, EventLogEntry, EventType, EvidenceRecord, Task};
+use relay_domain::records::{
+    Approval, Artifact, EventLogEntry, EventType, EvidenceRecord, Room, Task,
+};
 use relay_domain::vocab::{AgentRole, ApprovalStatus, BackendType, ExecutionGrantKind, TaskState};
 use relay_engine::BuildError;
 use relay_engine::build::{
@@ -365,13 +367,30 @@ impl PreparedAgents {
 
 /// Run `body` with the communication seams built from CURRENT config, so a
 /// corrected relay.yaml is what `relay continue` retries against.
+///
+/// A Room-bound task routes roles through its persisted Room's seats (a
+/// rebound seat is respected); configured agents stay known senders.
 fn with_signals<T>(
     config: &RelayConfig,
     env: &dyn Env,
     root: &Path,
+    room: Option<&Room>,
     body: impl FnOnce(&SignalServices<'_>) -> T,
 ) -> T {
-    let resolver = role_resolver(config);
+    let resolver = match room {
+        None => role_resolver(config),
+        Some(room) => {
+            let mut known: Vec<String> = room.members.iter().map(|m| m.agent.clone()).collect();
+            known.extend(config.agents.iter().map(|(n, _)| n.clone()));
+            RoleResolver::new(
+                room.members
+                    .iter()
+                    .map(|m| (m.role.clone(), m.agent.clone()))
+                    .collect(),
+                known,
+            )
+        }
+    };
     let gate = policy_gate(config);
     let factory = ConfigAgentFactory { config, env, root };
     body(&SignalServices {
@@ -561,7 +580,7 @@ pub fn build(
         ..AgentRequest::new(prompt, AgentRole::Implementer)
     };
     let runtime = runtime()?;
-    let outcome = with_signals(&config, env, root, |signals| {
+    let outcome = with_signals(&config, env, root, None, |signals| {
         runtime.block_on(relay_engine::build::run_build(
             &mut store,
             task,
@@ -661,8 +680,19 @@ pub fn continue_build(
         read_only_grant: false,
         grant_name: grant.as_str(),
     };
+    let room = match task.room_id.as_deref() {
+        None => None,
+        Some(room_id) => Some(
+            relay_store::rooms::load_room(store.conn(), room_id)?.ok_or_else(|| {
+                config_error(format!(
+                    "task '{}' is Room-bound but Room '{room_id}' does not exist",
+                    task.id
+                ))
+            })?,
+        ),
+    };
     let runtime = runtime()?;
-    let outcome = with_signals(&config, env, root, |signals| {
+    let outcome = with_signals(&config, env, root, room.as_ref(), |signals| {
         runtime.block_on(relay_engine::build::continue_build(
             &mut store,
             task,

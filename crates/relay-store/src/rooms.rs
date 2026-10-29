@@ -5,7 +5,7 @@
 use relay_domain::json::{Json, parse_strict};
 use relay_domain::pyjson::dumps_str;
 use relay_domain::records::{
-    EventLogEntry, EventType, ProtocolExecution, Room, RoomMember, RoomStatus,
+    EventLogEntry, EventType, Finding, ProtocolExecution, Room, RoomMember, RoomStatus,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -152,6 +152,52 @@ pub fn rooms_for_workspace(conn: &Connection, workspace_id: &str) -> Result<Vec<
         .query_map([workspace_id], room_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rows.into_iter().map(finish_room).collect()
+}
+
+/// A workspace's current Room id; `None` when the workspace does not exist.
+pub fn workspace_active_room(
+    conn: &Connection,
+    workspace_id: &str,
+) -> Result<Option<Option<String>>> {
+    Ok(conn
+        .query_row(
+            "SELECT active_room_id FROM workspaces WHERE id = ?",
+            [workspace_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?)
+}
+
+/// Rewrite every column of a Room (reference `update_model`), including the
+/// name key of a workspace-bound Room.
+pub fn update_room(conn: &Connection, room: &Room) -> Result<()> {
+    let name_key = room
+        .workspace_id
+        .as_ref()
+        .map(|_| relay_domain::vocab::room_name_key(&room.name));
+    let changed = conn.execute(
+        "UPDATE rooms SET id = ?, name = ?, workspace_id = ?, members_json = ?,          active_task_id = ?, status = ?, updated_at = ?, closed_at = ?, created_at = ?,          name_key = COALESCE(?, name_key) WHERE id = ?",
+        params![
+            room.id,
+            room.name,
+            room.workspace_id,
+            members_json(&room.members),
+            room.active_task_id,
+            room.status.as_str(),
+            room.updated_at,
+            room.closed_at,
+            room.created_at,
+            name_key,
+            room.id,
+        ],
+    )?;
+    if changed == 0 {
+        return Err(StoreError::InvalidRow(format!(
+            "Room '{}' not found",
+            room.id
+        )));
+    }
+    Ok(())
 }
 
 pub fn set_active_room(conn: &Connection, workspace_id: &str, room_id: Option<&str>) -> Result<()> {
@@ -339,4 +385,63 @@ pub fn stage_blocking_senders(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(senders)
+}
+
+// ---------------------------------------------------------------------------
+// Findings (append-only)
+// ---------------------------------------------------------------------------
+
+const FINDING_COLUMNS: &str = "id, room_id, task_id, review_artifact_id, review_run_id,     source_finding_id, severity, title, description, requested_change,     validation_expectation, location_json, created_at";
+
+pub fn insert_finding(conn: &Connection, f: &Finding) -> Result<()> {
+    conn.execute(
+        &format!(
+            "INSERT INTO findings ({FINDING_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ),
+        params![
+            f.id,
+            f.room_id,
+            f.task_id,
+            f.review_artifact_id,
+            f.review_run_id,
+            f.source_finding_id,
+            f.severity,
+            f.title,
+            f.description,
+            f.requested_change,
+            f.validation_expectation,
+            f.location_json,
+            f.created_at,
+        ],
+    )?;
+    Ok(())
+}
+
+fn finding_row(row: &Row<'_>) -> rusqlite::Result<Finding> {
+    Ok(Finding {
+        id: row.get(0)?,
+        room_id: row.get(1)?,
+        task_id: row.get(2)?,
+        review_artifact_id: row.get(3)?,
+        review_run_id: row.get(4)?,
+        source_finding_id: row.get(5)?,
+        severity: row.get(6)?,
+        title: row.get(7)?,
+        description: row.get(8)?,
+        requested_change: row.get(9)?,
+        validation_expectation: row.get(10)?,
+        location_json: row.get(11)?,
+        created_at: row.get(12)?,
+    })
+}
+
+/// A Room's findings in insertion order.
+pub fn findings_for_room(conn: &Connection, room_id: &str) -> Result<Vec<Finding>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {FINDING_COLUMNS} FROM findings WHERE room_id = ? ORDER BY rowid ASC"
+    ))?;
+    let rows = stmt
+        .query_map([room_id], finding_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }

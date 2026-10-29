@@ -242,6 +242,18 @@ pub fn artifacts_for_run_kind(
     )
 }
 
+pub fn artifacts_for_room_kind(
+    conn: &Connection,
+    room_id: &str,
+    kind: ArtifactKind,
+) -> Result<Vec<Artifact>> {
+    query_artifacts(
+        conn,
+        "WHERE room_id = ? AND kind = ? ORDER BY rowid ASC",
+        &[room_id, kind.as_str()],
+    )
+}
+
 /// `relay inspect` order: `created_at ASC, rowid ASC`.
 pub fn artifacts_for_task(conn: &Connection, task_id: &str) -> Result<Vec<Artifact>> {
     query_artifacts(
@@ -543,6 +555,11 @@ pub fn all_events(conn: &Connection) -> Result<Vec<EventLogEntry>> {
     events(conn, "ORDER BY sequence ASC", &[])
 }
 
+/// A Room's events in sequence order.
+pub fn events_for_room(conn: &Connection, room_id: &str) -> Result<Vec<EventLogEntry>> {
+    events(conn, "WHERE room_id = ? ORDER BY sequence ASC", &[room_id])
+}
+
 pub fn events_of_type(conn: &Connection, kind: EventType) -> Result<Vec<EventLogEntry>> {
     events(
         conn,
@@ -707,6 +724,15 @@ pub fn count_messages_for_task(conn: &Connection, task_id: &str) -> Result<i64> 
     )?)
 }
 
+/// A Room's messages, oldest first (`created_at ASC, rowid ASC`).
+pub fn messages_for_room(conn: &Connection, room_id: &str) -> Result<Vec<Message>> {
+    query_messages(
+        conn,
+        "WHERE room_id = ? ORDER BY created_at ASC, rowid ASC",
+        &[&room_id],
+    )
+}
+
 /// Direct replies of one message, oldest first.
 pub fn replies_to(conn: &Connection, message_id: &str) -> Result<Vec<Message>> {
     query_messages(
@@ -791,38 +817,56 @@ pub fn insert_decision(conn: &Connection, d: &Decision) -> Result<()> {
 }
 
 pub fn load_decision(conn: &Connection, id: &str) -> Result<Option<Decision>> {
-    let row = conn
-        .query_row(
-            &format!("SELECT {DECISION_COLUMNS} FROM decisions WHERE id = ?"),
-            [id],
-            |row| {
-                Ok((
-                    [
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, String>(8)?,
-                        row.get::<_, String>(10)?,
-                        row.get::<_, String>(13)?,
-                        row.get::<_, String>(16)?,
-                    ],
-                    [
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, Option<String>>(6)?,
-                        row.get::<_, Option<String>>(7)?,
-                        row.get::<_, Option<String>>(9)?,
-                        row.get::<_, Option<String>>(11)?,
-                        row.get::<_, Option<String>>(12)?,
-                        row.get::<_, Option<String>>(14)?,
-                        row.get::<_, Option<String>>(15)?,
-                    ],
-                ))
-            },
-        )
-        .optional()?;
-    let Some((
+    Ok(query_decisions(conn, "WHERE id = ?", &[id])?
+        .into_iter()
+        .next())
+}
+
+/// A Room's decisions in insertion order.
+pub fn decisions_for_room(conn: &Connection, room_id: &str) -> Result<Vec<Decision>> {
+    query_decisions(conn, "WHERE room_id = ? ORDER BY rowid ASC", &[room_id])
+}
+
+type DecisionRow = ([String; 8], [Option<String>; 9]);
+
+fn decision_row(row: &Row<'_>) -> rusqlite::Result<DecisionRow> {
+    Ok((
+        [
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, String>(5)?,
+            row.get::<_, String>(8)?,
+            row.get::<_, String>(10)?,
+            row.get::<_, String>(13)?,
+            row.get::<_, String>(16)?,
+        ],
+        [
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            row.get::<_, Option<String>>(6)?,
+            row.get::<_, Option<String>>(7)?,
+            row.get::<_, Option<String>>(9)?,
+            row.get::<_, Option<String>>(11)?,
+            row.get::<_, Option<String>>(12)?,
+            row.get::<_, Option<String>>(14)?,
+            row.get::<_, Option<String>>(15)?,
+        ],
+    ))
+}
+
+fn query_decisions(conn: &Connection, clause: &str, args: &[&str]) -> Result<Vec<Decision>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {DECISION_COLUMNS} FROM decisions {clause}"
+    ))?;
+    let rows = stmt
+        .query_map(rusqlite::params_from_iter(args.iter()), decision_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter().map(finish_decision).collect()
+}
+
+fn finish_decision(row: DecisionRow) -> Result<Decision> {
+    let (
         [
             id,
             statement,
@@ -844,11 +888,8 @@ pub fn load_decision(conn: &Connection, id: &str) -> Result<Option<Decision>> {
             source_reply_id,
             supersedes_decision_id,
         ],
-    )) = row
-    else {
-        return Ok(None);
-    };
-    Ok(Some(Decision {
+    ) = row;
+    Ok(Decision {
         id,
         statement,
         rationale,
@@ -866,5 +907,5 @@ pub fn load_decision(conn: &Connection, id: &str) -> Result<Option<Decision>> {
         source_reply_id,
         supersedes_decision_id,
         created_at,
-    }))
+    })
 }

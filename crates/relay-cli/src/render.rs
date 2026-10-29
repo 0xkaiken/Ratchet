@@ -641,6 +641,40 @@ pub fn discussion(view: &relay_ops::DiscussionView, json: bool, summary: bool) {
     anstream::println!("relay inspect-discussion {id}");
 }
 
+/// Reference `rooms._render_room`: the Room line and its seats by role.
+pub fn room(room: &relay_domain::records::Room, current: bool) {
+    let marker = if current { " current" } else { "" };
+    println!(
+        "Room {} - {} [{}{marker}]",
+        room.id,
+        room.name,
+        room.status.as_str()
+    );
+    let mut members: Vec<_> = room.members.iter().collect();
+    members.sort_by(|a, b| a.role.cmp(&b.role));
+    for member in members {
+        println!("  {} -> {}", member.role, member.agent);
+    }
+}
+
+/// Reference `rooms.list_rooms`: the "Relay Rooms" table.
+pub fn room_table(rooms: &[relay_ops::RoomState]) -> String {
+    let mut table = Table::new(
+        "Relay Rooms",
+        &["Current", "Room", "Name", "Status", "Seats"],
+    );
+    for state in rooms {
+        table.row(vec![
+            if state.current { "*" } else { "" }.to_owned(),
+            state.room.id.clone(),
+            state.room.name.clone(),
+            state.room.status.as_str().to_owned(),
+            state.room.members.len().to_string(),
+        ]);
+    }
+    table.render()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -10,6 +10,7 @@ pub mod delivery;
 pub mod discussion;
 pub mod ledger;
 pub mod protocol_runner;
+pub mod room_feed;
 pub mod rooms;
 pub mod signals;
 pub mod stage;

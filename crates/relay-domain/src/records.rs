@@ -400,6 +400,26 @@ pub struct Room {
     pub created_at: String,
 }
 
+/// One canonical Room-scoped review finding (App. D.3); append-only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    pub id: String,
+    pub room_id: String,
+    pub task_id: String,
+    pub review_artifact_id: String,
+    pub review_run_id: String,
+    /// The reviewer's per-report finding id.
+    pub source_finding_id: String,
+    pub severity: String,
+    pub title: String,
+    pub description: String,
+    pub requested_change: String,
+    pub validation_expectation: String,
+    /// `json.dumps` of the review location payload, if any.
+    pub location_json: Option<String>,
+    pub created_at: String,
+}
+
 pub const RUNNER_VERSION: &str = "relay.protocol.runner.v1";
 
 /// Append-only protocol execution inputs; progress belongs to the

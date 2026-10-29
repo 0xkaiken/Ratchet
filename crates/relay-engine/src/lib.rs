@@ -6,6 +6,7 @@ pub mod ask;
 pub mod baseline;
 pub mod build;
 pub mod bus;
+pub mod decision_provenance;
 pub mod decision_references;
 pub mod delivery;
 pub mod discussion;

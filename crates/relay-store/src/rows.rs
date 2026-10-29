@@ -852,6 +852,16 @@ pub fn decision_for_reply(conn: &Connection, reply_id: &str) -> Result<Option<De
 }
 
 /// Decisions that name `decision_id` as their superseded predecessor.
+/// Decisions whose id starts with `prefix` (reference `relay why`'s
+/// `substr(id, 1, length(?)) = ?`; the empty prefix matches every row).
+pub fn decisions_with_prefix(conn: &Connection, prefix: &str) -> Result<Vec<Decision>> {
+    query_decisions(
+        conn,
+        "WHERE substr(id, 1, length(?)) = ?",
+        &[prefix, prefix],
+    )
+}
+
 pub fn decisions_superseding(conn: &Connection, decision_id: &str) -> Result<Vec<Decision>> {
     query_decisions(conn, "WHERE supersedes_decision_id = ?", &[decision_id])
 }

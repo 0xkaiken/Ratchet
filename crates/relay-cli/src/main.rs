@@ -270,6 +270,33 @@ fn room_command() -> Command {
                 ),
         )
         .subcommand(
+            Command::new("freeze")
+                .about("Freeze a planner-authored plan and bind execution (P7.3).")
+                .arg(selector())
+                .arg(
+                    Arg::new("by")
+                        .long("by")
+                        .required(true)
+                        .help("Bare human identity recorded as human:<id> — the freeze decision."),
+                )
+                .arg(
+                    Arg::new("from_message")
+                        .long("from-message")
+                        .required(true)
+                        .help("Canonical planner clarification-response reply to freeze."),
+                )
+                .arg(
+                    Arg::new("supersedes").long("supersedes").help(
+                        "Plan artifact id this freeze supersedes (must be the canonical tip).",
+                    ),
+                )
+                .arg(
+                    Arg::new("title").long("title").help(
+                        "Task title for the new Room task (defaults to the plan's first line).",
+                    ),
+                ),
+        )
+        .subcommand(
             Command::new("bind")
                 .about("Create or rebind one stable role seat.")
                 .arg(selector())
@@ -695,6 +722,32 @@ fn room(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
                 decision.status.as_str(),
                 decision.statement
             );
+        }
+        Some(("freeze", args)) => {
+            let by = arg(args, "by").unwrap_or_default();
+            let outcome = relay_ops::freeze_room(
+                &root,
+                &ProcessEnv,
+                &relay_ops::FreezeArgs {
+                    selector: &selector(args),
+                    by,
+                    from_message: arg(args, "from_message").unwrap_or_default(),
+                    supersedes: arg(args, "supersedes"),
+                    title: arg(args, "title"),
+                },
+            )?;
+            println!("Room {} - {}", outcome.room.id, outcome.room.name);
+            println!("Frozen plan {}", outcome.plan_artifact.id);
+            println!("Freeze record {} by human:{by}", outcome.freeze_record.id);
+            if let Some(superseded) = &outcome.superseded_plan_artifact_id {
+                println!("Supersedes {superseded}");
+            }
+            println!(
+                "Task {} [{}] - {}",
+                outcome.task.id, outcome.task.state, outcome.task.title
+            );
+            println!("Implementer {}", outcome.implementer);
+            println!("Next: relay continue {}", outcome.task.id);
         }
         Some(("bind", args)) => {
             let state = relay_ops::bind_room(

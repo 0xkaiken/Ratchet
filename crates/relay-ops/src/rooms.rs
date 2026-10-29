@@ -6,11 +6,17 @@ use std::path::Path;
 use relay_config::{RelayConfig, identity_key, load_config};
 use relay_domain::Workspace;
 use relay_domain::records::Room;
+use relay_domain::vocab::AgentRole;
 use relay_engine::room_feed::{FeedEntry, FeedError, build_room_feed};
+use relay_engine::room_freeze::{
+    FreezeError, FreezeRequest, RoomFreezeOutcome, freeze_room_plan,
+    require_implementer_write_grant,
+};
 use relay_engine::rooms::{self, NewRoom, RoomError};
 use relay_store::Store;
 
 use crate::OpsError;
+use crate::agents::{build_agent, resolve_settings};
 use crate::tasks::open_store;
 
 impl From<RoomError> for OpsError {
@@ -122,4 +128,67 @@ pub fn bind_room(
         current: workspace.active_room_id.as_deref() == Some(room.id.as_str()),
         room,
     })
+}
+
+/// One `relay room freeze` request.
+#[derive(Debug, Clone)]
+pub struct FreezeArgs<'a> {
+    pub selector: &'a str,
+    pub by: &'a str,
+    pub from_message: &'a str,
+    pub supersedes: Option<&'a str>,
+    pub title: Option<&'a str>,
+}
+
+/// `relay room freeze`: adopt a planner's Room discussion reply as the
+/// canonical plan of a Room task at IMPLEMENTING (or supersede the tip).
+pub fn freeze_room(
+    root: &Path,
+    env: &dyn crate::Env,
+    args: &FreezeArgs<'_>,
+) -> Result<RoomFreezeOutcome, OpsError> {
+    let sender = crate::room_exchange::human_sender(args.by)?;
+    let config = load_config(root)?;
+    let mut store = open_store(root)?;
+    let workspace = room_workspace(&store, root)?;
+    let room = rooms::resolve(store.conn(), &workspace.id, args.selector)?;
+    // The resolved implementer model is what `relay continue` re-derives,
+    // so the durable build request pins it; the effective grant is checked
+    // through the real adapter before any canonical write.
+    let seat = room
+        .members
+        .iter()
+        .find(|m| m.role == AgentRole::Implementer.as_str())
+        .map(|m| m.agent.clone());
+    let mut implementer_model = None;
+    if let Some(seat) = seat
+        && let Some(cfg) = config.agent(&seat)
+    {
+        let settings = resolve_settings(None, env, Some(cfg));
+        implementer_model = settings.model.clone();
+        let agent = build_agent(&seat, &settings, cfg, root)?;
+        require_implementer_write_grant(agent.as_ref(), &seat).map_err(freeze_error)?;
+    }
+    freeze_room_plan(
+        &mut store,
+        &config,
+        &room,
+        &FreezeRequest {
+            source_message_id: args.from_message,
+            frozen_by: &sender,
+            root,
+            title: args.title,
+            supersedes: args.supersedes,
+            implementer_model,
+        },
+    )
+    .map_err(freeze_error)
+}
+
+fn freeze_error(err: FreezeError) -> OpsError {
+    match err {
+        FreezeError::Store(err) => OpsError::Store(err),
+        FreezeError::Closed(text) => OpsError::Refused(format!("Room freeze refused: {text}")),
+        other => OpsError::Refused(other.to_string()),
+    }
 }

@@ -181,6 +181,38 @@ impl<P: HarnessProfile> HarnessAgent<P> {
         }
     }
 
+    /// Profile grant → adapter default, translated to flags and checked
+    /// against the declared capabilities (reference `resolve_grant` +
+    /// `check_grant_capabilities`).
+    fn grant(&self) -> Result<(ExecutionGrantKind, Vec<String>), AgentError> {
+        let name = self.profile.name();
+        let kind = self
+            .options
+            .as_ref()
+            .and_then(|o| o.grant)
+            .or_else(|| self.profile.default_grant())
+            .ok_or_else(|| {
+                error(
+                    AgentErrorKind::MissingExecutionGrant,
+                    format!(
+                        "{name}: no ExecutionGrant configured — relay.yaml 'harness.grant' or an adapter default is required before any run"
+                    ),
+                )
+            })?;
+        let grant_args = self.profile.grant_arguments(kind)?;
+        let declared = self.profile.capabilities();
+        if kind != ExecutionGrantKind::ReadOnly {
+            ensure(declared, HarnessCapability::WorkspaceWrite)?;
+        }
+        if kind == ExecutionGrantKind::WorkspaceWriteNetwork {
+            ensure(declared, HarnessCapability::NetworkAccess)?;
+        }
+        if kind == ExecutionGrantKind::ReadOnly {
+            ensure(declared, HarnessCapability::ReadOnlyAccess)?;
+        }
+        Ok((kind, grant_args))
+    }
+
     fn timeout_s(&self) -> f64 {
         self.options
             .as_ref()
@@ -212,32 +244,9 @@ impl<P: HarnessProfile> HarnessAgent<P> {
         let name = self.profile.name();
 
         // 1) grant: profile → adapter default, translated to flags
-        let kind = self
-            .options
-            .as_ref()
-            .and_then(|o| o.grant)
-            .or_else(|| self.profile.default_grant())
-            .ok_or_else(|| {
-                error(
-                    AgentErrorKind::MissingExecutionGrant,
-                    format!(
-                        "{name}: no ExecutionGrant configured — relay.yaml 'harness.grant' or an adapter default is required before any run"
-                    ),
-                )
-            })?;
-        let grant_args = self.profile.grant_arguments(kind)?;
-
         // 2) a grant never exceeds the declared capabilities
+        let (_, grant_args) = self.grant()?;
         let declared = self.profile.capabilities();
-        if kind != ExecutionGrantKind::ReadOnly {
-            ensure(declared, HarnessCapability::WorkspaceWrite)?;
-        }
-        if kind == ExecutionGrantKind::WorkspaceWriteNetwork {
-            ensure(declared, HarnessCapability::NetworkAccess)?;
-        }
-        if kind == ExecutionGrantKind::ReadOnly {
-            ensure(declared, HarnessCapability::ReadOnlyAccess)?;
-        }
 
         // 3) discovery
         let resolved = resolve_executable(
@@ -401,6 +410,10 @@ impl<P: HarnessProfile> Agent for HarnessAgent<P> {
 
     fn capabilities(&self) -> Vec<HarnessCapability> {
         self.profile.capabilities().to_vec()
+    }
+
+    fn resolve_grant(&self) -> Option<Result<ExecutionGrantKind, AgentError>> {
+        Some(self.grant().map(|(kind, _)| kind))
     }
 
     fn persists_session_ref(&self) -> bool {

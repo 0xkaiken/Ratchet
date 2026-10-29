@@ -129,6 +129,12 @@ pub trait Agent: Send + Sync {
             format!("{}: session resume is not supported", self.name()),
         ))
     }
+    /// The adapter's effective execution grant (profile grant, else its
+    /// default), checked against its declared capabilities; `None` for
+    /// agents without grants (API agents).
+    fn resolve_grant(&self) -> Option<Result<ExecutionGrantKind, AgentError>> {
+        None
+    }
     /// Execute exactly one run. Failures are returned, never panicked.
     fn run<'a>(
         &'a self,

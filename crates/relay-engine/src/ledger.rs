@@ -11,13 +11,12 @@
 //! * signal deliveries are bound by `MESSAGE_DELIVERED`; a task run bound
 //!   by neither marker refuses `unattributed_runs`.
 //!
-//! Room-bound tasks and human plan freezes belong to Rooms (slice R6) and
-//! are refused as not yet ported.
+//! * a Room-bound task's chain may root in, and be superseded by, human
+//!   plan freezes (P7.3), each bound to the planner's Room discussion reply.
 
 use std::collections::{BTreeMap, HashMap};
 
-use relay_domain::build_records::{BaselinePin, BuildRequestRecord};
-use relay_domain::json::parse_strict;
+use relay_domain::build_records::{BaselinePin, BuildRequestRecord, RoomPlanFreeze};
 use relay_domain::records::{
     Artifact, ArtifactKind, DecisionStatus, EventLogEntry, EventType, EvidenceRecord, Message, Run,
     RunStatus, Task, ToolRun,
@@ -30,6 +29,7 @@ use rusqlite::Connection;
 
 use crate::BuildError;
 use crate::bus::canonical_replies;
+use crate::delivery::DELIVERY_SENDER;
 use crate::signals::{
     InvalidSignal, OpenSignal, invalid_signal_for_run_output, signal_diagnostic_for_run,
     signal_for_run_output,
@@ -46,10 +46,6 @@ fn refuse<T>(code: &'static str, message: String) -> Result<T, BuildError> {
 
 fn inconsistent<T>(message: String) -> Result<T, BuildError> {
     refuse("ledger_inconsistent", message)
-}
-
-fn unported<T>(what: &'static str, slice: &'static str) -> Result<T, BuildError> {
-    Err(BuildError::Unported { what, slice })
 }
 
 /// Python's f-string form of a `(str, Enum)` member: `Class.MEMBER`.
@@ -457,28 +453,125 @@ fn plan_revisions(
     Ok(revisions)
 }
 
-/// Human plan freezes are Room records: on a standalone task any freeze
-/// record is out of scope (reference refusal texts).
-fn refuse_plan_freezes(reports: &[Artifact], task_id: &str) -> Result<(), BuildError> {
+/// Decode the task's human plan freeze records (P7.3): authoritative only
+/// for the Room-bound task they name, and only when a human froze them.
+fn plan_freezes(
+    reports: &[Artifact],
+    task: &Task,
+) -> Result<Vec<(String, RoomPlanFreeze)>, BuildError> {
+    let mut freezes = Vec::new();
     for artifact in reports {
         let content = artifact.content.as_deref().unwrap_or_default();
         if !content.contains("\"relay.room.plan_freeze.v1\"") {
             continue;
         }
-        let named = parse_strict(content, 64)
-            .ok()
-            .and_then(|v| v.get("task_id").and_then(|t| t.as_str()).map(str::to_owned));
-        return inconsistent(match named {
-            Some(named) if named != task_id => format!(
+        let Some(freeze) = RoomPlanFreeze::decode(content) else {
+            return inconsistent(format!(
+                "plan freeze record '{}' is undecodable",
+                artifact.id
+            ));
+        };
+        if freeze.task_id != task.id {
+            return inconsistent(format!(
                 "plan freeze record '{}' names a different task",
                 artifact.id
-            ),
-            Some(_) => format!(
+            ));
+        }
+        if task.room_id.as_deref() != Some(freeze.room_id.as_str()) {
+            return inconsistent(format!(
                 "plan freeze record '{}' is not scoped to this task's Room",
                 artifact.id
-            ),
-            None => format!("plan freeze record '{}' is undecodable", artifact.id),
+            ));
+        }
+        if !freeze.frozen_by.starts_with("human:") {
+            return inconsistent(format!(
+                "plan freeze record '{}' was not frozen by a human",
+                artifact.id
+            ));
+        }
+        freezes.push((artifact.id.clone(), freeze));
+    }
+    Ok(freezes)
+}
+
+/// A superseding human freeze edge must bind the whole causal chain:
+/// planner discussion reply → its parent Room request → the delivery run
+/// bound to that parent → the new PLAN → PLAN_PRODUCED evidence.
+fn validate_plan_freeze(
+    conn: &Connection,
+    task_id: &str,
+    freeze: &RoomPlanFreeze,
+    tip: &Artifact,
+) -> Result<(), BuildError> {
+    let fail = |detail: &str| {
+        inconsistent::<()>(format!(
+            "plan freeze '{}': {detail}",
+            freeze.plan_artifact_id
+        ))
+    };
+    let reply = rows::load_message(conn, &freeze.source_message_id)?;
+    let run = rows::load_run(conn, &freeze.source_run_id)?;
+    let (Some(reply), Some(run)) = (reply, run) else {
+        return fail("source reply or authoring run is missing");
+    };
+    if reply.room_id.as_deref() != Some(freeze.room_id.as_str())
+        || reply.run_id.as_deref() != Some(freeze.source_run_id.as_str())
+    {
+        return fail("source reply contradicts the freeze record");
+    }
+    let Some(parent_id) = reply.reply_to_id.as_deref().filter(|_| !reply.blocking) else {
+        return fail("source reply is not a non-blocking canonical answer");
+    };
+    let parent = rows::load_message(conn, parent_id)?;
+    let canonical = parent.as_ref().is_some_and(|parent| {
+        parent.room_id.as_deref() == Some(freeze.room_id.as_str())
+            && parent.task_id.is_none()
+            && parent.recipient_role.as_deref() == Some(AgentRole::Planner.as_str())
+            && parent.recipient.as_deref() == Some(reply.sender.as_str())
+            && parent.kind == MessageType::ClarificationRequest
+            && reply.kind == MessageType::ClarificationResponse
+    });
+    let Some(parent) = parent.filter(|_| canonical) else {
+        return fail("source reply is not a canonical planner discussion answer");
+    };
+    if run.agent != reply.sender
+        || run.role != AgentRole::Planner
+        || run.status != RunStatus::Succeeded
+    {
+        return fail("source run is not a successful planner run");
+    }
+    let parent_ref = format!("message:{}", parent.id);
+    let run_ref = format!("run:{}", freeze.source_run_id);
+    let bound = rows::events_of_type(conn, EventType::MessageDelivered)?
+        .iter()
+        .any(|marker| {
+            marker.references.contains(&parent_ref)
+                && marker.references.contains(&run_ref)
+                && marker.sender.as_deref() == Some(DELIVERY_SENDER)
+                && marker.room_id.as_deref() == Some(freeze.room_id.as_str())
         });
+    if !bound {
+        return fail("source parent is not delivery-bound to the freeze's run");
+    }
+    if tip.kind != ArtifactKind::Plan || tip.task_id.as_deref() != Some(task_id) {
+        return fail("the frozen plan artifact is not this task's PLAN");
+    }
+    if tip.room_id.as_deref() != Some(freeze.room_id.as_str()) {
+        return fail("the frozen plan artifact is not Room-scoped");
+    }
+    if tip.run_id.as_deref() != Some(freeze.source_run_id.as_str()) {
+        return fail("the frozen plan artifact is not bound to the source run");
+    }
+    let producer = format!("agent:{}", run.agent);
+    let produced = rows::evidence_for_task(conn, task_id, Some(EvidenceKind::PlanProduced))?
+        .iter()
+        .any(|record| {
+            record.run_id.as_deref() == Some(freeze.source_run_id.as_str())
+                && record.artifact_id.as_deref() == Some(tip.id.as_str())
+                && record.produced_by == producer
+        });
+    if !produced {
+        return fail("PLAN_PRODUCED evidence is missing or its producer is not the planner run");
     }
     Ok(())
 }
@@ -487,10 +580,6 @@ pub fn derive_position(conn: &Connection, task_id: &str) -> Result<BuildPosition
     let Some(task) = rows::load_task(conn, task_id)? else {
         return refuse("no_task", format!("task '{task_id}' does not exist"));
     };
-    if task.room_id.is_some() {
-        return unported("builds of Room-bound tasks", "R6");
-    }
-
     // --- build-run provenance ---------------------------------------------
     let mut bound: BTreeMap<String, Marker> = BTreeMap::new();
     for marker in rows::events_of_type_for_task(conn, EventType::BuildRunDispatched, &task.id)? {
@@ -650,12 +739,19 @@ pub fn derive_position(conn: &Connection, task_id: &str) -> Result<BuildPosition
     let plans = rows::artifacts_for_task_kind(conn, &task.id, ArtifactKind::Plan)?;
     let reports = rows::artifacts_for_task_kind(conn, &task.id, ArtifactKind::Report)?;
     let revisions = plan_revisions(&reports, &task.id)?;
-    refuse_plan_freezes(&reports, &task.id)?;
+    let freezes = plan_freezes(&reports, &task)?;
 
     // --- plan revision chain: supersession is append-only -------------------
     let mut plan_artifact = None;
     let mut plan_run = None;
     if !plans.is_empty() {
+        // Exactly one root: authored by a bound plan-stage run, or frozen by
+        // a human from a planner's Room discussion reply (P7.3).
+        let is_frozen_root = |plan: &Artifact| {
+            freezes.iter().any(|(_, f)| {
+                f.plan_artifact_id == plan.id && f.supersedes_plan_artifact_id.is_none()
+            })
+        };
         let roots: Vec<&Artifact> = plans
             .iter()
             .filter(|p| {
@@ -664,6 +760,7 @@ pub fn derive_position(conn: &Connection, task_id: &str) -> Result<BuildPosition
                     .and_then(|r| bound.get(r))
                     .is_some_and(|m| m.stage == "plan")
             })
+            .chain(plans.iter().filter(|p| is_frozen_root(p)))
             .collect();
         if roots.len() != 1 {
             return inconsistent(format!(
@@ -674,11 +771,26 @@ pub fn derive_position(conn: &Connection, task_id: &str) -> Result<BuildPosition
         }
         let mut current = roots[0].clone();
         let mut seen = vec![current.id.clone()];
-        let mut consumed: Vec<&str> = Vec::new();
+        let mut consumed: Vec<&str> = freezes
+            .iter()
+            .filter(|(_, f)| {
+                f.plan_artifact_id == current.id && f.supersedes_plan_artifact_id.is_none()
+            })
+            .map(|(id, _)| id.as_str())
+            .collect();
         loop {
-            let successors: Vec<&(String, PlanRevision)> = revisions
+            let successors: Vec<(&String, Edge<'_>)> = revisions
                 .iter()
                 .filter(|(_, r)| r.supersedes_plan_artifact_id == current.id)
+                .map(|(id, r)| (id, Edge::Revision(r)))
+                .chain(
+                    freezes
+                        .iter()
+                        .filter(|(_, f)| {
+                            f.supersedes_plan_artifact_id.as_deref() == Some(current.id.as_str())
+                        })
+                        .map(|(id, f)| (id, Edge::Freeze(f))),
+                )
                 .collect();
             if successors.len() > 1 {
                 return inconsistent(format!(
@@ -686,20 +798,26 @@ pub fn derive_position(conn: &Connection, task_id: &str) -> Result<BuildPosition
                     current.id
                 ));
             }
-            let Some((revision_id, revision)) = successors.first() else {
+            let Some((revision_id, edge)) = successors.first() else {
                 break;
+            };
+            let next_id = match edge {
+                Edge::Revision(r) => &r.plan_artifact_id,
+                Edge::Freeze(f) => &f.plan_artifact_id,
             };
             let tip = plans
                 .iter()
-                .find(|p| p.id == revision.plan_artifact_id)
+                .find(|p| p.id == *next_id)
                 .filter(|p| !seen.contains(&p.id));
             let Some(tip) = tip else {
-                return inconsistent(format!(
-                    "plan revision '{}' is missing or cyclic",
-                    revision.plan_artifact_id
-                ));
+                return inconsistent(format!("plan revision '{next_id}' is missing or cyclic"));
             };
-            validate_plan_revision(conn, &task.id, revision, tip, &bound, &delivery_runs)?;
+            match edge {
+                Edge::Revision(revision) => {
+                    validate_plan_revision(conn, &task.id, revision, tip, &bound, &delivery_runs)?;
+                }
+                Edge::Freeze(freeze) => validate_plan_freeze(conn, &task.id, freeze, tip)?,
+            }
             consumed.push(revision_id);
             current = tip.clone();
             seen.push(current.id.clone());
@@ -728,6 +846,18 @@ pub fn derive_position(conn: &Connection, task_id: &str) -> Result<BuildPosition
                 orphans.join(", ")
             ));
         }
+        let orphan_freezes: Vec<&str> = freezes
+            .iter()
+            .filter(|(id, _)| !consumed.contains(&id.as_str()))
+            .map(|(id, _)| id.as_str())
+            .collect();
+        if !orphan_freezes.is_empty() {
+            return inconsistent(format!(
+                "task '{}' has plan freeze records outside the canonical chain: {}",
+                task.id,
+                orphan_freezes.join(", ")
+            ));
+        }
         let Some(run) = rows::load_run(conn, current.run_id.as_deref().unwrap_or_default())? else {
             return inconsistent(format!(
                 "plan artifact '{}' has no resolvable author run",
@@ -736,7 +866,7 @@ pub fn derive_position(conn: &Connection, task_id: &str) -> Result<BuildPosition
         };
         plan_artifact = Some(current);
         plan_run = Some(run);
-    } else if !revisions.is_empty() {
+    } else if !revisions.is_empty() || !freezes.is_empty() {
         return inconsistent(format!(
             "task '{}' has plan revision records but no plan artifacts",
             task.id
@@ -1316,4 +1446,10 @@ pub fn derive_position(conn: &Connection, task_id: &str) -> Result<BuildPosition
         advance_target,
         needs_baseline_capture,
     })
+}
+
+/// One plan-chain successor edge.
+enum Edge<'a> {
+    Revision(&'a PlanRevision),
+    Freeze(&'a RoomPlanFreeze),
 }

@@ -13,6 +13,8 @@ pub mod ledger;
 pub mod protocol_runner;
 pub mod room_context;
 pub mod room_feed;
+pub mod room_freeze;
+pub mod room_graph;
 pub mod room_records;
 pub mod rooms;
 pub mod signals;

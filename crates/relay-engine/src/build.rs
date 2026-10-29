@@ -13,7 +13,7 @@ use std::time::Duration;
 use relay_config::config::VerificationConfig;
 use relay_config::discover_profile;
 use relay_domain::agent::{Agent, AgentRequest};
-use relay_domain::build_records::{BuildRequestRecord, LoopRecord};
+use relay_domain::build_records::{BuildRequestRecord, LoopRecord, RoomPlanFreeze};
 use relay_domain::json::Json;
 use relay_domain::lifecycle::{StateMachineError, TaskStateMachine};
 use relay_domain::records::{
@@ -45,6 +45,7 @@ use crate::baseline::{
     sha256_hex, tracked_workspace_files, workspace_state_digest,
 };
 use crate::ledger::{AttemptRecords, BuildPosition, NextAction, derive_position, dispatch_marker};
+use crate::room_records::build_review_findings;
 use crate::signals::{
     SignalResolution, SignalServices, notes_appendix, persist_signal_diagnostic,
     resolve_open_signal, send_note_signal, signal_appendix,
@@ -237,6 +238,8 @@ struct Companions {
     created_approval: Option<Approval>,
     updated_approval: Option<Approval>,
     artifacts: Vec<Artifact>,
+    /// Canonical Room findings of a Room-bound task's review (P7.3).
+    findings: Vec<relay_domain::records::Finding>,
     evidence: Vec<EvidenceRecord>,
     events: Vec<EventLogEntry>,
 }
@@ -256,6 +259,9 @@ fn advance_locked(
     }
     for artifact in &companions.artifacts {
         insert_artifact(conn, artifact)?;
+    }
+    for finding in &companions.findings {
+        relay_store::rooms::insert_finding(conn, finding)?;
     }
     for record in &companions.evidence {
         rows::record_evidence(conn, record)?;
@@ -421,26 +427,65 @@ fn context_brief(root: &Path) -> String {
 }
 
 fn collect_context(store: &mut Store, task: &Task, root: &Path) -> Result<(), BuildError> {
+    store.transaction(|conn| mint_context_locked(conn, task, root))?;
+    Ok(())
+}
+
+/// The workspace brief + CONTEXT_COLLECTED evidence; the caller owns the
+/// transaction (the P7.3 Room freeze composes it).
+pub(crate) fn mint_context_locked(
+    conn: &Connection,
+    task: &Task,
+    root: &Path,
+) -> Result<(), relay_store::StoreError> {
     let artifact = report_artifact(&task.id, context_brief(root));
     let record = EvidenceRecord::new(EvidenceKind::ContextCollected, &task.id, "relay:core")
         .with_artifact(&artifact.id);
-    store.transaction(|conn| {
-        insert_artifact(conn, &artifact)?;
-        rows::record_evidence(conn, &record)?;
-        insert_event(
-            conn,
-            &event(
-                EventType::EvidenceRecorded,
-                "context_collected recorded for task",
-                vec![
-                    format!("task:{}", task.id),
-                    format!("artifact:{}", artifact.id),
-                ],
-            ),
-        )?;
-        Ok(())
-    })?;
+    insert_artifact(conn, &artifact)?;
+    rows::record_evidence(conn, &record)?;
+    insert_event(
+        conn,
+        &event(
+            EventType::EvidenceRecorded,
+            "context_collected recorded for task",
+            vec![
+                format!("task:{}", task.id),
+                format!("artifact:{}", artifact.id),
+            ],
+        ),
+    )?;
     Ok(())
+}
+
+/// The `relay.build.request.v1` record; the caller owns the transaction.
+pub(crate) fn persist_build_request_locked(
+    conn: &Connection,
+    task: &Task,
+    record: &BuildRequestRecord,
+) -> Result<(), relay_store::StoreError> {
+    let artifact = report_artifact(&task.id, record.encode());
+    insert_artifact(conn, &artifact)?;
+    insert_event(
+        conn,
+        &event(
+            EventType::ArtifactCreated,
+            "build request persisted for resume",
+            vec![
+                format!("task:{}", task.id),
+                format!("artifact:{}", artifact.id),
+            ],
+        ),
+    )?;
+    Ok(())
+}
+
+/// A companion-free lifecycle transition; the caller owns the transaction.
+pub(crate) fn advance_bare_locked(
+    conn: &Connection,
+    task: &Task,
+    target: TaskState,
+) -> Result<Task, BuildError> {
+    advance_locked(conn, task, target, Companions::default())
 }
 
 fn freeze_plan(store: &mut Store, task: &Task, plan: &AskOutcome) -> Result<(), BuildError> {
@@ -715,13 +760,48 @@ fn digest_of(artifact: &Artifact, kind: ArtifactKind) -> Result<String, ReviewCo
         .ok_or_else(|| ReviewContractError::new("missing_content"))
 }
 
+/// P7.3: a human-frozen plan's authoring run is the planner's task-less
+/// Room discussion run. Narrow relaxation: a Room-bound task, a Room-scoped
+/// plan named by a `human:*` freeze record of this task whose source run is
+/// exactly the plan run under review.
+fn plan_run_is_human_frozen(
+    conn: &Connection,
+    task: &Task,
+    inputs: &ReviewInputs,
+) -> Result<bool, relay_store::StoreError> {
+    let plan = &inputs.plan_artifact;
+    let Some(room_id) = task.room_id.as_deref() else {
+        return Ok(false);
+    };
+    if plan.room_id.as_deref() != Some(room_id) {
+        return Ok(false);
+    }
+    Ok(
+        rows::artifacts_for_task_kind(conn, &task.id, ArtifactKind::Report)?
+            .iter()
+            .filter_map(|a| a.content.as_deref())
+            .filter(|c| c.contains("\"relay.room.plan_freeze.v1\""))
+            .filter_map(RoomPlanFreeze::decode)
+            .any(|f| {
+                f.task_id == task.id
+                    && f.room_id == room_id
+                    && f.plan_artifact_id == plan.id
+                    && f.source_run_id == inputs.plan_run.id
+                    && f.frozen_by.starts_with("human:")
+            }),
+    )
+}
+
 /// Reference `build_review_subject`: validate and bind ids/digests.
 fn review_subject(
+    conn: &Connection,
     task: &Task,
     inputs: &ReviewInputs,
 ) -> Result<ReviewSubject, ReviewContractError> {
     let task_id = Some(task.id.as_str());
-    if inputs.plan_run.task_id.as_deref() != task_id
+    let plan_run_foreign = inputs.plan_run.task_id.as_deref() != task_id
+        && !plan_run_is_human_frozen(conn, task, inputs).unwrap_or(false);
+    if plan_run_foreign
         || inputs.implementation_run.task_id.as_deref() != task_id
         || inputs.plan_artifact.task_id.as_deref() != task_id
         || inputs.diff_artifact.task_id.as_deref() != task_id
@@ -1043,13 +1123,20 @@ async fn run_review(
         );
         let finding_count = report.findings.len();
         let ids = (review_artifact.id.clone(), packet_artifact.id.clone());
+        // P7.3: a Room-bound task's findings become canonical Room records
+        // in the same transaction as the review artifacts.
+        let (findings, finding_events) =
+            build_review_findings(task, &review_artifact, &outcome.run, &report);
+        let mut events = vec![review_event, packet_event];
+        events.extend(finding_events);
         let updated = advance(
             store,
             task,
             TaskState::Implementing,
             Companions {
                 artifacts: vec![review_artifact, packet_artifact],
-                events: vec![review_event, packet_event],
+                findings,
+                events,
                 ..Companions::default()
             },
         )?;
@@ -1431,7 +1518,7 @@ async fn drive(
                         ),
                     });
                 };
-                let subject = match review_subject(&task, &inputs) {
+                let subject = match review_subject(store.conn(), &task, &inputs) {
                     Ok(subject) => subject,
                     Err(err) => {
                         persist_review_diagnostic(store, &task, err.code, None, None)?;

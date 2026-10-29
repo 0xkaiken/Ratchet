@@ -108,10 +108,30 @@ fn has_canonical_reply(conn: &Connection, message: &Message) -> Result<bool, Sto
     }))
 }
 
-/// How the active task's plan chain is resolved: `Ok` with the chain, or
-/// the fail-soft "unavailable" note.
-pub type PlanChainResolver<'a> =
-    &'a dyn Fn(&Connection, &str, &str) -> Result<Vec<PlanLink>, String>;
+/// The active task's plan chain, or the fail-soft "unavailable" note.
+fn plan_links(
+    conn: &Connection,
+    room_id: &str,
+    task_id: &str,
+) -> Result<Result<Vec<PlanLink>, String>, StoreError> {
+    match crate::room_graph::resolve_room_plan_chain(conn, room_id, task_id) {
+        Ok(chain) => Ok(Ok(chain
+            .nodes
+            .iter()
+            .map(|node| {
+                (
+                    node.plan.id.clone(),
+                    node.edge.as_str().to_owned(),
+                    first_line(node.plan.content.as_deref()),
+                )
+            })
+            .collect())),
+        Err(crate::room_graph::GraphError::Integrity(text)) => {
+            Ok(Err(format!("RoomGraphIntegrityError: {text}")))
+        }
+        Err(crate::room_graph::GraphError::Store(err)) => Err(err),
+    }
+}
 
 /// Reconstruct one participant's context from canonical records only.
 pub fn build_room_participant_context(
@@ -121,7 +141,6 @@ pub fn build_room_participant_context(
     agent_name: &str,
     task_id: Option<&str>,
     continuity: &str,
-    plan_chain: PlanChainResolver<'_>,
 ) -> Result<RoomParticipantContext, StoreError> {
     let room = rooms::load_room(conn, room_id)?;
     let room_name = room.as_ref().map_or(room_id.to_owned(), |r| r.name.clone());
@@ -141,7 +160,7 @@ pub fn build_room_participant_context(
     let mut plan_tip = None;
     let mut plan_unavailable = None;
     if let Some(task) = active {
-        match plan_chain(conn, room_id, task) {
+        match plan_links(conn, room_id, task)? {
             Ok(links) => {
                 plan_tip = links.last().map(|(id, _, _)| id.clone());
                 chain = links;

@@ -10,18 +10,23 @@
 //! * the prompt is the deterministic D15 envelope.
 //!
 //! Room-scoped deliveries re-check the persisted Room's OPEN fence inside
-//! Tx1; protocol stage deliveries are admitted against their stage. The
-//! P7.4 session-continuation fallback belongs to Room asks (slice R6); a
-//! ledger carrying it is refused as not yet ported.
+//! Tx1; protocol stage deliveries are admitted against their stage.
+//!
+//! P7.4 session continuation: a delivery may carry a resume handle for a
+//! harness seat. When the harness positively rejects it, the same initiation
+//! continues exactly once on a fresh run bound by a
+//! `MESSAGE_DELIVERY_FALLBACK` marker; the spine's durable
+//! `RUN_SESSION_RESUME_REJECTED` marker keeps that fallback owed across a
+//! crash, and recovery runs it.
 
-use relay_domain::agent::{Agent, AgentRequest};
+use relay_domain::agent::{Agent, AgentErrorKind, AgentRequest};
 use relay_domain::policy::{
     PolicyEnvelope, PolicyRefusal, REPLY_ADMISSION_REFERENCE_PREFIX, principal_for_sender,
     reply_admission_reference,
 };
 use relay_domain::pytext::{repr_opt, repr_str};
 use relay_domain::records::{ArtifactKind, EventLogEntry, EventType, Message, Run, RunStatus};
-use relay_domain::vocab::{AgentRole, MessageType};
+use relay_domain::vocab::{AgentRole, BackendType, HarnessCapability, MessageType};
 use relay_store::{Store, StoreError, rows};
 use rusqlite::Connection;
 
@@ -47,16 +52,14 @@ pub enum DeliveryError {
     /// Reference `DuplicateDeliveryRefusal`: at-most-once initiation.
     #[error("{0}")]
     Duplicate(String),
+    /// Reference `DuplicateFallbackRefusal`: one fallback per initiation.
+    #[error("{0}")]
+    DuplicateFallback(String),
     /// The Room fence refused the binding (closed or missing Room).
     #[error("{0}")]
     Room(String),
     #[error("{0}")]
     Bus(BusError),
-    #[error("{what} is not ported to the native build yet (slice {slice})")]
-    Unported {
-        what: &'static str,
-        slice: &'static str,
-    },
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -79,6 +82,94 @@ fn refusal<T>(message: String) -> Result<T, DeliveryError> {
 pub trait AgentFactory {
     fn build_read_only(&self, name: &str) -> Result<Box<dyn Agent>, String>;
     fn model_of(&self, name: &str) -> Result<Option<String>, String>;
+}
+
+/// A recipient built ahead of the delivery (reference `prepare_recipient`):
+/// the agent instance the delivery runs, and its configured model.
+pub struct PreparedRecipient {
+    pub name: String,
+    pub agent: Box<dyn Agent>,
+    pub model: Option<String>,
+}
+
+impl std::fmt::Debug for PreparedRecipient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedRecipient")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Caller-derived additions to one delivery (P7.4 Room context): a suffix
+/// outside the frozen D15 envelope, the suffix for a fallback run, and a
+/// session continuation handle.
+#[derive(Debug, Clone, Default)]
+pub struct DeliveryContext {
+    pub prompt_suffix: String,
+    /// Defaults to `prompt_suffix`.
+    pub fallback_prompt_suffix: Option<String>,
+    pub resume_session_ref: Option<String>,
+}
+
+impl DeliveryContext {
+    fn fallback_suffix(&self) -> &str {
+        self.fallback_prompt_suffix
+            .as_deref()
+            .unwrap_or(&self.prompt_suffix)
+    }
+}
+
+/// The newest persisted session handle of one Room seat (P7.4): delivery
+/// markers newest first, accepted only when the message was addressed to
+/// this seat and the run is this seat's own.
+pub fn latest_session_ref(
+    conn: &Connection,
+    room_id: &str,
+    agent_name: &str,
+    role: &str,
+) -> Result<Option<String>, StoreError> {
+    let mut markers: Vec<EventLogEntry> = rows::events_of_type(conn, EventType::MessageDelivered)?
+        .into_iter()
+        .chain(rows::events_of_type(
+            conn,
+            EventType::MessageDeliveryFallback,
+        )?)
+        .filter(|e| e.room_id.as_deref() == Some(room_id))
+        .collect();
+    markers.sort_by_key(|e| std::cmp::Reverse(e.sequence));
+    for marker in markers {
+        if marker.recipient.as_deref() != Some(agent_name) {
+            continue;
+        }
+        let mut message_id = None;
+        let mut run_id = None;
+        for reference in &marker.references {
+            if let Some(id) = reference.strip_prefix("message:") {
+                message_id = Some(id);
+            } else if let Some(id) = reference.strip_prefix("run:") {
+                run_id = Some(id);
+            }
+        }
+        let (Some(message_id), Some(run_id)) = (message_id, run_id) else {
+            continue;
+        };
+        let Some(message) = rows::load_message(conn, message_id)? else {
+            continue;
+        };
+        if message.recipient_role.as_deref() != Some(role)
+            || message.recipient.as_deref() != Some(agent_name)
+        {
+            continue;
+        }
+        if let Some(run) = rows::load_run(conn, run_id)?
+            && run.agent == agent_name
+            && run.role.as_str() == role
+            && let Some(reference) = run.external_session_ref.filter(|r| !r.is_empty())
+        {
+            return Ok(Some(reference));
+        }
+    }
+    Ok(None)
 }
 
 /// The outcome of `deliver_and_reply`: the delivery run (when one exists)
@@ -248,6 +339,28 @@ impl MessageDelivery<'_> {
         reply_type: Option<MessageType>,
         max_thread_depth: usize,
     ) -> Result<DeliveryReply, DeliveryError> {
+        self.deliver_and_reply_with(
+            store,
+            message_id,
+            reply_type,
+            max_thread_depth,
+            &DeliveryContext::default(),
+            None,
+        )
+        .await
+    }
+
+    /// [`MessageDelivery::deliver_and_reply`] with caller context and an
+    /// optionally prepared recipient (P7.4 Room exchanges).
+    pub async fn deliver_and_reply_with(
+        &self,
+        store: &mut Store,
+        message_id: &str,
+        reply_type: Option<MessageType>,
+        max_thread_depth: usize,
+        context: &DeliveryContext,
+        prepared: Option<PreparedRecipient>,
+    ) -> Result<DeliveryReply, DeliveryError> {
         let Some(message) = rows::load_message(store.conn(), message_id)? else {
             return refusal(format!("message '{message_id}' does not exist"));
         };
@@ -283,12 +396,22 @@ impl MessageDelivery<'_> {
                     .map_err(policy)?;
             }
             return self
-                .recover(store, &message, marker, reply_type, max_thread_depth)
+                .recover(
+                    store,
+                    &message,
+                    marker,
+                    reply_type,
+                    max_thread_depth,
+                    context,
+                    prepared,
+                )
                 .await;
         }
 
         let admitted = self.gate.map(|_| reply_type);
-        let (run, response, error) = self.deliver(store, &message, admitted).await?;
+        let (run, response, error) = self
+            .deliver(store, &message, admitted, context, prepared)
+            .await?;
         let Some(output) = response else {
             return Ok(DeliveryReply {
                 run: Some(run),
@@ -313,6 +436,10 @@ impl MessageDelivery<'_> {
     }
 
     /// Crash-recovery path for an already-delivered message.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the reference recovery signature"
+    )]
     async fn recover(
         &self,
         store: &mut Store,
@@ -320,6 +447,8 @@ impl MessageDelivery<'_> {
         marker: &EventLogEntry,
         reply_type: MessageType,
         max_thread_depth: usize,
+        context: &DeliveryContext,
+        prepared: Option<PreparedRecipient>,
     ) -> Result<DeliveryReply, DeliveryError> {
         let conn = store.conn();
         let Some(run_id) = marker
@@ -332,7 +461,7 @@ impl MessageDelivery<'_> {
                 marker.sequence.map_or("None".to_owned(), |s| s.to_string())
             ));
         };
-        let Some(run) = rows::load_run(conn, run_id)? else {
+        let Some(mut run) = rows::load_run(conn, run_id)? else {
             return refusal(format!("delivery run '{run_id}' not found in store"));
         };
         if self.stage.is_some() {
@@ -369,27 +498,49 @@ impl MessageDelivery<'_> {
             )));
         }
         if run.status == RunStatus::Failed {
-            let run_ref = format!("run:{}", run.id);
-            let message_ref = format!("message:{}", message.id);
-            let continued = rows::events_of_type(conn, EventType::MessageDeliveryFallback)?
-                .iter()
-                .any(|e| e.references.contains(&message_ref))
-                || rows::events_of_type(conn, EventType::RunSessionResumeRejected)?
-                    .iter()
-                    .any(|e| e.references.contains(&run_ref));
-            if continued {
-                return Err(DeliveryError::Unported {
-                    what: "session-continuation delivery fallbacks",
-                    slice: "R6",
-                });
+            // P7.4: a rejected resume may have continued on a fresh fallback
+            // run, or still owe it after a crash before the fallback's Tx1.
+            let mut fallback = fallback_run_for(conn, &message.id, &run.id)?;
+            if fallback.is_none() && resume_rejection_proven(conn, &run)? {
+                fallback = Some(
+                    self.continue_fallback(store, message, &run, context, prepared)
+                        .await?,
+                );
             }
-            let error = error_for_failed_run(conn, &run)?;
-            return Ok(DeliveryReply {
-                run: Some(run),
-                error: Some(error),
-                reply: None,
-            });
+            let conn = store.conn();
+            let Some(fallback) = fallback else {
+                let error = error_for_failed_run(conn, &run)?;
+                return Ok(DeliveryReply {
+                    run: Some(run),
+                    error: Some(error),
+                    reply: None,
+                });
+            };
+            match fallback.status {
+                RunStatus::Running => {
+                    return Err(DeliveryError::Pending(format!(
+                        "fallback delivery run '{}' for message '{}' is still in progress or incomplete",
+                        fallback.id, message.id
+                    )));
+                }
+                RunStatus::Failed => {
+                    let error = error_for_failed_run(conn, &fallback)?;
+                    return Ok(DeliveryReply {
+                        run: Some(fallback),
+                        error: Some(error),
+                        reply: None,
+                    });
+                }
+                RunStatus::Succeeded => run = fallback,
+                other => {
+                    return refusal(format!(
+                        "fallback delivery run '{}' in unhandled status '{other}'",
+                        fallback.id
+                    ));
+                }
+            }
         }
+        let conn = store.conn();
         if run.status != RunStatus::Succeeded {
             return refusal(format!(
                 "delivery run '{}' in unhandled status '{}'",
@@ -533,6 +684,8 @@ impl MessageDelivery<'_> {
         store: &mut Store,
         message: &Message,
         admitted: Option<MessageType>,
+        context: &DeliveryContext,
+        prepared: Option<PreparedRecipient>,
     ) -> Result<(Run, Option<String>, Option<String>), DeliveryError> {
         self.check_stage_message(message)?;
         if let (Some(stage), Some(gate)) = (self.stage, self.gate) {
@@ -543,29 +696,23 @@ impl MessageDelivery<'_> {
         }
         let recipient = deliverable_recipient(message)?;
         let role = role_for(message)?;
-        let build_error = |reason: String| {
-            DeliveryError::Refusal(format!("recipient '{recipient}' cannot be built: {reason}"))
-        };
-        let agent = self
-            .factory
-            .build_read_only(&recipient)
-            .map_err(build_error)?;
-        let model = self.factory.model_of(&recipient).map_err(build_error)?;
+        let PreparedRecipient { agent, model, .. } = self.recipient(&recipient, prepared)?;
+        if let Some(reference) = &context.resume_session_ref {
+            validate_resume_ref(agent.as_ref(), &recipient, reference)?;
+        }
         let request = AgentRequest {
             task_id: message.task_id.clone(),
             room_id: message.room_id.clone(),
-            ..AgentRequest::new(envelope(message), role)
+            resume_session_ref: context.resume_session_ref.clone(),
+            ..AgentRequest::new(
+                format!("{}{}", envelope(message), context.prompt_suffix),
+                role,
+            )
         };
         let gate = self.gate;
         let stage = self.stage;
         let hook = |conn: &Connection, run: &Run, _: &relay_domain::records::Artifact| {
-            if let Some(room_id) = message.room_id.as_deref() {
-                match crate::rooms::require_open_room(conn, room_id) {
-                    Ok(_) => {}
-                    Err(RoomError::Store(err)) => return Err(err.into()),
-                    Err(other) => return Err(DeliveryError::Room(other.to_string())),
-                }
-            }
+            require_room_fence(conn, message)?;
             if !deliveries_for_message(conn, &message.id)?.is_empty() {
                 return Err(DeliveryError::Duplicate(format!(
                     "message '{}' is already bound to a run — at-most-once delivery initiation (frozen plan D13); redelivery/retry semantics are P4.4+ work",
@@ -584,7 +731,91 @@ impl MessageDelivery<'_> {
             }
             Ok(vec![binding_marker(message, run, admitted)])
         };
-        let outcome = run_ask_bound(
+        let mut outcome = run_ask_bound(
+            store,
+            agent.as_ref(),
+            &request,
+            model.clone(),
+            Some(&recipient),
+            Some(&hook),
+        )
+        .await
+        .map_err(ask_error)?;
+        if context.resume_session_ref.is_some()
+            && outcome.response.is_none()
+            && outcome
+                .cause
+                .as_ref()
+                .is_some_and(|c| c.kind == AgentErrorKind::SessionResumeUnavailable)
+        {
+            // P7.4 honest fallback: the harness positively rejected the
+            // handle; exactly one fresh run continues the same initiation.
+            let fallback_request = AgentRequest {
+                prompt: format!("{}{}", envelope(message), context.fallback_suffix()),
+                resume_session_ref: None,
+                ..request
+            };
+            let prior = outcome.run.clone();
+            let hook = fallback_hook(message, &prior);
+            outcome = match run_ask_bound(
+                store,
+                agent.as_ref(),
+                &fallback_request,
+                model,
+                Some(&recipient),
+                Some(&hook),
+            )
+            .await
+            .map_err(ask_error)
+            {
+                Err(DeliveryError::DuplicateFallback(_)) => {
+                    return Err(DeliveryError::Pending(format!(
+                        "message '{}' continuation was bound to a fallback run by a concurrent recovery — re-invoke to resolve its outcome",
+                        message.id
+                    )));
+                }
+                other => other?,
+            };
+        }
+        let output = outcome.response.map(|r| r.output);
+        Ok((outcome.run, output, outcome.error))
+    }
+
+    /// The prepared recipient when it is this one, else a freshly built
+    /// read-only instance.
+    fn recipient(
+        &self,
+        recipient: &str,
+        prepared: Option<PreparedRecipient>,
+    ) -> Result<PreparedRecipient, DeliveryError> {
+        if let Some(prepared) = prepared.filter(|p| p.name == recipient) {
+            return Ok(prepared);
+        }
+        prepare_recipient(self.factory, recipient)
+    }
+
+    /// Run the owed one-time fresh fallback of a proven resume rejection;
+    /// a concurrent recovery's committed fallback wins.
+    async fn continue_fallback(
+        &self,
+        store: &mut Store,
+        message: &Message,
+        prior: &Run,
+        context: &DeliveryContext,
+        prepared: Option<PreparedRecipient>,
+    ) -> Result<Run, DeliveryError> {
+        let recipient = deliverable_recipient(message)?;
+        let PreparedRecipient { agent, model, .. } = self.recipient(&recipient, prepared)?;
+        let request = AgentRequest {
+            task_id: message.task_id.clone(),
+            room_id: message.room_id.clone(),
+            ..AgentRequest::new(
+                format!("{}{}", envelope(message), context.fallback_suffix()),
+                role_for(message)?,
+            )
+        };
+        let hook = fallback_hook(message, prior);
+        match run_ask_bound(
             store,
             agent.as_ref(),
             &request,
@@ -593,12 +824,19 @@ impl MessageDelivery<'_> {
             Some(&hook),
         )
         .await
-        .map_err(|err| match err {
-            AskError::Store(err) => DeliveryError::Store(err),
-            AskError::Hook(err) => err,
-        })?;
-        let output = outcome.response.map(|r| r.output);
-        Ok((outcome.run, output, outcome.error))
+        .map_err(ask_error)
+        {
+            Ok(outcome) => Ok(outcome.run),
+            Err(DeliveryError::DuplicateFallback(_)) => {
+                fallback_run_for(store.conn(), &message.id, &prior.id)?.ok_or_else(|| {
+                    DeliveryError::Refusal(format!(
+                        "corrupt delivery state: fallback veto for message '{}' but no committed fallback binding exists",
+                        message.id
+                    ))
+                })
+            }
+            Err(err) => Err(err),
+        }
     }
 }
 
@@ -690,11 +928,170 @@ impl From<DeliveryError> for crate::BuildError {
     fn from(err: DeliveryError) -> Self {
         match err {
             DeliveryError::Store(err) => crate::BuildError::Store(err),
-            DeliveryError::Unported { what, slice } => crate::BuildError::Unported { what, slice },
             other => crate::BuildError::Refusal {
                 code: None,
                 message: other.to_string(),
             },
         }
     }
+}
+
+/// Build the read-only delivery instance of `recipient` and its model
+/// (reference `_construct_recipient`).
+pub fn prepare_recipient(
+    factory: &dyn AgentFactory,
+    recipient: &str,
+) -> Result<PreparedRecipient, DeliveryError> {
+    let build_error = |reason: String| {
+        DeliveryError::Refusal(format!("recipient '{recipient}' cannot be built: {reason}"))
+    };
+    let agent = factory.build_read_only(recipient).map_err(build_error)?;
+    let model = factory.model_of(recipient).map_err(build_error)?;
+    Ok(PreparedRecipient {
+        name: recipient.to_owned(),
+        agent,
+        model,
+    })
+}
+
+fn ask_error(err: AskError<DeliveryError>) -> DeliveryError {
+    match err {
+        AskError::Store(err) => DeliveryError::Store(err),
+        AskError::Hook(err) => err,
+    }
+}
+
+/// The persisted Room's OPEN fence, re-checked inside Tx1.
+fn require_room_fence(conn: &Connection, message: &Message) -> Result<(), DeliveryError> {
+    if let Some(room_id) = message.room_id.as_deref() {
+        match crate::rooms::require_open_room(conn, room_id) {
+            Ok(_) => {}
+            Err(RoomError::Store(err)) => return Err(err.into()),
+            Err(other) => return Err(DeliveryError::Room(other.to_string())),
+        }
+    }
+    Ok(())
+}
+
+/// Pre-Tx1 resume validation: only a harness declaring `session_resume`
+/// may resume, and the handle must pass the adapter's own shape check.
+fn validate_resume_ref(
+    agent: &dyn Agent,
+    recipient: &str,
+    session_ref: &str,
+) -> Result<(), DeliveryError> {
+    if agent.backend() != BackendType::Harness {
+        return refusal(format!(
+            "recipient '{recipient}' cannot resume an external session: API-family agents always run fresh from canonical records"
+        ));
+    }
+    if !agent
+        .capabilities()
+        .contains(&HarnessCapability::SessionResume)
+    {
+        return refusal(format!(
+            "recipient '{recipient}' does not declare session_resume — honest fresh run required"
+        ));
+    }
+    agent
+        .resume_arguments(session_ref)
+        .map(|_| ())
+        .map_err(|err| DeliveryError::Refusal(format!("invalid session reference: {err}")))
+}
+
+type FallbackHook<'a> = Box<
+    dyn Fn(
+            &Connection,
+            &Run,
+            &relay_domain::records::Artifact,
+        ) -> Result<Vec<EventLogEntry>, DeliveryError>
+        + 'a,
+>;
+
+/// The Tx1 hook of a fallback run: Room fence, one-fallback veto, and the
+/// `MESSAGE_DELIVERY_FALLBACK` continuation marker.
+fn fallback_hook<'a>(message: &'a Message, prior: &'a Run) -> FallbackHook<'a> {
+    Box::new(move |conn, run, _| {
+        require_room_fence(conn, message)?;
+        let message_ref = format!("message:{}", message.id);
+        if rows::events_of_type(conn, EventType::MessageDeliveryFallback)?
+            .iter()
+            .any(|e| e.references.contains(&message_ref))
+        {
+            return Err(DeliveryError::DuplicateFallback(format!(
+                "message '{}' already has a continuation fallback bound — one fresh run completes a rejected resume, never two",
+                message.id
+            )));
+        }
+        Ok(vec![fallback_marker(message, run, prior)])
+    })
+}
+
+/// P7.4 continuation marker: same initiation, fresh fallback run.
+fn fallback_marker(message: &Message, run: &Run, prior: &Run) -> EventLogEntry {
+    let role_note = message
+        .recipient_role
+        .as_deref()
+        .filter(|r| !r.is_empty())
+        .map(|r| format!(" via role '{r}'"))
+        .unwrap_or_default();
+    let mut references = vec![
+        format!("message:{}", message.id),
+        format!("run:{}", run.id),
+        format!("prior_run:{}", prior.id),
+    ];
+    if let Some(room) = message.room_id.as_deref().filter(|r| !r.is_empty()) {
+        references.push(format!("room:{room}"));
+    }
+    if let Some(task) = message.task_id.as_deref().filter(|t| !t.is_empty()) {
+        references.push(format!("task:{task}"));
+    }
+    let mut entry = EventLogEntry::new(
+        EventType::MessageDeliveryFallback,
+        format!(
+            "{} from {} to {}{role_note} continued on fresh run {} after session-continuation rejection on run {}",
+            message.kind,
+            message.sender,
+            message.recipient.as_deref().unwrap_or("None"),
+            run.id,
+            prior.id
+        ),
+        references,
+    );
+    entry.stage_key = message.stage_key.clone();
+    entry.room_id = message.room_id.clone();
+    entry.task_id = message.task_id.clone();
+    entry.sender = Some(DELIVERY_SENDER.to_owned());
+    entry.recipient = message.recipient.clone();
+    entry
+}
+
+/// The fallback run bound to a failed resume attempt, if one committed.
+fn fallback_run_for(
+    conn: &Connection,
+    message_id: &str,
+    prior_run_id: &str,
+) -> Result<Option<Run>, StoreError> {
+    let message_ref = format!("message:{message_id}");
+    let prior_ref = format!("prior_run:{prior_run_id}");
+    for entry in rows::events_of_type(conn, EventType::MessageDeliveryFallback)? {
+        if !entry.references.contains(&message_ref) || !entry.references.contains(&prior_ref) {
+            continue;
+        }
+        return match entry.references.iter().find_map(|r| r.strip_prefix("run:")) {
+            Some(run_id) => rows::load_run(conn, run_id),
+            None => Ok(None),
+        };
+    }
+    Ok(None)
+}
+
+/// Durable proof that a failed run's one-time fallback is still owed.
+fn resume_rejection_proven(conn: &Connection, run: &Run) -> Result<bool, StoreError> {
+    let run_ref = format!("run:{}", run.id);
+    Ok(
+        rows::events_of_type(conn, EventType::RunSessionResumeRejected)?
+            .iter()
+            .any(|e| e.references.contains(&run_ref)),
+    )
 }

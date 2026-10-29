@@ -541,9 +541,6 @@ pub async fn resolve_open_signal(
                 Err(err) => {
                     let (reason, detail) = match err {
                         DeliveryError::Store(err) => return Err(err.into()),
-                        DeliveryError::Unported { what, slice } => {
-                            return Err(BuildError::Unported { what, slice });
-                        }
                         DeliveryError::Pending(t) => ("delivery_pending", t),
                         DeliveryError::Bus(BusError::Policy(p)) => match p {
                             PolicyRefusal::BlockingBudgetExhausted(t)

@@ -657,6 +657,14 @@ pub fn room(room: &relay_domain::records::Room, current: bool) {
     }
 }
 
+/// Reference `rooms.ask_room`: the Room, the seat, and the canonical pair.
+pub fn room_exchange(exchange: &relay_ops::RoomExchange) {
+    println!("Room {} - {}", exchange.room.id, exchange.room.name);
+    println!("Seat @{} -> {}", exchange.role, exchange.agent);
+    println!("{}: {}", exchange.request.sender, exchange.request.content);
+    println!("{}: {}", exchange.reply.sender, exchange.reply.content);
+}
+
 /// Reference `rooms.list_rooms`: the "Relay Rooms" table.
 pub fn room_table(rooms: &[relay_ops::RoomState]) -> String {
     let mut table = Table::new(

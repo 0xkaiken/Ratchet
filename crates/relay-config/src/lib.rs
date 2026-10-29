@@ -5,6 +5,7 @@ pub mod config;
 pub mod discovery;
 pub mod identity;
 pub mod layout;
+pub mod protocols;
 pub mod yaml;
 
 pub use config::{ConfigError, RelayConfig, load_config};

@@ -12,7 +12,9 @@
 //! * `--fake-grandchild <pidfile>` → writes its pid, then sleeps (tree-kill probe);
 //! * `--fake-check <file> <needle>` → verification stand-in: exit 0 when the
 //!   workspace file contains `needle`, else exit 1;
-//! * anything else → runs the script named by `--fake-script <path>`.
+//! * anything else → runs the script named by `--fake-script <path>`, or
+//!   `.fake-harness.json` in the working directory when no `--fake-script`
+//!   is given (protocol participants may not carry `extra_args`).
 //!
 //! Script (JSON): one step, or `{"steps": [step, ...]}` consumed one per
 //! invocation (a `<script>.count` file next to the script keeps the cursor).
@@ -103,8 +105,7 @@ fn main() -> ExitCode {
     let script_path = args
         .windows(2)
         .find(|pair| pair[0] == "--fake-script")
-        .map(|pair| pair[1].clone())
-        .expect("fake-harness: missing --fake-script <path>");
+        .map_or_else(|| ".fake-harness.json".to_owned(), |pair| pair[1].clone());
     let script: Script = serde_json::from_str(
         &std::fs::read_to_string(&script_path).expect("fake-harness: read script"),
     )

@@ -19,14 +19,15 @@ oracle test suite passes identically against both implementations.
 
 ## Status
 
-R4 done: the native `relay` binary runs `init`, `status`, `ask`, `build`,
-`continue`, `approve`, `task-create`, `message-send`, `history` and
-`inspect` with parity against the reference (identical ledger, prompts,
-diffs, canonical records, files and output), and ledgers move freely
-between the two implementations. Builds route stage signals through the
-conversation bus: questions, challenges and proposals reach the bound role
-and resume the stage with the answer. Discussions arrive with R5 and
-Room-bound work with R6. R5 (protocols, `relay discuss`) is next.
+R5 done: the native `relay` binary runs `init`, `status`, `ask`, `build`,
+`continue`, `approve`, `task-create`, `message-send`, `history`, `inspect`,
+`discuss` and `inspect-discussion` with parity against the reference
+(identical ledger, prompts, diffs, canonical records, files and output),
+and ledgers move freely between the two implementations. Builds route
+stage signals through the conversation bus, and bounded discussions run a
+declarative protocol (the bundled three-round debate or a custom YAML) in a
+dedicated Room, stop at their budgets with a durable escalation, and resume
+from the ledger. R6 (Rooms, `relay room *`) is next.
 
 | Slice | Scope |
 | --- | --- |
@@ -35,7 +36,8 @@ Room-bound work with R6. R5 (protocols, `relay discuss`) is next.
 | R2 ✅ | Harness runtime, API adapter; `ask` |
 | R3 ✅ | Build engine: lifecycle, verification, review contract, fix loop; `build`, `continue`, `approve` |
 | R4 ✅ | Conversation bus, delivery, policy, in-build stage signals; `task-create`, `message-send`, `history`, `inspect` |
-| R5–R7 | Port the rest of the core, CLI and server (P0–P9 behavior) |
+| R5 ✅ | Protocol definitions and runner, stage policy, discussion view; `discuss`, `inspect-discussion` |
+| R6–R7 | Port the rest of the core, CLI and server (P0–P9 behavior) |
 | R8 | Sidecar mode + Relay Desktop |
 | R9 | Cut-over, first signed release |
 

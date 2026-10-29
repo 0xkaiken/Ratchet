@@ -81,10 +81,10 @@ pub(crate) fn policy_gate(config: &RelayConfig) -> PolicyGate {
 
 /// Builds configured agents for delivery, harness agents on an explicit
 /// READ_ONLY grant (reference `RegistryAgentFactory` + `_read_only_variant`).
-struct ConfigAgentFactory<'a> {
-    config: &'a RelayConfig,
-    env: &'a dyn Env,
-    root: &'a Path,
+pub(crate) struct ConfigAgentFactory<'a> {
+    pub(crate) config: &'a RelayConfig,
+    pub(crate) env: &'a dyn Env,
+    pub(crate) root: &'a Path,
 }
 
 impl AgentFactory for ConfigAgentFactory<'_> {
@@ -111,7 +111,10 @@ pub(crate) fn open_store(root: &Path) -> Result<Store, OpsError> {
     Ok(Store::open(&layout.db_path)?)
 }
 
-fn agent_config<'a>(config: &'a RelayConfig, name: &str) -> Result<&'a AgentConfig, OpsError> {
+pub(crate) fn agent_config<'a>(
+    config: &'a RelayConfig,
+    name: &str,
+) -> Result<&'a AgentConfig, OpsError> {
     config.agent(name).ok_or_else(|| {
         let mut names: Vec<&str> = config.agents.iter().map(|(n, _)| n.as_str()).collect();
         names.sort_unstable();

@@ -6,7 +6,7 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 
-use crate::vocab::{AgentRole, BackendType, ExecutionGrantKind};
+use crate::vocab::{AgentRole, BackendType, ExecutionGrantKind, HarnessCapability};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -112,6 +112,10 @@ pub trait Agent: Send + Sync {
     /// Adapter name, e.g. `openai`, `codex_cli` (recorded as `Run.agent`).
     fn name(&self) -> &'static str;
     fn backend(&self) -> BackendType;
+    /// Declared harness capabilities (App. C.3); API agents declare none.
+    fn capabilities(&self) -> Vec<HarnessCapability> {
+        Vec::new()
+    }
     /// Execute exactly one run. Failures are returned, never panicked.
     fn run<'a>(
         &'a self,

@@ -4,16 +4,19 @@
 
 pub mod agents;
 mod ask;
+mod discuss;
 mod messages;
 mod runs;
 mod tasks;
 mod workspace;
 
 pub use ask::ask;
+pub use discuss::{DiscussOutcome, discuss, inspect_discussion};
 pub use messages::{HumanMessage, create_task, send_message};
+pub use relay_engine::discussion::DiscussionView;
 pub use runs::{RunDetail, history, run_detail};
 pub use tasks::{TaskLedger, approve, build, continue_build, inspect};
-pub use workspace::{init, status};
+pub use workspace::{init, status, status_discussions};
 
 use relay_config::ConfigError;
 use relay_store::StoreError;

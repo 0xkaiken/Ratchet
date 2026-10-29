@@ -19,6 +19,9 @@ use relay_store::records::insert_event;
 use relay_store::{Store, StoreError, rows};
 use rusqlite::Connection;
 
+use crate::rooms::RoomError;
+use crate::stage::StageAdmission;
+
 /// Frozen content bound, enforced as a rejection — never truncation.
 pub const MESSAGE_CONTENT_CAP_CHARS: usize = 50_000;
 
@@ -38,8 +41,17 @@ pub enum BusError {
     RoundTrip(String),
     #[error("{0}")]
     Policy(PolicyRefusal),
+    /// A Room-scoped write to a closed Room (reference `ClosedRoomError`).
+    #[error("{0}")]
+    RoomClosed(String),
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+fn stage_refusal<T>(message: &str) -> Result<T, BusError> {
+    Err(BusError::Policy(PolicyRefusal::StageContext(
+        message.to_owned(),
+    )))
 }
 
 fn rejected<T>(message: String) -> Result<T, BusError> {
@@ -137,11 +149,31 @@ fn has_allowed_prefix(identity: &str) -> bool {
 pub struct ConversationBus<'a> {
     pub resolver: Option<&'a RoleResolver>,
     pub gate: Option<&'a PolicyGate>,
+    /// The active protocol stage; stage traffic is stamped and admitted
+    /// against its schedule.
+    pub stage: Option<&'a StageAdmission>,
 }
 
 impl<'a> ConversationBus<'a> {
     pub fn new(resolver: Option<&'a RoleResolver>, gate: Option<&'a PolicyGate>) -> Self {
-        ConversationBus { resolver, gate }
+        ConversationBus {
+            resolver,
+            gate,
+            stage: None,
+        }
+    }
+
+    /// A bus bound to one stage occurrence (requires a gate).
+    pub fn staged(
+        resolver: &'a RoleResolver,
+        gate: &'a PolicyGate,
+        stage: &'a StageAdmission,
+    ) -> Self {
+        ConversationBus {
+            resolver: Some(resolver),
+            gate: Some(gate),
+            stage: Some(stage),
+        }
     }
 
     /// Validate, then persist message + `MESSAGE_SENT` marker atomically.
@@ -154,6 +186,15 @@ impl<'a> ConversationBus<'a> {
     ) -> Result<Message, BusError> {
         let validated = self.validate(store.conn(), message, max_thread_depth)?;
         store.try_transaction(|conn| {
+            // The open-Room fence shares the transaction with the inserts,
+            // so a concurrent close serializes wholly before or after.
+            if let Some(room_id) = validated.room_id.as_deref() {
+                match crate::rooms::require_open_room(conn, room_id) {
+                    Ok(_) | Err(RoomError::Lookup(_)) => {}
+                    Err(RoomError::Store(err)) => return Err(err.into()),
+                    Err(other) => return Err(BusError::RoomClosed(other.to_string())),
+                }
+            }
             if let Some(gate) = self.gate
                 && validated.blocking
                 && !validated.sender.starts_with("human:")
@@ -163,6 +204,9 @@ impl<'a> ConversationBus<'a> {
                     validated.room_id.as_deref(),
                     validated.task_id.as_deref(),
                 )?;
+                if let Some(stage) = self.stage {
+                    stage.check_blocking_budget(conn)?;
+                }
             }
             rows::insert_message(conn, &validated)?;
             insert_event(conn, &marker_for(&validated))?;
@@ -176,8 +220,18 @@ impl<'a> ConversationBus<'a> {
         mut message: Message,
         max_thread_depth: usize,
     ) -> Result<Message, BusError> {
-        if message.stage_key.is_some() {
-            return rejected("unscoped bus refuses stage-tagged traffic".to_owned());
+        if let Some(stage) = self.stage {
+            stage
+                .check_record(
+                    message.room_id.as_deref(),
+                    message.task_id.as_deref(),
+                    message.stage_key.as_deref(),
+                    true,
+                )
+                .map_err(BusError::Policy)?;
+            message.stage_key = Some(stage.stage_key.clone());
+        } else if message.stage_key.is_some() {
+            return stage_refusal("unscoped bus refuses stage-tagged traffic");
         }
         if message.room_id.is_none() && message.task_id.is_none() {
             return rejected("message must carry a room_id and/or a task_id".to_owned());
@@ -246,6 +300,12 @@ impl<'a> ConversationBus<'a> {
             self.validate_reply(conn, &message, max_thread_depth)?;
         }
         let delivery_bound = is_delivery_bound_reply(conn, &message)?;
+        if let Some(stage) = self.stage
+            && !delivery_bound
+        {
+            let envelope = policy_envelope(conn, &message, authorship_run.as_ref())?;
+            stage.check_edge(&envelope).map_err(BusError::Policy)?;
+        }
         if let (Some(gate), Some(run)) = (self.gate, &authorship_run)
             && !delivery_bound
         {
@@ -302,8 +362,8 @@ impl<'a> ConversationBus<'a> {
             )));
         };
         if message.stage_key != parent.stage_key {
-            return rejected(
-                "reply stage must match its parent; use references across stages".to_owned(),
+            return stage_refusal(
+                "reply stage must match its parent; use references across stages",
             );
         }
         if message.room_id != parent.room_id || message.task_id != parent.task_id {
@@ -487,7 +547,24 @@ fn is_delivery_bound_reply(conn: &Connection, message: &Message) -> Result<bool,
             continue;
         }
         if marker.stage_key != message.stage_key {
-            return rejected("delivery admission marker has a different stage key".to_owned());
+            return stage_refusal("delivery admission marker has a different stage key");
+        }
+        if message.stage_key.is_some() {
+            let only = |prefix: &str, expected: &str| {
+                let refs: Vec<&String> = marker
+                    .references
+                    .iter()
+                    .filter(|r| r.starts_with(prefix))
+                    .collect();
+                refs.len() == 1 && refs[0] == expected
+            };
+            if marker.sender.as_deref() != Some(crate::delivery::DELIVERY_SENDER)
+                || marker.recipient.as_deref() != Some(message.sender.as_str())
+                || !only("message:", &message_ref)
+                || !only("run:", &run_ref)
+            {
+                return stage_refusal("stage delivery marker has contradictory provenance");
+            }
         }
         let admissions: Vec<&String> = marker
             .references

@@ -5,6 +5,7 @@
 use anstyle::{AnsiColor, Style};
 use relay_api::AgentRow;
 use relay_domain::dump;
+use relay_domain::json::Json;
 use relay_domain::records::Run;
 
 pub const BOLD: Style = Style::new().bold();
@@ -681,6 +682,159 @@ pub fn room_table(rooms: &[relay_ops::RoomState]) -> String {
         ]);
     }
     table.render()
+}
+
+/// Reference `rooms.graph_room` text view.
+pub fn room_graph(graph: &relay_ops::RoomGraph) {
+    let room = &graph.room;
+    println!(
+        "Room {} - {} [{}]",
+        room.id,
+        room.name,
+        room.status.as_str()
+    );
+    for chain in &graph.plans {
+        println!("Plan chain (task {}):", chain.task_id);
+        let tip = chain.tip().map(|t| t.id.as_str());
+        for node in &chain.nodes {
+            let marker = if Some(node.plan.id.as_str()) == tip {
+                " "
+            } else {
+                ""
+            };
+            let edge = if node.edge.as_str() == "frozen" {
+                format!("frozen by {}", node.frozen_by.as_deref().unwrap_or("None"))
+            } else {
+                format!(
+                    "revised by decision {}",
+                    node.decision_id.as_deref().unwrap_or("None")
+                )
+            };
+            println!("  {}{marker} [{edge}] {}", node.plan.id, node.first_line());
+        }
+    }
+    for node in &graph.decisions {
+        let superseded = node
+            .superseded_by
+            .as_deref()
+            .map(|id| format!(" superseded_by={id}"))
+            .unwrap_or_default();
+        println!(
+            "Decision {} [{}]{superseded}: {}",
+            node.decision.id,
+            node.decision.status.as_str(),
+            node.decision.statement
+        );
+        if !node.decision.references.is_empty() {
+            println!("  references: {}", node.decision.references.join(", "));
+        }
+    }
+    for node in &graph.findings {
+        println!(
+            "Finding {} [{}] {} (review {})",
+            node.finding.id, node.finding.severity, node.finding.title, node.review_artifact.id
+        );
+    }
+}
+
+/// The versioned `relay.room.graph.v1` JSON envelope.
+pub fn room_graph_json(graph: &relay_ops::RoomGraph) -> String {
+    let s = |v: &str| Json::str(v);
+    let o = |v: Option<&str>| Json::opt_str(v);
+    let plans = graph
+        .plans
+        .iter()
+        .map(|chain| {
+            let nodes = chain
+                .nodes
+                .iter()
+                .map(|node| {
+                    Json::object(vec![
+                        ("plan_artifact_id", s(&node.plan.id)),
+                        ("edge", s(node.edge.as_str())),
+                        (
+                            "supersedes_plan_artifact_id",
+                            o(node.supersedes_plan_artifact_id.as_deref()),
+                        ),
+                        ("frozen_by", o(node.frozen_by.as_deref())),
+                        ("freeze_record_id", o(node.freeze_record_id.as_deref())),
+                        ("source_message_id", o(node.source_message_id.as_deref())),
+                        ("source_run_id", o(node.source_run_id.as_deref())),
+                        ("decision_id", o(node.decision_id.as_deref())),
+                        ("signal_message_id", o(node.signal_message_id.as_deref())),
+                        ("reply_message_id", o(node.reply_message_id.as_deref())),
+                        ("first_line", s(&node.first_line())),
+                    ])
+                })
+                .collect();
+            Json::object(vec![
+                ("task_id", s(&chain.task_id)),
+                ("tip", o(chain.tip().map(|t| t.id.as_str()))),
+                ("nodes", Json::Array(nodes)),
+            ])
+        })
+        .collect();
+    let decisions = graph
+        .decisions
+        .iter()
+        .map(|node| {
+            let d = &node.decision;
+            Json::object(vec![
+                ("id", s(&d.id)),
+                ("status", s(d.status.as_str())),
+                ("statement", s(&d.statement)),
+                ("rationale", o(d.rationale.as_deref())),
+                ("proposed_by", o(d.proposed_by.as_deref())),
+                ("accepted_by", o(d.accepted_by.as_deref())),
+                (
+                    "references",
+                    Json::Array(d.references.iter().map(|r| s(r)).collect()),
+                ),
+                ("source_reply_id", o(d.source_reply_id.as_deref())),
+                (
+                    "supersedes_decision_id",
+                    o(d.supersedes_decision_id.as_deref()),
+                ),
+                ("superseded_by", o(node.superseded_by.as_deref())),
+                ("task_id", o(d.task_id.as_deref())),
+            ])
+        })
+        .collect();
+    let findings = graph
+        .findings
+        .iter()
+        .map(|node| {
+            let f = &node.finding;
+            Json::object(vec![
+                ("id", s(&f.id)),
+                ("severity", s(&f.severity)),
+                ("title", s(&f.title)),
+                ("description", s(&f.description)),
+                ("requested_change", s(&f.requested_change)),
+                ("validation_expectation", s(&f.validation_expectation)),
+                ("task_id", s(&f.task_id)),
+                ("review_artifact_id", s(&f.review_artifact_id)),
+                ("review_run_id", s(&f.review_run_id)),
+                ("source_finding_id", s(&f.source_finding_id)),
+            ])
+        })
+        .collect();
+    let room = &graph.room;
+    Json::object(vec![
+        ("version", s("relay.room.graph.v1")),
+        (
+            "room",
+            Json::object(vec![
+                ("id", s(&room.id)),
+                ("name", s(&room.name)),
+                ("status", s(room.status.as_str())),
+            ]),
+        ),
+        ("plans", Json::Array(plans)),
+        ("decisions", Json::Array(decisions)),
+        ("findings", Json::Array(findings)),
+    ])
+    .python()
 }
 
 #[cfg(test)]

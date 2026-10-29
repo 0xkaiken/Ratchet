@@ -39,10 +39,16 @@ pub fn resolve_finding_source(
             finding.id
         ));
     }
+    // Review artifacts are task-scoped (the build never stamps a Room on
+    // them); the task check above already binds them to the finding's Room.
+    // The reference demands `room_id == finding.room_id`, which no real
+    // review artifact satisfies (known divergence, plan §12).
     let artifact = rows::load_artifact(conn, &finding.review_artifact_id)?.filter(|a| {
         a.kind == ArtifactKind::ReviewFinding
             && a.task_id.as_deref() == Some(finding.task_id.as_str())
-            && a.room_id.as_deref() == Some(finding.room_id.as_str())
+            && a.room_id
+                .as_deref()
+                .is_none_or(|room| room == finding.room_id)
     });
     let Some(artifact) = artifact else {
         return invalid(format!(

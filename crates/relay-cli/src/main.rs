@@ -297,6 +297,17 @@ fn room_command() -> Command {
                 ),
         )
         .subcommand(
+            Command::new("graph")
+                .about("Render the canonical Room plan/decision/finding graph (P7.3).")
+                .arg(selector())
+                .arg(
+                    Arg::new("json")
+                        .long("json")
+                        .action(clap::ArgAction::SetTrue)
+                        .help("Machine-readable graph."),
+                ),
+        )
+        .subcommand(
             Command::new("bind")
                 .about("Create or rebind one stable role seat.")
                 .arg(selector())
@@ -748,6 +759,14 @@ fn room(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
             );
             println!("Implementer {}", outcome.implementer);
             println!("Next: relay continue {}", outcome.task.id);
+        }
+        Some(("graph", args)) => {
+            let graph = relay_ops::graph_room(&root, &selector(args))?;
+            if args.get_flag("json") {
+                println!("{}", render::room_graph_json(&graph));
+            } else {
+                render::room_graph(&graph);
+            }
         }
         Some(("bind", args)) => {
             let state = relay_ops::bind_room(

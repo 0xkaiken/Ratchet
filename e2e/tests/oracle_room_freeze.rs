@@ -275,3 +275,121 @@ fn room_task_signals_and_plan_revision() {
     assert_eq!(o.relay(&["status"]).exit_code, 0);
     o.finish();
 }
+
+fn decision_reply(statement: &str, extra: &Value) -> Value {
+    let mut payload = json!({
+        "schema_version": "relay.room_decision.v1",
+        "outcome": "accept",
+        "statement": statement,
+    });
+    if let (Some(target), Some(fields)) = (payload.as_object_mut(), extra.as_object()) {
+        target.extend(fields.clone());
+    }
+    codex_step(&payload.to_string())
+}
+
+/// `relay room graph` reconstructs the canonical plan chains, decisions
+/// and findings of one Room, as text or the `relay.room.graph.v1` envelope.
+#[test]
+fn room_graph_renders_canonical_records() {
+    let Some(mut o) = Oracle::start("room_graph_renders_canonical_records", Slice::R6(5)) else {
+        return;
+    };
+    let script = prepared(&mut o, vec![codex_step(PLAN), codex_step(REVISED)]);
+    let empty = o.relay(&["room", "graph", "Build Room"]);
+    assert_eq!(empty.exit_code, 0, "{empty:?}");
+    let empty_json = o.relay_exact(&["room", "graph", "Build Room", "--json"]);
+    assert_eq!(empty_json.exit_code, 0, "{empty_json:?}");
+    let missing = o.relay(&["room", "graph", "Nowhere"]);
+    assert_eq!(missing.exit_code, 1, "{missing:?}");
+
+    assert_eq!(o.relay(&ask("Plan the greeting.")).exit_code, 0);
+    let plan_reply = last_message(&o, "pl");
+    assert_eq!(o.relay(&ask("Make it polite.")).exit_code, 0);
+    let revised_reply = last_message(&o, "pl");
+    assert_eq!(o.relay(&freeze(&plan_reply, &[])).exit_code, 0);
+    let first_plan = row_ids(&o, "artifacts", "kind", "plan")[0].clone();
+    assert_eq!(
+        o.relay(&freeze(&revised_reply, &["--supersedes", &first_plan]))
+            .exit_code,
+        0
+    );
+
+    // Decisions: an accepted one citing the frozen plan, then its successor.
+    let steps = vec![decision_reply(
+        "Keep the greeting short.",
+        &json!({"references": [format!("plan:{first_plan}")]}),
+    )];
+    std::fs::write(&script, json!({"steps": steps}).to_string()).expect("rewrite script");
+    let _ = std::fs::remove_file(format!("{}.count", script.display()));
+    assert_eq!(
+        o.relay(&["room", "decide", "@planner", "Short?", "--by", "utku"])
+            .exit_code,
+        0
+    );
+    let first_decision = o.ledger().rows("decisions")[0]["id"]
+        .as_str()
+        .expect("decision id")
+        .to_owned();
+    let steps = vec![decision_reply(
+        "Keep it short but polite.",
+        &json!({"supersedes_decision_id": first_decision}),
+    )];
+    std::fs::write(&script, json!({"steps": steps}).to_string()).expect("rewrite script");
+    let _ = std::fs::remove_file(format!("{}.count", script.display()));
+    assert_eq!(
+        o.relay(&["room", "decide", "@planner", "Polite?", "--by", "utku"])
+            .exit_code,
+        0
+    );
+
+    let text = o.relay(&["room", "graph", "Build Room"]);
+    assert_eq!(text.exit_code, 0, "{text:?}");
+    assert!(text.stdout.contains("Plan chain (task"), "{text:?}");
+    assert!(text.stdout.contains("frozen by human:utku"), "{text:?}");
+    assert!(text.stdout.contains("superseded_by="), "{text:?}");
+    let json_view = o.relay_exact(&["room", "graph", "Build Room", "--json"]);
+    assert_eq!(json_view.exit_code, 0, "{json_view:?}");
+    let view: Value = serde_json::from_str(json_view.stdout.trim()).expect("graph json");
+    assert_eq!(view["version"], "relay.room.graph.v1");
+    assert_eq!(view["plans"][0]["nodes"].as_array().map(Vec::len), Some(2));
+    assert_eq!(view["decisions"].as_array().map(Vec::len), Some(2));
+    o.finish();
+}
+
+/// Known divergence (plan §12): review artifacts are task-scoped, so the
+/// reference's finding source check (`room_id == finding.room_id`) rejects
+/// every real Room finding and `room graph` refuses the Room. The native
+/// build binds the review artifact through its Room-bound task instead.
+#[test]
+fn cross_room_graph_lists_review_findings() {
+    let Some(mut o) = Oracle::cross("cross_room_graph_lists_review_findings", Slice::R6(5)) else {
+        return;
+    };
+    prepared(
+        &mut o,
+        vec![
+            codex_step(PLAN),
+            codex_edit("Wrote hello.", &[("hello.txt", "hello\n")]),
+            review_findings(),
+            codex_edit("Added please.", &[("hello.txt", "hello, please\n")]),
+            review_pass(),
+        ],
+    );
+    assert_eq!(o.relay(&ask("Plan the greeting.")).exit_code, 0);
+    let reply = last_message(&o, "pl");
+    assert_eq!(o.relay(&freeze(&reply, &[])).exit_code, 0);
+    let task = row_ids(&o, "tasks", "state", "implementing")[0].clone();
+    assert_eq!(o.relay(&["continue", &task]).exit_code, 0);
+    assert_eq!(o.ledger().count("findings"), 1);
+
+    let native = o.relay(&["room", "graph", "Build Room"]);
+    assert_eq!(native.exit_code, 0, "{native:?}");
+    assert!(native.stdout.contains("Finding "), "{native:?}");
+    let reference = o.reference(&["room", "graph", "Build Room"]);
+    assert_eq!(reference.exit_code, 1, "{reference:?}");
+    assert!(
+        reference.stdout.contains("names a foreign review artifact"),
+        "{reference:?}"
+    );
+}

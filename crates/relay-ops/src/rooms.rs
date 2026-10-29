@@ -12,6 +12,7 @@ use relay_engine::room_freeze::{
     FreezeError, FreezeRequest, RoomFreezeOutcome, freeze_room_plan,
     require_implementer_write_grant,
 };
+use relay_engine::room_graph::{GraphError, RoomGraph, build_room_graph};
 use relay_engine::rooms::{self, NewRoom, RoomError};
 use relay_store::Store;
 
@@ -191,4 +192,16 @@ fn freeze_error(err: FreezeError) -> OpsError {
         FreezeError::Closed(text) => OpsError::Refused(format!("Room freeze refused: {text}")),
         other => OpsError::Refused(other.to_string()),
     }
+}
+
+/// `relay room graph <selector>`: the Room's canonical plan chains,
+/// decisions and findings, re-derived fail-closed from the ledger.
+pub fn graph_room(root: &Path, selector: &str) -> Result<RoomGraph, OpsError> {
+    let store = open_store(root)?;
+    let workspace = room_workspace(&store, root)?;
+    let room = rooms::resolve(store.conn(), &workspace.id, selector)?;
+    build_room_graph(store.conn(), &room.id).map_err(|err| match err {
+        GraphError::Store(err) => OpsError::Store(err),
+        GraphError::Integrity(text) => OpsError::Refused(text),
+    })
 }

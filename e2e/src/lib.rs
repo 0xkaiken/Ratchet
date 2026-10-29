@@ -34,14 +34,15 @@ pub enum Slice {
     R3,
     R4,
     R5,
-    R6,
+    /// Rooms land in steps (`R6(1)`…`R6(6)`); each step is its own PR.
+    R6(u8),
     R7,
     R8,
 }
 
 /// The last slice the Rust build has completed. Bumped by each slice's PR;
 /// oracle tests of later slices are skipped on the Rust target.
-pub const RUST_COMPLETED: Option<Slice> = Some(Slice::R5);
+pub const RUST_COMPLETED: Option<Slice> = Some(Slice::R6(1));
 
 /// How a step's stdout/stderr is compared.
 #[derive(Debug, Clone, Copy)]

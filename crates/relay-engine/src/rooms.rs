@@ -1,6 +1,6 @@
 //! Persistent Room lifecycle (reference `relay/core/rooms.py`, P7.1): the
-//! open-Room traffic fence and Room creation. Resume, close, seat binding
-//! and lookup by selector arrive with the `relay room` commands (R6).
+//! open-Room traffic fence, lookup by selector, creation, resume, close and
+//! stable role-seat binding.
 
 use relay_domain::records::{
     EventLogEntry, EventType, ProtocolExecution, Room, RoomMember, RoomStatus,
@@ -172,4 +172,179 @@ pub fn create_room(
         }
         Err(err) => Err(err.into()),
     }
+}
+
+/// A workspace's Rooms, most recently updated first.
+pub fn list_for_workspace(conn: &Connection, workspace_id: &str) -> Result<Vec<Room>, RoomError> {
+    Ok(rooms::rooms_for_workspace(conn, workspace_id)?)
+}
+
+/// Exact id, else unique name (case-folded), else unique id prefix.
+pub fn resolve(conn: &Connection, workspace_id: &str, selector: &str) -> Result<Room, RoomError> {
+    let mut rooms = list_for_workspace(conn, workspace_id)?;
+    if let Some(i) = rooms.iter().position(|r| r.id == selector) {
+        return Ok(rooms.swap_remove(i));
+    }
+    let key = room_name_key(selector);
+    let names: Vec<usize> = (0..rooms.len())
+        .filter(|&i| room_name_key(&rooms[i].name) == key)
+        .collect();
+    if let [i] = names.as_slice() {
+        return Ok(rooms.swap_remove(*i));
+    }
+    let prefixes: Vec<usize> = (0..rooms.len())
+        .filter(|&i| rooms[i].id.starts_with(selector))
+        .collect();
+    match prefixes.as_slice() {
+        [i] => Ok(rooms.swap_remove(*i)),
+        [] => Err(RoomError::Lookup(format!(
+            "room '{selector}' does not exist in this workspace"
+        ))),
+        many => Err(RoomError::Lookup(format!(
+            "room prefix '{selector}' is ambiguous - {} rooms match",
+            many.len()
+        ))),
+    }
+}
+
+fn required_room(conn: &Connection, room_id: &str) -> Result<Room, RoomError> {
+    rooms::load_room(conn, room_id)?
+        .ok_or_else(|| RoomError::Lookup(format!("room '{room_id}' does not exist")))
+}
+
+fn required_active_room(
+    conn: &Connection,
+    workspace_id: &str,
+) -> Result<Option<String>, RoomError> {
+    rooms::workspace_active_room(conn, workspace_id)?
+        .ok_or_else(|| RoomError::Lookup(format!("workspace '{workspace_id}' does not exist")))
+}
+
+fn room_event(room: &Room, kind: EventType, content: &str, extra: &[String]) -> EventLogEntry {
+    let mut references = vec![format!("room:{}", room.id)];
+    references.extend_from_slice(extra);
+    let mut event = EventLogEntry::new(kind, content, references);
+    event.room_id = Some(room.id.clone());
+    event.sender = Some("relay:rooms".to_owned());
+    event
+}
+
+fn refuse_foreign(room: &Room, workspace: &Workspace) -> Result<(), RoomError> {
+    if room.workspace_id.as_deref() == Some(workspace.id.as_str()) {
+        return Ok(());
+    }
+    Err(RoomError::Lookup(
+        "room does not belong to this workspace".to_owned(),
+    ))
+}
+
+/// Reopen a Room and make it current; a no-op for the open current Room.
+pub fn resume(store: &mut Store, workspace: &Workspace, room: &Room) -> Result<Room, RoomError> {
+    refuse_foreign(room, workspace)?;
+    store.try_transaction(|conn| {
+        let persisted = required_room(conn, &room.id)?;
+        let active = required_active_room(conn, &workspace.id)?;
+        if persisted.status == RoomStatus::Open && active.as_deref() == Some(room.id.as_str()) {
+            return Ok(persisted);
+        }
+        let resumed = Room {
+            status: RoomStatus::Open,
+            closed_at: None,
+            updated_at: Timestamp::now().to_string(),
+            ..persisted
+        };
+        rooms::update_room(conn, &resumed)?;
+        rooms::set_active_room(conn, &workspace.id, Some(&room.id))?;
+        insert_event(
+            conn,
+            &room_event(&resumed, EventType::RoomResumed, "room resumed", &[]),
+        )?;
+        Ok(resumed)
+    })
+}
+
+/// Close a Room without touching its history or tasks; idempotent. The
+/// workspace loses its current Room only when it was this one.
+pub fn close(store: &mut Store, workspace: &Workspace, room: &Room) -> Result<Room, RoomError> {
+    refuse_foreign(room, workspace)?;
+    store.try_transaction(|conn| {
+        let persisted = required_room(conn, &room.id)?;
+        let active = required_active_room(conn, &workspace.id)?;
+        if persisted.status == RoomStatus::Closed {
+            return Ok(persisted);
+        }
+        let now = Timestamp::now().to_string();
+        let closed = Room {
+            status: RoomStatus::Closed,
+            closed_at: Some(now.clone()),
+            updated_at: now,
+            ..persisted
+        };
+        rooms::update_room(conn, &closed)?;
+        let active = active.filter(|id| *id != room.id);
+        rooms::set_active_room(conn, &workspace.id, active.as_deref())?;
+        insert_event(
+            conn,
+            &room_event(&closed, EventType::RoomClosed, "room closed", &[]),
+        )?;
+        Ok(closed)
+    })
+}
+
+/// Create or rebind one role seat; rebinding to the same agent is a no-op.
+pub fn bind(
+    store: &mut Store,
+    room: &Room,
+    role: &str,
+    agent: &str,
+    known_agents: &[String],
+) -> Result<Room, RoomError> {
+    let Some(role) = AgentRole::parse(role) else {
+        return Err(RoomError::Invalid(format!("unknown role '{role}'")));
+    };
+    let role = role.as_str();
+    if !known_agents.iter().any(|a| a == agent) {
+        return Err(RoomError::Invalid(format!(
+            "unknown agent '{agent}' - add it under agents: in relay.yaml"
+        )));
+    }
+    store.try_transaction(|conn| {
+        let persisted = required_room(conn, &room.id)?;
+        let current = persisted.members.iter().find(|m| m.role == role).cloned();
+        if current.as_ref().is_some_and(|m| m.agent == agent) {
+            return Ok(persisted);
+        }
+        let mut members: Vec<RoomMember> = persisted
+            .members
+            .iter()
+            .filter(|m| m.role != role)
+            .cloned()
+            .collect();
+        members.push(RoomMember {
+            agent: agent.to_owned(),
+            role: role.to_owned(),
+        });
+        members.sort_by(|a, b| a.role.cmp(&b.role));
+        let rebound = Room {
+            members,
+            updated_at: Timestamp::now().to_string(),
+            ..persisted
+        };
+        let action = if current.is_none() {
+            "added"
+        } else {
+            "rebound"
+        };
+        rooms::update_room(conn, &rebound)?;
+        insert_event(
+            conn,
+            &room_event(
+                &rebound,
+                EventType::RoomSeatBound,
+                &format!("seat {role} {action} to {agent}"),
+                &[format!("role:{role}"), format!("agent:{agent}")],
+            ),
+        )?;
+        Ok(rebound)
+    })
 }

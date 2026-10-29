@@ -19,7 +19,7 @@ use crate::render::{
 };
 
 /// Slice that ports each not-yet-ported reference command.
-const COMMAND_SLICES: &[(&str, &str)] = &[("room", "R6"), ("why", "R7"), ("serve", "R7")];
+const COMMAND_SLICES: &[(&str, &str)] = &[("why", "R7"), ("serve", "R7")];
 
 fn cli() -> Command {
     Command::new("relay")
@@ -183,7 +183,57 @@ fn cli() -> Command {
                         .help("Machine-readable discussion."),
                 ),
         )
+        .subcommand(room_command())
         .allow_external_subcommands(true)
+}
+
+fn room_command() -> Command {
+    let selector = || {
+        Arg::new("selector")
+            .required(true)
+            .help("Room name, ID, or unique ID prefix.")
+    };
+    Command::new("room")
+        .about("Create and manage persistent Relay Rooms.")
+        .subcommand_required(true)
+        .arg_required_else_help(true)
+        .subcommand(
+            Command::new("create")
+                .about("Create an open Room from configured role bindings.")
+                .arg(
+                    Arg::new("name")
+                        .required(true)
+                        .help("Workspace-local Room name."),
+                ),
+        )
+        .subcommand(
+            Command::new("list").about("List every Room belonging to the current workspace."),
+        )
+        .subcommand(
+            Command::new("resume")
+                .about("Reopen/select a Room and render its canonical persisted feed.")
+                .arg(selector()),
+        )
+        .subcommand(
+            Command::new("close")
+                .about("Close a Room without deleting its history or changing its tasks.")
+                .arg(selector()),
+        )
+        .subcommand(
+            Command::new("bind")
+                .about("Create or rebind one stable role seat.")
+                .arg(selector())
+                .arg(
+                    Arg::new("role")
+                        .required(true)
+                        .help("Existing AgentRole value."),
+                )
+                .arg(
+                    Arg::new("agent")
+                        .required(true)
+                        .help("Configured logical-agent name."),
+                ),
+        )
 }
 
 /// Discussion commands keep parser failures inside their JSON contract:
@@ -236,6 +286,7 @@ fn main() -> ExitCode {
         Some(("inspect", args)) => inspect(args),
         Some(("discuss", args)) => discuss(args),
         Some(("inspect-discussion", args)) => inspect_discussion(args),
+        Some(("room", args)) => room(args),
         Some((command, _)) => return unported(command),
         None => {
             eprintln!("usage: relay <COMMAND>");
@@ -522,5 +573,54 @@ fn approve(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
             &format!("task {task_id} approved by human:{by} - DONE")
         )
     );
+    Ok(ExitCode::SUCCESS)
+}
+
+fn room(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
+    let root = cwd()?;
+    let selector = |args: &clap::ArgMatches| arg(args, "selector").unwrap_or_default().to_owned();
+    match args.subcommand() {
+        Some(("create", args)) => {
+            let room = relay_ops::create_room(&root, arg(args, "name").unwrap_or_default())?;
+            render::room(&room, true);
+        }
+        Some(("list", _)) => {
+            let rooms = relay_ops::list_rooms(&root)?;
+            anstream::println!("{}", render::room_table(&rooms));
+        }
+        Some(("resume", args)) => {
+            let (room, feed) = relay_ops::resume_room(&root, &selector(args))?;
+            render::room(&room, true);
+            anstream::println!("Feed:");
+            for entry in &feed {
+                let sender = entry
+                    .sender
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(|s| format!(" {s}"))
+                    .unwrap_or_default();
+                anstream::println!(
+                    "  #{} {}{sender}: {}",
+                    entry.sequence,
+                    entry.kind,
+                    entry.text
+                );
+            }
+        }
+        Some(("close", args)) => {
+            let room = relay_ops::close_room(&root, &selector(args))?;
+            render::room(&room, false);
+        }
+        Some(("bind", args)) => {
+            let state = relay_ops::bind_room(
+                &root,
+                &selector(args),
+                arg(args, "role").unwrap_or_default(),
+                arg(args, "agent").unwrap_or_default(),
+            )?;
+            render::room(&state.room, state.current);
+        }
+        _ => unreachable!("clap requires a room subcommand"),
+    }
     Ok(ExitCode::SUCCESS)
 }

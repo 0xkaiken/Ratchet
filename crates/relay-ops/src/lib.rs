@@ -22,6 +22,10 @@ pub use relay_engine::discussion::DiscussionView;
 pub use relay_engine::room_feed::FeedEntry;
 pub use relay_engine::room_freeze::RoomFreezeOutcome;
 pub use relay_engine::room_graph::RoomGraph;
+/// Desktop sidecar shutdown: kill every running harness tree (plan §5).
+pub use relay_harness::process::shut_down as shut_down_harnesses;
+/// The ledger schema this build reads and writes.
+pub use relay_store::SCHEMA_VERSION;
 pub use room_exchange::{RoomExchange, room_ask, room_decide};
 pub use rooms::{
     FreezeArgs, RoomState, bind_room, close_room, create_room, freeze_room, graph_room, list_rooms,

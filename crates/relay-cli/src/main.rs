@@ -199,6 +199,21 @@ fn cli() -> Command {
                         .long("port")
                         .default_value("8765")
                         .value_parser(clap::value_parser!(u16).range(1..)),
+                )
+                .arg(
+                    Arg::new("sidecar")
+                        .long("sidecar")
+                        .action(clap::ArgAction::SetTrue)
+                        .requires("workspace")
+                        .conflicts_with_all(["host", "port"])
+                        .help("Desktop sidecar: token on stdin, ready line on stdout."),
+                )
+                .arg(
+                    Arg::new("workspace")
+                        .long("workspace")
+                        .requires("sidecar")
+                        .value_parser(clap::value_parser!(PathBuf))
+                        .help("The workspace a sidecar serves."),
                 ),
         )
         .subcommand(
@@ -768,6 +783,16 @@ fn serve(args: &clap::ArgMatches) -> ExitCode {
         anstream::println!("ERROR {message}");
         ExitCode::FAILURE
     };
+    if args.get_flag("sidecar") {
+        let workspace = args
+            .get_one::<PathBuf>("workspace")
+            .cloned()
+            .unwrap_or_default();
+        return match sidecar(workspace) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => refuse(&message),
+        };
+    }
     let ip = match relay_server::loopback_host(arg(args, "host").unwrap_or("127.0.0.1")) {
         Ok(ip) => ip,
         Err(message) => return refuse(&message),
@@ -805,6 +830,22 @@ fn serve(args: &clap::ArgMatches) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => refuse(&message),
     }
+}
+
+/// `relay serve --sidecar` (plan §5). The runtime is shut down in the
+/// background: an abandoned in-flight request must not hold the exit.
+fn sidecar(workspace: PathBuf) -> Result<(), String> {
+    let token = relay_server::sidecar::read_token(&mut std::io::stdin().lock())?;
+    let root = std::path::absolute(&workspace).map_err(|err| err.to_string())?;
+    relay_ops::operations::check_workspace(&root).map_err(|err| err.to_string())?;
+    let runtime = runtime().map_err(|err| err.to_string())?;
+    let served = runtime.block_on(relay_server::sidecar::serve(
+        root,
+        &token,
+        env!("CARGO_PKG_VERSION"),
+    ));
+    runtime.shutdown_background();
+    served
 }
 
 /// Errors go to stderr, unstyled (reference `typer.echo(..., err=True)`).

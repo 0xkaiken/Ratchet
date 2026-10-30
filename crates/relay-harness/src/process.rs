@@ -8,12 +8,17 @@
 //! * tree guarantee: on POSIX the child leads its own process group; on
 //!   Windows it joins a kill-on-close Job Object (with a `taskkill /T /F`
 //!   sweep if the job is unavailable). The job is closed when the run ends,
-//!   so descendants never outlive a run.
+//!   so descendants never outlive a run;
+//! * process-wide shutdown ([`shut_down`], the desktop sidecar's stdin EOF):
+//!   every running tree goes through the same ladder and its run never
+//!   returns, so nothing more is recorded, exactly as after a crash.
 
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -165,9 +170,48 @@ fn exit_code(status: std::process::ExitStatus) -> Option<i32> {
     None
 }
 
+/// Set once by [`shut_down`]; every run watches it.
+fn shutdown() -> &'static tokio::sync::watch::Sender<bool> {
+    static SHUTDOWN: OnceLock<tokio::sync::watch::Sender<bool>> = OnceLock::new();
+    SHUTDOWN.get_or_init(|| tokio::sync::watch::Sender::new(false))
+}
+
+/// Process trees spawned and not yet reaped or killed.
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+
+struct LiveTree;
+
+impl LiveTree {
+    fn enter() -> LiveTree {
+        LIVE.fetch_add(1, Ordering::SeqCst);
+        LiveTree
+    }
+}
+
+impl Drop for LiveTree {
+    fn drop(&mut self) {
+        LIVE.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Kill every running process tree through the deadline ladder and wait
+/// up to `within` for the ladders to finish. Runs in flight, and any run
+/// started afterwards, never return: the caller is about to exit.
+pub async fn shut_down(within: Duration) {
+    shutdown().send_replace(true);
+    let deadline = Instant::now() + within;
+    while LIVE.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// Run one child to completion under the G2 guarantees. Spawn failures are
 /// the only error; child misbehavior is reported in the outcome.
 pub async fn execute(spec: &LaunchSpec) -> io::Result<ProcessOutcome> {
+    let mut stop = shutdown().subscribe();
+    if *stop.borrow_and_update() {
+        return std::future::pending().await;
+    }
     let started = Instant::now();
     let (program, args) = spec
         .argv
@@ -199,6 +243,7 @@ pub async fn execute(spec: &LaunchSpec) -> io::Result<ProcessOutcome> {
     }
 
     let mut child = command.spawn()?;
+    let live = LiveTree::enter();
     #[cfg(windows)]
     let job = {
         let job = windows_job::Job::kill_on_close();
@@ -221,7 +266,21 @@ pub async fn execute(spec: &LaunchSpec) -> io::Result<ProcessOutcome> {
     let stderr_task = tokio::spawn(pump(child.stderr.take(), spec.output_limit));
 
     let deadline = spec.timeout.max(Duration::from_millis(10));
-    let (status, timed_out) = match tokio::time::timeout(deadline, child.wait()).await {
+    let waited = tokio::select! {
+        waited = tokio::time::timeout(deadline, child.wait()) => Some(waited),
+        _ = stop.wait_for(|stopping| *stopping) => None,
+    };
+    let Some(waited) = waited else {
+        #[cfg(windows)]
+        kill_tree(&mut child, job.as_ref()).await;
+        #[cfg(not(windows))]
+        kill_tree(&mut child).await;
+        #[cfg(windows)]
+        drop(job);
+        drop(live);
+        return std::future::pending().await;
+    };
+    let (status, timed_out) = match waited {
         Ok(status) => (status.ok(), false),
         Err(_) => {
             #[cfg(windows)]
@@ -246,6 +305,7 @@ pub async fn execute(spec: &LaunchSpec) -> io::Result<ProcessOutcome> {
     }
     #[cfg(windows)]
     drop(job); // kill-on-close: no descendant outlives the run
+    drop(live);
 
     Ok(ProcessOutcome {
         exit_code: status.and_then(exit_code),

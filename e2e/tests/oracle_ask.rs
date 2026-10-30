@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use relay_e2e::fake_openai::{FakeOpenAi, FakeResponse};
-use relay_e2e::{Oracle, Slice, fake_harness_path, yaml_path};
+use relay_e2e::{Oracle, Slice, fake_harness_path, wait_until_dead, yaml_path};
 use serde_json::{Value, json};
 
 const TEST_KEY: &str = "sk-oracle-test-key";
@@ -294,33 +294,6 @@ fn ask_harness_timeout_kills_process_tree() {
     );
     assert_eq!(o.ledger().rows("runs")[0]["status"], "failed");
     o.finish();
-}
-
-fn wait_until_dead(pid: u32, within: Duration) -> bool {
-    let deadline = Instant::now() + within;
-    while Instant::now() < deadline {
-        if !process_alive(pid) {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    !process_alive(pid)
-}
-
-fn process_alive(pid: u32) -> bool {
-    if cfg!(windows) {
-        let output = std::process::Command::new("tasklist")
-            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-            .output()
-            .expect("run tasklist");
-        String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\""))
-    } else {
-        std::process::Command::new("kill")
-            .args(["-0", &pid.to_string()])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    }
 }
 
 /// A single harness agent named `agent` with the fake harness as its binary.

@@ -541,6 +541,7 @@ a decision: fix the reference (oracle test first), or accept it here.
 | R6 | a Room name with rich markup in the `room list` table | interpreted like `ask` output (R2) | printed verbatim | accepted: same reference bug as R2 |
 | R6 | a Room finding's source check (`room graph`, `finding:` citations in `room decide`) | requires the review artifact's `room_id` to equal the finding's Room, which no real review artifact has (the build writes them task-scoped): `room graph` refuses every Room with findings, `finding:` citations never validate | binds the task-scoped review artifact through its Room-bound task (a Room-scoped artifact must still match) | accepted: reference bug, stays in the reference; `cross_room_graph_lists_review_findings` pins both sides |
 | R4 | stdout line endings of machine output on Windows | CRLF (Python text-mode stdout) | LF | accepted: presentation only; the oracle compares streams with `\r\n` as `\n` (§8) |
+| R7 | `relay serve` log output | uvicorn's startup, shutdown and per-request access lines on stderr | one startup line on stderr, no access log; a port already in use prints `ERROR cannot bind …`, exit 1 | accepted: logs are not a contract and the oracle does not observe them |
 | R3 | a pinned baseline that is corrupt when `relay build` reaches a dispatch (only possible after tampering mid-build) | uncaught `BaselineIntegrityError`: traceback, exit 1 | `ERROR <message>`, exit 1 | accepted: `relay continue` refuses it identically in both |
 
 ## 13. Open decisions

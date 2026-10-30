@@ -19,7 +19,7 @@ use crate::render::{
 };
 
 /// Slice that ports each not-yet-ported reference command.
-const COMMAND_SLICES: &[(&str, &str)] = &[("serve", "R7")];
+const COMMAND_SLICES: &[(&str, &str)] = &[];
 
 fn cli() -> Command {
     Command::new("relay")
@@ -181,6 +181,22 @@ fn cli() -> Command {
                         .long("json")
                         .action(clap::ArgAction::SetTrue)
                         .help("Machine-readable discussion."),
+                ),
+        )
+        .subcommand(
+            Command::new("serve")
+                .about("Serve the initialized workspace over an authenticated local API.")
+                .arg(
+                    Arg::new("host")
+                        .long("host")
+                        .default_value("127.0.0.1")
+                        .help("Loopback interface only."),
+                )
+                .arg(
+                    Arg::new("port")
+                        .long("port")
+                        .default_value("8765")
+                        .value_parser(clap::value_parser!(u16).range(1..)),
                 ),
         )
         .subcommand(
@@ -391,6 +407,7 @@ fn main() -> ExitCode {
         Some(("inspect-discussion", args)) => inspect_discussion(args),
         Some(("room", args)) => room(args),
         Some(("why", args)) => Ok(why(args)),
+        Some(("serve", args)) => Ok(serve(args)),
         Some((command, _)) => return unported(command),
         None => {
             eprintln!("usage: relay <COMMAND>");
@@ -652,6 +669,51 @@ fn history(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
         anstream::println!("{}", render::history_table(&runs));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `relay serve`: refusals print `ERROR <message>` before anything binds.
+fn serve(args: &clap::ArgMatches) -> ExitCode {
+    let refuse = |message: &str| {
+        anstream::println!("ERROR {message}");
+        ExitCode::FAILURE
+    };
+    let ip = match relay_server::loopback_host(arg(args, "host").unwrap_or("127.0.0.1")) {
+        Ok(ip) => ip,
+        Err(message) => return refuse(&message),
+    };
+    let port = args.get_one::<u16>("port").copied().unwrap_or(8765);
+    let token = std::env::var("RELAY_SERVER_TOKEN").unwrap_or_default();
+    if token.is_empty() {
+        return refuse("RELAY_SERVER_TOKEN must be set");
+    }
+    let root = match cwd() {
+        Ok(root) => root,
+        Err(err) => return refuse(&err.to_string()),
+    };
+    if let Err(err) = relay_ops::operations::check_workspace(&root) {
+        return refuse(&err.to_string());
+    }
+    let served = runtime()
+        .map_err(|err| err.to_string())
+        .and_then(|runtime| {
+            runtime.block_on(async {
+                let listener = tokio::net::TcpListener::bind((ip, port))
+                    .await
+                    .map_err(|err| format!("cannot bind {ip}:{port}: {err}"))?;
+                let address = listener.local_addr().map_err(|err| err.to_string())?;
+                eprintln!(
+                    "Relay serving {} on http://{address} (Ctrl+C to stop)",
+                    root.display()
+                );
+                relay_server::serve(listener, root.clone(), &token)
+                    .await
+                    .map_err(|err| err.to_string())
+            })
+        });
+    match served {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => refuse(&message),
+    }
 }
 
 /// Errors go to stderr, unstyled (reference `typer.echo(..., err=True)`).

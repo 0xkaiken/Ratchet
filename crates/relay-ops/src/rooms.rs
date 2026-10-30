@@ -24,6 +24,7 @@ impl From<RoomError> for OpsError {
     fn from(err: RoomError) -> Self {
         match err {
             RoomError::Store(err) => OpsError::Store(err),
+            RoomError::Lookup(message) => OpsError::RoomLookup(message),
             other => OpsError::Refused(other.to_string()),
         }
     }

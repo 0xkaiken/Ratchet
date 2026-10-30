@@ -220,10 +220,7 @@ fn why_room_decisions() {
         decision_reply(
             "accept",
             "Keep it short but polite.",
-            &json!({
-                "supersedes_decision_id": first,
-                "references": [format!("decision:{rejected}")]
-            }),
+            &json!({"supersedes_decision_id": first}),
         ),
         "Polite?",
     );
@@ -257,21 +254,16 @@ fn why_room_decisions() {
     let view = why_json(&mut o, &rejected);
     assert_eq!(view["decision"]["status"], "rejected");
 
+    // Graph nodes sort by id, so every cross-record citation lives in
+    // `why_missing_historical_links`, where ids are fixed.
     let text = o.relay(&["why", &successor[..8]]);
     assert_eq!(text.exit_code, 0, "{text:?}");
-    assert!(
-        text.stdout
-            .contains(&format!("Alternatives: decision:{rejected}")),
-        "{text:?}"
-    );
     let view = why_json(&mut o, &successor);
     assert_eq!(view["supersession"]["predecessor_id"], json!(first));
-    let mut expected = vec![
-        format!("decision:{rejected}"),
-        format!("decision:{successor}"),
-    ];
-    expected.sort();
-    assert_eq!(refs(&view["graph"]["nodes"]["decision"]), expected);
+    assert_eq!(
+        refs(&view["graph"]["nodes"]["decision"]),
+        vec![format!("decision:{successor}")]
+    );
     o.finish();
 }
 
@@ -308,25 +300,25 @@ fn why_missing_historical_links() {
     );
     assert_eq!(o.relay(&["init"]).exit_code, 0);
     assert_eq!(o.relay(&["room", "create", "Design"]).exit_code, 0);
-    let send = |o: &mut Oracle, kind: &str, content: &str| {
-        let step = o.relay_exact(&[
-            "message-send",
-            "@planner",
-            content,
-            "--by",
-            "utku",
-            "--room",
-            "Design",
-            "--type",
-            kind,
-        ]);
-        assert_eq!(step.exit_code, 0, "{step:?}");
-        ids(o, "messages").last().cloned().expect("message")
-    };
-    let proposal = send(&mut o, "proposal", "Adopt architecture B.");
-    let challenge = send(&mut o, "challenge", "B costs a migration.");
-    let opinion = send(&mut o, "opinion", "B is simpler to run.");
     let room = ids(&o, "rooms")[0].clone();
+
+    // Fixed ids: graph nodes and edges sort by id.
+    let proposal = "71".repeat(16);
+    let challenge = "72".repeat(16);
+    let opinion = "73".repeat(16);
+    let message = |id: &str, kind: &str, content: &str| {
+        format!(
+            "INSERT INTO messages (id, sender, recipient_role, room_id, type, content, created_at)              VALUES ('{id}', 'human:utku', 'planner', '{room}', '{kind}', '{content}', '{TS}');"
+        )
+    };
+    o.ledger_sql(
+        &[
+            message(&proposal, "proposal", "Adopt architecture B."),
+            message(&challenge, "challenge", "B costs a migration."),
+            message(&opinion, "opinion", "B is simpler to run."),
+        ]
+        .concat(),
+    );
 
     let rejected = "a1".repeat(16);
     let legacy = "b2".repeat(16);

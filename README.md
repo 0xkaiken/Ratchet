@@ -21,7 +21,7 @@ oracle test suite passes identically against both implementations.
 
 R6 done: the native `relay` binary runs `init`, `status`, `ask`, `build`,
 `continue`, `approve`, `task-create`, `message-send`, `history`, `inspect`,
-`discuss`, `inspect-discussion`, `why` and every `relay room` command with parity
+`discuss`, `inspect-discussion`, `why`, `serve` and every `relay room` command with parity
 against the reference (identical ledger, prompts, diffs, canonical records,
 files and output), and ledgers move freely between the two implementations.
 Builds route stage signals through the conversation bus, and bounded
@@ -34,7 +34,9 @@ and promote consequential decisions. A human freeze of a planner's Room
 plan binds a Room task that builds like any other, and `room graph` shows
 the canonical plan, decision and finding graph. `relay why` explains any
 decision from the ledger alone, naming every link an older ledger lacks.
-The rest of R7 (`relay serve` and CLI server mode) is next.
+`relay serve` exposes the workspace as the authenticated loopback `/v1` API
+with a replayable event WebSocket. CLI server mode (`RELAY_SERVER_URL`) is
+the last R7 step.
 
 | Slice | Scope |
 | --- | --- |

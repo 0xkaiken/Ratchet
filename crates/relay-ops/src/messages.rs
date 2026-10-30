@@ -18,37 +18,56 @@ use crate::OpsError;
 use crate::tasks::{policy_gate, role_resolver, seat_resolver};
 
 /// A safe, expected refusal at the operations boundary (reference
-/// `OperationError`).
+/// `OperationError`, default code `invalid_input`).
 fn refused(message: &str) -> OpsError {
-    OpsError::Refused(message.to_owned())
+    OpsError::operation("invalid_input", message)
+}
+
+fn not_found(message: &str) -> OpsError {
+    OpsError::operation("not_found", message)
 }
 
 /// Reference `RelayOperations.__init__`: an initialized, loadable workspace.
-fn open(root: &Path) -> Result<Store, OpsError> {
-    let layout = WorkspaceLayout::new(root);
-    if !layout.db_path.is_file() {
-        return Err(refused("workspace is not initialized"));
+pub(crate) fn open(root: &Path) -> Result<Store, OpsError> {
+    if !WorkspaceLayout::new(root).db_path.is_file() {
+        return Err(not_found("workspace is not initialized"));
     }
     load_config(root)?;
+    ledger(root)
+}
+
+/// Reference `RelayOperations.ledger()`: the ledger alone. A server loads
+/// the configuration once, at startup; only the operations that need it
+/// read it again.
+pub(crate) fn ledger(root: &Path) -> Result<Store, OpsError> {
+    let layout = WorkspaceLayout::new(root);
+    if !layout.db_path.is_file() {
+        return Err(not_found("workspace is not initialized"));
+    }
     Ok(Store::open(&layout.db_path)?)
 }
 
-fn workspace(store: &Store, root: &Path) -> Result<Workspace, OpsError> {
+pub(crate) fn workspace(store: &Store, root: &Path) -> Result<Workspace, OpsError> {
     let key = identity_key(root)
         .map_err(|e| OpsError::Io(format!("cannot resolve workspace path: {e}")))?;
     store
         .workspace_for_identity(&key)?
-        .ok_or_else(|| refused("workspace is not initialized"))
+        .ok_or_else(|| not_found("workspace is not initialized"))
 }
 
 /// `relay task-create <title>`: a draft task, no execution.
 pub fn create_task(root: &Path, title: &str) -> Result<Task, OpsError> {
     let mut store = open(root)?;
+    insert_task(&mut store, root, title)
+}
+
+/// Reference `RelayOperations.create_task` on an open ledger.
+pub(crate) fn insert_task(store: &mut Store, root: &Path, title: &str) -> Result<Task, OpsError> {
     let title = strip(title);
     if title.is_empty() || title.chars().count() > 200 {
         return Err(refused("title must contain 1 to 200 characters"));
     }
-    let workspace = workspace(&store, root)?;
+    let workspace = workspace(store, root)?;
     let mut task = Task::created(title);
     task.workspace_id = Some(workspace.id);
     let mut created = EventLogEntry::new(
@@ -78,7 +97,7 @@ pub struct HumanMessage<'a> {
 }
 
 /// Exact id, else unique prefix (reference `RelayOperations._task`).
-fn select_task(store: &Store, selector: &str) -> Result<Task, OpsError> {
+pub(crate) fn select_task(store: &Store, selector: &str) -> Result<Task, OpsError> {
     let tasks = rows::all_tasks(store.conn())?;
     let mut matches: Vec<&Task> = tasks.iter().filter(|t| t.id == selector).collect();
     if matches.is_empty() && !selector.is_empty() {
@@ -89,7 +108,7 @@ fn select_task(store: &Store, selector: &str) -> Result<Task, OpsError> {
     }
     match matches.as_slice() {
         [one] => Ok((*one).clone()),
-        [] => Err(refused("task does not exist")),
+        [] => Err(not_found("task does not exist")),
         _ => Err(refused("task ID is ambiguous")),
     }
 }

@@ -1,10 +1,14 @@
 //! Records as the reference's `model_dump(mode="json")` produces them —
 //! field order, enum values, and pydantic's UTC timestamp form (`...Z`).
 //! These back every JSON surface a command prints (`task-create`,
-//! `message-send`, `history --json`, `inspect --json`).
+//! `message-send`, `history --json`, `inspect --json`) and the server's
+//! response bodies.
 
-use crate::json::Json;
-use crate::records::{Approval, Artifact, EvidenceRecord, Message, Run, Task};
+use crate::Workspace;
+use crate::json::{Json, parse_strict};
+use crate::records::{
+    Approval, Artifact, Decision, EventLogEntry, EvidenceRecord, Finding, Message, Room, Run, Task,
+};
 
 /// Pydantic's JSON form of a stored ISO-8601 UTC timestamp: identical to
 /// `isoformat()` except that a zero offset is written `Z`.
@@ -135,6 +139,116 @@ pub fn artifact(artifact: &Artifact) -> Json {
         ("content_ref", opt(artifact.content_ref.as_deref())),
         ("content", opt(artifact.content.as_deref())),
         ("created_at", Json::Str(pydantic_ts(&artifact.created_at))),
+    ])
+}
+
+pub fn workspace(workspace: &Workspace) -> Json {
+    Json::object(vec![
+        ("id", Json::str(&workspace.id)),
+        ("name", Json::str(&workspace.name)),
+        ("path", opt(workspace.path.as_deref())),
+        ("kind", Json::str(workspace.kind.as_str())),
+        ("active_room_id", opt(workspace.active_room_id.as_deref())),
+        ("created_at", Json::Str(pydantic_ts(&workspace.created_at))),
+    ])
+}
+
+pub fn room(room: &Room) -> Json {
+    Json::object(vec![
+        ("id", Json::str(&room.id)),
+        ("name", Json::str(&room.name)),
+        ("workspace_id", opt(room.workspace_id.as_deref())),
+        (
+            "members",
+            Json::Array(
+                room.members
+                    .iter()
+                    .map(|m| {
+                        Json::object(vec![
+                            ("agent", Json::str(&m.agent)),
+                            ("role", Json::str(&m.role)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+        ("active_task_id", opt(room.active_task_id.as_deref())),
+        ("status", Json::str(room.status.as_str())),
+        ("updated_at", Json::Str(pydantic_ts(&room.updated_at))),
+        ("closed_at", opt_ts(room.closed_at.as_deref())),
+        ("created_at", Json::Str(pydantic_ts(&room.created_at))),
+    ])
+}
+
+pub fn event(event: &EventLogEntry) -> Json {
+    Json::object(vec![
+        ("sequence", opt_int(event.sequence)),
+        ("stage_key", opt(event.stage_key.as_deref())),
+        ("room_id", opt(event.room_id.as_deref())),
+        ("task_id", opt(event.task_id.as_deref())),
+        ("sender", opt(event.sender.as_deref())),
+        ("recipient", opt(event.recipient.as_deref())),
+        ("type", Json::str(event.kind.as_str())),
+        ("content", Json::str(&event.content)),
+        ("references", strings(&event.references)),
+        ("created_at", Json::Str(pydantic_ts(&event.created_at))),
+    ])
+}
+
+pub fn decision(decision: &Decision) -> Json {
+    Json::object(vec![
+        ("id", Json::str(&decision.id)),
+        ("statement", Json::str(&decision.statement)),
+        ("rationale", opt(decision.rationale.as_deref())),
+        ("proposed_by", opt(decision.proposed_by.as_deref())),
+        ("supported_by", strings(&decision.supported_by)),
+        ("challenged_by", strings(&decision.challenged_by)),
+        ("verified_by", opt(decision.verified_by.as_deref())),
+        ("accepted_by", opt(decision.accepted_by.as_deref())),
+        (
+            "alternatives_considered",
+            strings(&decision.alternatives_considered),
+        ),
+        (
+            "primary_objection",
+            opt(decision.primary_objection.as_deref()),
+        ),
+        ("status", Json::str(decision.status.as_str())),
+        ("room_id", opt(decision.room_id.as_deref())),
+        ("task_id", opt(decision.task_id.as_deref())),
+        ("references", strings(&decision.references)),
+        ("source_reply_id", opt(decision.source_reply_id.as_deref())),
+        (
+            "supersedes_decision_id",
+            opt(decision.supersedes_decision_id.as_deref()),
+        ),
+        ("created_at", Json::Str(pydantic_ts(&decision.created_at))),
+    ])
+}
+
+pub fn finding(finding: &Finding) -> Json {
+    let location = finding
+        .location_json
+        .as_deref()
+        .and_then(|text| parse_strict(text, 64).ok())
+        .unwrap_or(Json::Null);
+    Json::object(vec![
+        ("id", Json::str(&finding.id)),
+        ("room_id", Json::str(&finding.room_id)),
+        ("task_id", Json::str(&finding.task_id)),
+        ("review_artifact_id", Json::str(&finding.review_artifact_id)),
+        ("review_run_id", Json::str(&finding.review_run_id)),
+        ("source_finding_id", Json::str(&finding.source_finding_id)),
+        ("severity", Json::str(&finding.severity)),
+        ("title", Json::str(&finding.title)),
+        ("description", Json::str(&finding.description)),
+        ("requested_change", Json::str(&finding.requested_change)),
+        (
+            "validation_expectation",
+            Json::str(&finding.validation_expectation),
+        ),
+        ("location", location),
+        ("created_at", Json::Str(pydantic_ts(&finding.created_at))),
     ])
 }
 

@@ -6,11 +6,11 @@ use std::path::Path;
 use relay_config::ConfigError;
 use relay_config::config::{AgentConfig, DEFAULT_MODEL};
 use relay_domain::agent::{Agent, AgentSettings};
-use relay_domain::vocab::BackendType;
-use relay_harness::HarnessAgent;
+use relay_domain::vocab::{BackendType, HarnessCapability};
 use relay_harness::adapters::antigravity_cli::AntigravityCli;
 use relay_harness::adapters::claude_code::ClaudeCode;
 use relay_harness::adapters::codex_cli::CodexCli;
+use relay_harness::{HarnessAgent, HarnessProfile};
 use relay_providers::OpenAiCompatible;
 
 use crate::{Env, OpsError};
@@ -71,6 +71,20 @@ const REGISTRY: &[(&str, Adapter)] = &[
     ("antigravity_cli", Adapter::Antigravity),
     ("agy", Adapter::Antigravity),
 ];
+
+/// A registered adapter's execution family and declared harness
+/// capabilities (API adapters declare none), or `None` when the name is not
+/// registered.
+pub fn adapter_profile(name: &str) -> Option<(BackendType, &'static [HarnessCapability])> {
+    let (_, adapter) = REGISTRY.iter().find(|(n, _)| *n == name)?;
+    let capabilities: &'static [HarnessCapability] = match adapter {
+        Adapter::OpenAi => &[],
+        Adapter::Codex => CodexCli.capabilities(),
+        Adapter::Claude => ClaudeCode.capabilities(),
+        Adapter::Antigravity => AntigravityCli.capabilities(),
+    };
+    Some((adapter.backend(), capabilities))
+}
 
 /// Resolve and construct one configured agent. Refusals, all before any
 /// process could start: unknown adapter, then a backend mismatch between

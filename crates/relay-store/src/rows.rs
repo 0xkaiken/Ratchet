@@ -573,6 +573,16 @@ pub fn all_events(conn: &Connection) -> Result<Vec<EventLogEntry>> {
     events(conn, "ORDER BY sequence ASC", &[])
 }
 
+/// At most `limit` events after `sequence`, in order (the server's replay
+/// window).
+pub fn events_after(conn: &Connection, sequence: i64, limit: usize) -> Result<Vec<EventLogEntry>> {
+    events(
+        conn,
+        &format!("WHERE sequence > ? ORDER BY sequence ASC LIMIT {limit}"),
+        &[sequence.to_string().as_str()],
+    )
+}
+
 /// A Room's events in sequence order.
 pub fn events_for_room(conn: &Connection, room_id: &str) -> Result<Vec<EventLogEntry>> {
     events(conn, "WHERE room_id = ? ORDER BY sequence ASC", &[room_id])

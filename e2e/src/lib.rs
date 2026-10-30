@@ -1,8 +1,9 @@
 //! Oracle suite harness.
 //!
 //! Every oracle test drives a `relay` executable through its public surface
-//! only (argv, stdout/stderr, exit code, files, the SQLite ledger), then
-//! writes one normalized JSON artifact to `$RELAY_ORACLE_OUT/<test>.json`.
+//! only (argv, stdout/stderr, exit code, REST/WebSocket, files, the SQLite
+//! ledger), then writes one normalized JSON artifact to
+//! `$RELAY_ORACLE_OUT/<test>.json`.
 //! `cargo xtask parity` requires the reference and Rust artifacts of each
 //! test to be identical.
 //!
@@ -12,6 +13,7 @@
 //! * `RELAY_ORACLE_OUT` — artifact directory (optional).
 
 pub mod fake_openai;
+pub mod http;
 pub mod ledger;
 pub mod normalize;
 pub mod scripts;
@@ -19,7 +21,8 @@ pub mod scripts;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -43,7 +46,7 @@ pub enum Slice {
 
 /// The last slice the Rust build has completed. Bumped by each slice's PR;
 /// oracle tests of later slices are skipped on the Rust target.
-pub const RUST_COMPLETED: Option<Slice> = Some(Slice::R7(1));
+pub const RUST_COMPLETED: Option<Slice> = Some(Slice::R7(2));
 
 /// How a step's stdout/stderr is compared.
 #[derive(Debug, Clone, Copy)]
@@ -60,6 +63,32 @@ pub struct Step {
     pub exit_code: i32,
     pub stdout: String,
     pub stderr: String,
+}
+
+/// A running `relay serve` for the oracle's workspace; killed on drop. Its
+/// log output is not observed (uvicorn's lines are not a contract).
+#[derive(Debug)]
+pub struct Server {
+    child: Child,
+    pub port: u16,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// What one WebSocket session observed.
+#[derive(Debug)]
+pub struct WsSession {
+    /// `101` when the upgrade succeeded, else the refusal's HTTP status.
+    pub status: u16,
+    /// Text frames received, in order.
+    pub frames: Vec<String>,
+    /// The close code the server sent, if it closed the session.
+    pub close_code: Option<u16>,
 }
 
 #[derive(Debug)]
@@ -294,6 +323,148 @@ impl Oracle {
             .unwrap_or_else(|err| panic!("{sql}: {err}"));
     }
 
+    /// Start `relay serve --port <free port> <args>` in the workspace with
+    /// the current environment and wait until it accepts connections. The
+    /// port becomes the `<server-port>` placeholder.
+    pub fn serve(&mut self, args: &[&str]) -> Server {
+        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .and_then(|listener| listener.local_addr())
+            .map(|address| address.port())
+            .expect("pick a free port");
+        self.placeholder(&port.to_string(), "<server-port>");
+        let mut child = Command::new(&self.relay_bin)
+            .args(["serve", "--port", &port.to_string()])
+            .args(args)
+            .current_dir(&self.workspace)
+            .env_clear()
+            .envs(&self.env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start relay serve");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            if let Some(status) = child.try_wait().expect("poll relay serve") {
+                panic!("relay serve exited before listening: {status}");
+            }
+            assert!(Instant::now() < deadline, "relay serve never listened");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Server { child, port }
+    }
+
+    /// Send one HTTP request to `server` and record it as a step; `token`
+    /// travels as `Authorization: Bearer <token>`.
+    pub fn http(
+        &mut self,
+        server: &Server,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&str>,
+    ) -> http::Response {
+        let authorization = token.map(|t| format!("Bearer {t}"));
+        let response = http::request(server.port, method, path, authorization.as_deref(), body);
+        let headers: serde_json::Map<String, Value> = ["allow", "content-type", "www-authenticate"]
+            .iter()
+            .filter_map(|name| {
+                response
+                    .header(name)
+                    .map(|value| ((*name).to_owned(), Value::String(value.to_owned())))
+            })
+            .collect();
+        self.steps.push(json!({
+            "http": {"method": method, "path": path, "authorization": authorization, "body": body},
+            "status": response.status,
+            "headers": headers,
+            "body": response.body,
+        }));
+        response
+    }
+
+    /// Open `path` as a WebSocket on `server`, read `frames` text frames,
+    /// then send `reply` (if any) and read until the server closes. Recorded
+    /// as a step.
+    pub fn ws(
+        &mut self,
+        server: &Server,
+        path: &str,
+        token: Option<&str>,
+        frames: usize,
+        reply: Option<&str>,
+    ) -> WsSession {
+        use tungstenite::client::IntoClientRequest;
+        use tungstenite::{Error, HandshakeError, Message};
+
+        let authorization = token.map(|t| format!("Bearer {t}"));
+        let mut request = format!("ws://127.0.0.1:{}{path}", server.port)
+            .into_client_request()
+            .expect("websocket request");
+        if let Some(value) = &authorization {
+            request
+                .headers_mut()
+                .insert("authorization", value.parse().expect("header value"));
+        }
+        let stream =
+            std::net::TcpStream::connect(("127.0.0.1", server.port)).expect("connect to server");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .expect("set read timeout");
+        let session = match tungstenite::client(request, stream) {
+            Err(HandshakeError::Failure(Error::Http(response))) => WsSession {
+                status: response.status().as_u16(),
+                frames: Vec::new(),
+                close_code: None,
+            },
+            Err(err) => panic!("websocket handshake {path}: {err}"),
+            Ok((mut socket, _)) => {
+                let mut received = Vec::new();
+                let mut close_code = None;
+                let mut read = |socket: &mut tungstenite::WebSocket<std::net::TcpStream>,
+                                received: &mut Vec<String>|
+                 -> bool {
+                    match socket.read() {
+                        Ok(Message::Text(text)) => {
+                            received.push(text.to_string());
+                            true
+                        }
+                        Ok(Message::Close(frame)) => {
+                            close_code = frame.map(|f| u16::from(f.code));
+                            false
+                        }
+                        Ok(_) => true,
+                        Err(_) => false,
+                    }
+                };
+                while received.len() < frames && read(&mut socket, &mut received) {}
+                match reply {
+                    Some(reply) => {
+                        socket.send(Message::text(reply)).expect("send frame");
+                        while read(&mut socket, &mut received) {}
+                    }
+                    None => {
+                        let _ = socket.close(None);
+                        while read(&mut socket, &mut Vec::new()) {}
+                        close_code = None;
+                    }
+                }
+                WsSession {
+                    status: 101,
+                    frames: received,
+                    close_code,
+                }
+            }
+        };
+        self.steps.push(json!({
+            "ws": {"path": path, "authorization": authorization, "reply": reply},
+            "status": session.status,
+            "frames": session.frames,
+            "close_code": session.close_code,
+        }));
+        session
+    }
+
     /// Normalize everything observed and write the artifact.
     pub fn finish(mut self) {
         let ledger_path = self.workspace.join(".relay").join("relay.sqlite3");
@@ -346,6 +517,10 @@ impl Oracle {
     }
 
     fn normalize_step(&mut self, mut step: Value) -> Value {
+        if step.get("argv").is_none() {
+            // Wire steps (HTTP, WebSocket) are machine output, normalized as data.
+            return self.normalizer.value(step);
+        }
         let argv = std::mem::take(&mut step["argv"]);
         step["argv"] = self.normalizer.value(argv);
         let text_mode = step["mode"] == "Text";

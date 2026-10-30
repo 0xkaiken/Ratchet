@@ -35,7 +35,7 @@ use relay_harness::process::{DEFAULT_STREAM_LIMIT, LaunchSpec, execute};
 use relay_harness::py;
 use relay_harness::sanitization::redact;
 use relay_store::records::{insert_artifact, insert_event};
-use relay_store::{Store, rows};
+use relay_store::{Store, StoreError, rows};
 use rusqlite::Connection;
 
 use crate::BuildError;
@@ -2037,14 +2037,32 @@ pub fn approve(store: &mut Store, task_id: &str, by: &str) -> Result<Task, Build
             task.state
         )));
     }
-    let pending = rows::all_approvals(store.conn())?
-        .into_iter()
-        .find(|a| a.task_id.as_deref() == Some(task_id) && a.status == ApprovalStatus::Pending);
-    let Some(mut approval) = pending else {
+    let Some(approval) = pending_approval(store, task_id)? else {
         return Err(config_error(format!(
             "task '{task_id}' has no pending approval to decide"
         )));
     };
+    grant_approval(store, &task, approval, by, false)
+}
+
+/// The first pending approval of a task, in ledger order.
+pub fn pending_approval(store: &Store, task_id: &str) -> Result<Option<Approval>, StoreError> {
+    Ok(rows::all_approvals(store.conn())?
+        .into_iter()
+        .find(|a| a.task_id.as_deref() == Some(task_id) && a.status == ApprovalStatus::Pending))
+}
+
+/// Decide `approval` for `task` as `human:<by>`: the decision, the
+/// `APPROVAL_GRANTED` evidence and event, and the DONE transition commit in
+/// one transaction. `task_scoped` stamps the event with the task id (the
+/// server operation does, the CLI command does not).
+pub fn grant_approval(
+    store: &mut Store,
+    task: &Task,
+    mut approval: Approval,
+    by: &str,
+    task_scoped: bool,
+) -> Result<Task, BuildError> {
     approval.status = ApprovalStatus::Approved;
     approval.decided_by = Some(by.to_owned());
     approval.decided_at = Some(Timestamp::now().to_string());
@@ -2053,7 +2071,7 @@ pub fn approve(store: &mut Store, task_id: &str, by: &str) -> Result<Task, Build
         &task.id,
         format!("human:{by}"),
     );
-    let granted_event = event(
+    let mut granted_event = event(
         EventType::ApprovalGranted,
         format!("task completion approved by human:{by}"),
         vec![
@@ -2061,9 +2079,12 @@ pub fn approve(store: &mut Store, task_id: &str, by: &str) -> Result<Task, Build
             format!("approval:{}", approval.id),
         ],
     );
+    if task_scoped {
+        granted_event.task_id = Some(task.id.clone());
+    }
     advance(
         store,
-        &task,
+        task,
         TaskState::Done,
         Companions {
             updated_approval: Some(approval),

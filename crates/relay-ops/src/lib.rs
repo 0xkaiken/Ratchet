@@ -6,6 +6,7 @@ pub mod agents;
 mod ask;
 mod discuss;
 mod messages;
+pub mod operations;
 mod provenance;
 mod room_exchange;
 mod rooms;
@@ -44,6 +45,14 @@ pub enum OpsError {
     /// A typed pre-execution refusal (build/continue); nothing persisted.
     #[error("{0}")]
     Refused(String),
+    /// A safe, expected refusal at the operations boundary with its stable
+    /// code (reference `OperationError`): `not_found`, `invalid_input` or
+    /// `state_refused`.
+    #[error("{message}")]
+    Operation { code: &'static str, message: String },
+    /// A Room selector that names no Room (reference `RoomLookupError`).
+    #[error("{0}")]
+    RoomLookup(String),
     /// No adapter is registered under the configured name.
     #[error("{0}")]
     UnknownAdapter(String),
@@ -62,6 +71,28 @@ pub trait Env {
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ProcessEnv;
+
+impl OpsError {
+    /// A failure the reference reports as a bare `ValueError` or
+    /// `IntegrityError`: a constraint violation or a ledger row that does
+    /// not validate.
+    pub fn is_integrity(&self) -> bool {
+        match self {
+            OpsError::Store(StoreError::InvalidRow(_)) => true,
+            OpsError::Store(StoreError::Sqlite(rusqlite::Error::SqliteFailure(err, _))) => {
+                err.code == rusqlite::ErrorCode::ConstraintViolation
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn operation(code: &'static str, message: impl Into<String>) -> OpsError {
+        OpsError::Operation {
+            code,
+            message: message.into(),
+        }
+    }
+}
 
 impl Env for ProcessEnv {
     fn var(&self, name: &str) -> Option<String> {

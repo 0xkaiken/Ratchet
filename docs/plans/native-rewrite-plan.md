@@ -266,6 +266,30 @@ event stream, and the final result is at `GET /v1/operations/{id}`.
 The synchronous CLI server-mode behavior is preserved by the client polling
 or waiting on the stream.
 
+The R8.2 set (native-only, pinned by `e2e/tests/oracle_desktop_api.rs`):
+
+| Endpoint | Operation |
+| --- | --- |
+| `GET /v1/history?limit=N` | `history` (positive `limit`, default 10) |
+| `GET /v1/runs/{run_id}` | `history --full`: the run, its artifacts and events |
+| `GET /v1/tasks/{task_id}` | `inspect --json` (id or unique prefix) |
+| `GET /v1/decisions/{id}/why` | `why --json` |
+| `GET /v1/discussions/{execution_id}` | `inspect-discussion --json` |
+| `GET /v1/rooms`, `POST /v1/rooms` | `room list` (`[{room, current}]`), `room create` (201) |
+| `POST /v1/rooms/{selector}/resume`, `/close`, `/seats`, `/freeze` | `room resume` (`{room, feed}`), `room close`, `room bind`, `room freeze` |
+| `POST /v1/operations/{ask,build,continue,discuss,room-ask,room-decide}` | the long-running operations, always `202` |
+| `GET /v1/operations`, `GET /v1/operations/{id}` | `{operation_id, kind, task_id, status, result, error}` |
+
+An operation's `status` is `running`, `succeeded` (with `result`: the
+`relay-api` DTO or the dump the matching CLI `--json` prints) or `failed`
+(with `error: {status, code, message}`, what a synchronous request would
+have answered). Request validation and lookups that can fail before work
+starts (`continue`'s task, `discuss`'s workspace protocol) answer
+synchronously. The registry lives as long as the server; a restarted
+sidecar starts empty, and the ledger and event stream remain the record.
+`discuss` with `resume` resumes a discussion, which the P9
+`POST /discussions` never offered.
+
 ### Sidecar mode
 
 ```text

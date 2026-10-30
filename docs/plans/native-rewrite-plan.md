@@ -364,7 +364,8 @@ relay serve --sidecar --workspace <path>
   after sidecar restarts (gaps are valid, as today).
 * Routing: TanStack Router (file-based).
 * Styling/components: Tailwind CSS + shadcn/ui (Radix primitives, copied
-  into the repo). The visual design is the R8.3 design pass.
+  into the repo). Screens, routes, tokens and interaction rules:
+  `docs/plans/r8.3-desktop-design.md`.
 * Screens (v1 desktop scope = parity with the CLI, nothing more):
   workspace picker/init, Rooms list + Room feed + seats, discussion view,
   build/task timeline (stages, attempts, verification, review findings,
@@ -585,8 +586,9 @@ a decision: fix the reference (oracle test first), or accept it here.
 Recorded here and resolved in the slice that needs them:
 
 
-* R8.3: desktop visual design. (Router and styling were settled when R8
-  started: TanStack Router, Tailwind + shadcn/ui; §6.)
+* ~~R8.3: desktop visual design~~ — settled in
+  `docs/plans/r8.3-desktop-design.md` (router and styling were settled
+  when R8 started: TanStack Router, Tailwind + shadcn/ui; §6).
 * R8.6: Windows signing provider (EV cert vs Azure Trusted Signing).
 * R9: repository naming. Either keep `relay-rewrite` or rename it to
   `relay` after renaming the old repo (e.g. `relay-python`) and archiving

@@ -19,6 +19,7 @@ relay-api = { workspace = true }
 relay-ops = { workspace = true }
 relay-domain = { workspace = true }
 relay-server = { workspace = true }
+reqwest = { workspace = true }
 tokio = { workspace = true }
 
 [lints]

@@ -146,3 +146,85 @@ jobs:
           path: e2e/out/rust
           if-no-files-found: ignore
           retention-days: 14
+
+  ts-types-drift:
+    name: ts-types drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      # apps/desktop/src/shared/api is generated from relay-api.
+      - name: Check generated TypeScript types
+        run: cargo xtask ts-types --check
+
+  desktop:
+    name: desktop / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        working-directory: .
+        run: rustup toolchain install
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      # The sidecar the app and its tests drive.
+      - name: Build relay
+        working-directory: .
+        run: cargo build -p relay-cli --locked
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Electron security scan
+        if: runner.os == 'Linux'
+        run: npx --yes @doyensec/electronegativity@1.10.3 --input src --severity medium
+
+      - name: Unit tests
+        run: npm test
+
+      # Electron needs a display on Linux.
+      - name: Desktop E2E
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run --auto-servernum npm run e2e
+          else
+            npm run e2e
+          fi

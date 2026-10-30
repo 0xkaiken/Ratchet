@@ -1,0 +1,68 @@
+/* Design tokens: docs/plans/r8.3-desktop-design.md §5. */
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: #fbfbfa;
+  --surface: #ffffff;
+  --border: #e4e4e1;
+  --foreground: #1c1d1f;
+  --muted: #6b6d70;
+  --accent: #3b5bdb;
+  --state-progress: #3b5bdb;
+  --state-done: #2f855a;
+  --state-attention: #b7791f;
+  --state-failed: #c53030;
+}
+
+.dark {
+  --background: #121314;
+  --surface: #1a1b1d;
+  --border: #2a2c2f;
+  --foreground: #e8e8e6;
+  --muted: #9a9c9f;
+  --accent: #7c94f0;
+  --state-progress: #7c94f0;
+  --state-done: #5fbf8a;
+  --state-attention: #e0b04f;
+  --state-failed: #f07171;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-border: var(--border);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-progress: var(--state-progress);
+  --color-done: var(--state-done);
+  --color-attention: var(--state-attention);
+  --color-failed: var(--state-failed);
+  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --radius-md: 6px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

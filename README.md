@@ -43,7 +43,10 @@ sends `status`, `task-create`, `message-send`, `approve`, `room graph` and
 EOF) is the process the Electron desktop app will drive, and the server
 carries the rest of the operations (history, inspect, why, discussions,
 every Room command, and `202` background operations for `ask`, `build`,
-`continue`, `discuss`, Room asks and decisions). The app itself is next.
+`continue`, `discuss`, Room asks and decisions). The Electron shell runs:
+one sidecar per open workspace, a validated `window.relay` bridge, the
+security baseline, and no orphaned sidecar when the app is killed. Its
+screens are next.
 
 | Slice | Scope |
 | --- | --- |
@@ -70,6 +73,19 @@ cargo xtask oracle --target reference     # oracle suite vs. the pinned Python r
 cargo xtask oracle --target rust          # oracle suite vs. the native build
 cargo xtask parity                        # the two artifact trees must match
 cargo xtask gen-migrations                # regenerate store migrations from the reference
+cargo xtask ts-types                      # regenerate the desktop app's TypeScript DTO types
+```
+
+Relay Desktop (`apps/desktop`, Electron + React) needs Node 24 and a
+`cargo build -p relay-cli` (the app drives `target/debug/relay` as its
+sidecar unless `RELAY_BIN` points elsewhere):
+
+```bash
+cd apps/desktop
+npm ci
+npm run dev        # the app with hot reload
+npm run typecheck && npm run lint && npm test
+npm run e2e        # Playwright-for-Electron against the real sidecar
 ```
 
 ## Documents

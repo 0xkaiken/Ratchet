@@ -6,12 +6,15 @@
 //! * `parity` — diff the normalized oracle artifacts of both targets.
 //! * `gen-migrations [--check]` — regenerate the store's migration statements
 //!   from the reference (`--check` fails on drift).
+//! * `ts-types [--check]` — regenerate the desktop app's TypeScript wire
+//!   types from `relay-api` (`--check` fails on drift).
 
 mod arch;
 mod gen_migrations;
 mod oracle;
 mod parity;
 mod reference;
+mod ts_types;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -32,9 +35,10 @@ fn main() -> ExitCode {
         "oracle" => oracle::run(rest),
         "parity" => parity::run(),
         "gen-migrations" => gen_migrations::run(rest),
+        "ts-types" => ts_types::run(rest),
         _ => {
             eprintln!(
-                "usage: cargo xtask <arch | reference | oracle --target reference|rust [-- <test args>] | parity | gen-migrations [--check]>"
+                "usage: cargo xtask <arch | reference | oracle --target reference|rust [-- <test args>] | parity | gen-migrations [--check] | ts-types [--check]>"
             );
             return ExitCode::from(2);
         }

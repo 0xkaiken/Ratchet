@@ -342,11 +342,17 @@ relay serve --sidecar --workspace <path>
   dev URL in development; `will-navigate` and `setWindowOpenHandler` deny
   everything else, and external links open through `shell.openExternal`
   after an allow-list check.
-* Strict CSP: `default-src 'self'; script-src 'self'; connect-src 'self'`.
+* Strict CSP: `default-src 'self'; script-src 'self'; connect-src 'self'`
+  (and `style-src 'self'`: no dependency may inject `<style>` elements).
   The renderer has **no** network access to the sidecar.
 * The preload exposes one frozen object, `window.relay`, whose methods map
-  1:1 to `relay-ops`; each IPC handler validates its input with `zod`
-  schemas generated from the same DTOs before forwarding.
+  1:1 to `relay-ops`; each IPC handler checks that the call comes from the
+  app's own frame and validates its input with a `zod` schema
+  (`apps/desktop/src/shared/ipc.ts`, next to the REST mapping) before
+  forwarding. Calls resolve to `{ok, …}` results and never throw across the
+  bridge. Response DTOs are TypeScript types generated from `relay-api` by
+  ts-rs (`cargo xtask ts-types`, CI job `ts-types-drift`); the request
+  bodies are small and stay hand-written in `zod`.
 * Secrets: the desktop app never stores API keys. It shows which variables
   are "configured / not configured" (same as `relay status`). An optional
   later feature may store keys in the OS keychain (`safeStorage`) and inject

@@ -12,6 +12,7 @@ import { EVENT_CHANNEL, SIDECAR_CHANNEL } from '../shared/methods'
 import { registerIpc } from './ipc'
 import { APP_ORIGIN, APP_SCHEME, CSP, installGuards } from './security'
 import { SettingsStore } from './settings'
+import { startUpdates } from './updater'
 import { Workspaces } from './workspaces'
 
 // Tests and development point the app at a scratch profile and binary.
@@ -124,6 +125,7 @@ if (!app.requestSingleInstanceLock()) {
     const settings = new SettingsStore(app.getPath('userData'))
     registerIpc(workspaces, settings, devUrl)
     createWindow()
+    startUpdates()
     const initial = process.env.RELAY_DESKTOP_OPEN
     if (initial) {
       try {

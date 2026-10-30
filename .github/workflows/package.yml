@@ -1,0 +1,118 @@
+name: Package desktop
+
+# Builds Relay Desktop installers with the bundled relay sidecar (plan §6
+# Packaging, R8.6) and runs the packaged smoke test. Manual only: the
+# release pipeline that publishes signed installers is R9.
+#
+# Signing comes from repository secrets when present; without them the
+# installers are unsigned, uploaded only as workflow artifacts and must
+# never be published (plan §11).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: package / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+      AZURE_CODE_SIGNING_ACCOUNT: ${{ secrets.AZURE_CODE_SIGNING_ACCOUNT }}
+      AZURE_CERT_PROFILE: ${{ secrets.AZURE_CERT_PROFILE }}
+      AZURE_PUBLISHER_NAME: ${{ secrets.AZURE_PUBLISHER_NAME }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      - name: Signing mode
+        shell: bash
+        run: |
+          if [ -n "$CSC_LINK$AZURE_TRUSTED_SIGNING_ENDPOINT" ]; then
+            echo "RELAY_SIGNED_BUILD=1" >> "$GITHUB_ENV"
+            echo "Signed build."
+          else
+            echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
+            echo "::warning::No signing secrets: unsigned build, never publish it."
+          fi
+
+      # macOS ships one universal sidecar inside the universal app.
+      - name: Build relay (macOS universal)
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          cargo build --release --locked -p relay-cli --target x86_64-apple-darwin
+          cargo build --release --locked -p relay-cli --target aarch64-apple-darwin
+          lipo -create -output "$RUNNER_TEMP/relay" \
+            target/x86_64-apple-darwin/release/relay target/aarch64-apple-darwin/release/relay
+          echo "RELAY_BIN=$RUNNER_TEMP/relay" >> "$GITHUB_ENV"
+
+      - name: Build relay
+        if: runner.os != 'macOS'
+        run: cargo build --release --locked -p relay-cli
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Install dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - name: Build installers
+        working-directory: apps/desktop
+        run: npm run dist
+
+      - name: Packaged smoke test
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) app="$PWD/dist/win-unpacked/Relay.exe" ;;
+            macOS) app="$(ls -d "$PWD"/dist/mac-universal/Relay.app)/Contents/MacOS/Relay" ;;
+            Linux) app="$PWD/dist/linux-unpacked/relay-desktop" ;;
+          esac
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            RELAY_PACKAGED_APP="$app" xvfb-run --auto-servernum npm run smoke:packaged
+          else
+            RELAY_PACKAGED_APP="$app" npm run smoke:packaged
+          fi
+
+      - name: Upload installers
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: relay-desktop-${{ matrix.os }}${{ env.RELAY_SIGNED_BUILD != '1' && '-unsigned' || '' }}
+          path: |
+            apps/desktop/dist/*.exe
+            apps/desktop/dist/*.dmg
+            apps/desktop/dist/*.AppImage
+            apps/desktop/dist/*.deb
+            apps/desktop/dist/latest*.yml
+          if-no-files-found: error
+          retention-days: 14

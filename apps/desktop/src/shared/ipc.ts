@@ -39,6 +39,7 @@ const withId = z.object({ workspace, id }).strict()
 
 export const relaySchemas = {
   status: onlyWorkspace,
+  statusReport: onlyWorkspace,
   agents: onlyWorkspace,
   events: z.object({ workspace, lastSequence: z.number().int().min(0) }).strict(),
   createTask: z.object({ workspace, title: text }).strict(),
@@ -145,6 +146,7 @@ type Parsed<M extends RelayMethod> = z.output<(typeof relaySchemas)[M]>
 /** The REST request for each method (validated input in, request out). */
 export const relayRequests: { [M in RelayMethod]: (input: Parsed<M>) => HttpRequest } = {
   status: () => get('/v1/status'),
+  statusReport: () => get('/v1/status/report'),
   agents: () => get('/v1/agents'),
   events: (i) => get(`/v1/events?last_sequence=${i.lastSequence}`),
   createTask: (i) => post('/v1/tasks', { title: i.title }),

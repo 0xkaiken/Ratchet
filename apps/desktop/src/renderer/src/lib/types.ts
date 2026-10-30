@@ -4,6 +4,7 @@
 export type { AskReport } from '../../../shared/api/AskReport'
 export type { BuildReport } from '../../../shared/api/BuildReport'
 export type { AgentRow } from '../../../shared/api/AgentRow'
+export type { StatusReport } from '../../../shared/api/StatusReport'
 
 export const TASK_STATES = [
   'created',

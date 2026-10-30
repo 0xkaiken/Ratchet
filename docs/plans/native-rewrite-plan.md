@@ -270,6 +270,7 @@ The R8.2 set (native-only, pinned by `e2e/tests/oracle_desktop_api.rs`):
 
 | Endpoint | Operation |
 | --- | --- |
+| `GET /v1/status/report` | the `relay status` report (`StatusReport` DTO): agent rows with model and auth statement (added after R8 for the Agents screen) |
 | `GET /v1/history?limit=N` | `history` (positive `limit`, default 10) |
 | `GET /v1/runs/{run_id}` | `history --full`: the run, its artifacts and events |
 | `GET /v1/tasks/{task_id}` | `inspect --json` (id or unique prefix) |

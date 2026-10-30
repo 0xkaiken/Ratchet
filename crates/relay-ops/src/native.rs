@@ -62,6 +62,13 @@ fn unique<'a>(
     }
 }
 
+/// `GET /v1/status/report`: the `relay status` report (`StatusReport`),
+/// whose agent rows say whether each agent's key is configured in this
+/// process's environment (never the key).
+pub fn status_report(root: &Path, env: &dyn Env) -> Result<Json, OpsError> {
+    Ok(api_json(&crate::status(root, env)?))
+}
+
 /// `GET /v1/history`: the `limit` most recent runs, newest first.
 pub fn history(root: &Path, limit: usize) -> Result<Json, OpsError> {
     Ok(Json::Array(

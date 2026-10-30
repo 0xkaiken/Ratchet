@@ -109,6 +109,7 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/v1/events", get(events))
         .route(EVENTS_WS, get(event_stream))
         // R8 additions (native-only).
+        .route("/v1/status/report", get(native::status_report))
         .route("/v1/history", get(native::history))
         .route("/v1/runs/{run_id}", get(native::run))
         .route("/v1/tasks/{task_id}", get(native::task))

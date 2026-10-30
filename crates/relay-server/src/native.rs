@@ -148,6 +148,14 @@ fn fields(
 // Reads
 // ---------------------------------------------------------------------------
 
+pub(crate) async fn status_report(State(state): Shared) -> Response {
+    let root = state.root.clone();
+    respond(
+        StatusCode::OK,
+        blocking(move || native::status_report(&root, &ProcessEnv)).await,
+    )
+}
+
 pub(crate) async fn history(State(state): Shared, request: Request) -> Response {
     let limit = match request::history_limit(request.uri().query()) {
         Ok(limit) => limit,

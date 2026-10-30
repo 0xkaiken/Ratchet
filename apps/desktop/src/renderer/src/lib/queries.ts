@@ -18,6 +18,7 @@ import type {
   RunDetail,
   FeedEntry,
   Status,
+  StatusReport,
   TaskLedger,
 } from './types'
 
@@ -26,8 +27,18 @@ const POLL_MS = 500
 export const useStatus = (ws: string) =>
   useQuery({ queryKey: [ws, 'status'], queryFn: () => unwrap<Status>(relay().status({ workspace: ws })) })
 
+/**
+ * The configured agents as `relay status` reports them: model and auth
+ * statement included (`GET /v1/agents` carries neither).
+ */
 export const useAgents = (ws: string) =>
-  useQuery({ queryKey: [ws, 'agents'], queryFn: () => unwrap<AgentRow[]>(relay().agents({ workspace: ws })) })
+  useQuery({
+    queryKey: [ws, 'agents'],
+    queryFn: async () => {
+      const report = await unwrap<StatusReport>(relay().statusReport({ workspace: ws }))
+      return report.state === 'ready' ? report.agents : ([] as AgentRow[])
+    },
+  })
 
 export const useRooms = (ws: string) =>
   useQuery({ queryKey: [ws, 'rooms'], queryFn: () => unwrap<RoomState[]>(relay().rooms({ workspace: ws })) })

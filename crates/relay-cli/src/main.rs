@@ -3,6 +3,7 @@
 //! reports itself as unavailable instead of guessing at behavior.
 
 mod render;
+mod server_client;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -10,6 +11,7 @@ use std::process::ExitCode;
 use clap::{Arg, Command};
 use relay_api::StatusReport;
 use relay_domain::dump;
+use relay_domain::json::Json;
 use relay_domain::vocab::AgentRole;
 use relay_ops::{OpsError, ProcessEnv};
 
@@ -378,7 +380,7 @@ fn discussion_usage_error(err: &clap::Error) -> Option<ExitCode> {
         return None;
     }
     let view = relay_ops::DiscussionView::error("usage", "Invalid command usage; consult --help.");
-    render::discussion(&view, true, false);
+    render::discussion(&view.to_json(), true, false);
     Some(ExitCode::from(2))
 }
 
@@ -456,7 +458,29 @@ fn init() -> Result<ExitCode, OpsError> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Server mode: one REST call, or `ERROR <message>` and exit 1.
+fn remote(method: &str, path: &str, payload: Option<&Json>) -> Result<Json, ExitCode> {
+    server_client::request(method, path, payload).map_err(|message| {
+        anstream::println!("ERROR {message}");
+        ExitCode::FAILURE
+    })
+}
+
+/// Server mode: the response as `json.dumps(..., ensure_ascii=True)`.
+fn print_remote(method: &str, path: &str, payload: Option<&Json>) -> ExitCode {
+    match remote(method, path, payload) {
+        Ok(body) => {
+            println!("{}", body.python());
+            ExitCode::SUCCESS
+        }
+        Err(code) => code,
+    }
+}
+
 fn status() -> Result<ExitCode, OpsError> {
+    if server_client::server_url().is_some() {
+        return Ok(print_remote("GET", "/status", None));
+    }
     match relay_ops::status(&cwd()?, &ProcessEnv)? {
         StatusReport::NotInitialized => {
             anstream::println!(
@@ -490,7 +514,7 @@ fn status() -> Result<ExitCode, OpsError> {
         }
     }
     for discussion in relay_ops::status_discussions(&cwd()?)? {
-        render::discussion(&discussion, false, true);
+        render::discussion(&discussion.to_json(), false, true);
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -502,7 +526,42 @@ fn runtime() -> Result<tokio::runtime::Runtime, OpsError> {
         .map_err(|err| OpsError::Io(format!("cannot start runtime: {err}")))
 }
 
+/// `relay discuss` in server mode starts a discussion only; the server
+/// runs it to its stop.
+fn discuss_remote(args: &clap::ArgMatches) -> ExitCode {
+    let json = args.get_flag("json");
+    let refuse = |message: &str| {
+        let view = relay_ops::DiscussionView::error("invalid_input", message);
+        render::discussion(&view.to_json(), json, false);
+        ExitCode::FAILURE
+    };
+    if arg(args, "resume").is_some() {
+        return refuse("Server mode supports starting discussions; resume locally.");
+    }
+    let Some(topic) = arg(args, "topic").filter(|t| !relay_domain::pytext::is_blank(t)) else {
+        return refuse("Supply a discussion topic.");
+    };
+    let protocol = arg(args, "protocol");
+    if protocol.is_some_and(|p| std::path::Path::new(p).is_absolute()) {
+        return refuse("Server mode requires a workspace-relative protocol path.");
+    }
+    let payload = Json::object(vec![
+        ("topic", Json::str(topic)),
+        ("protocol", Json::opt_str(protocol)),
+    ]);
+    match remote("POST", "/discussions", Some(&payload)) {
+        Ok(view) => {
+            render::discussion(&view, json, false);
+            ExitCode::SUCCESS
+        }
+        Err(code) => code,
+    }
+}
+
 fn discuss(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
+    if server_client::server_url().is_some() {
+        return Ok(discuss_remote(args));
+    }
     let root = cwd()?;
     let protocol = arg(args, "protocol").map(PathBuf::from);
     let outcome = runtime()?.block_on(relay_ops::discuss(
@@ -512,14 +571,14 @@ fn discuss(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
         protocol.as_deref(),
         arg(args, "resume"),
     ))?;
-    render::discussion(&outcome.view, args.get_flag("json"), false);
+    render::discussion(&outcome.view.to_json(), args.get_flag("json"), false);
     Ok(ExitCode::from(outcome.exit_code))
 }
 
 fn inspect_discussion(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
     let outcome =
         relay_ops::inspect_discussion(&cwd()?, arg(args, "execution_id").unwrap_or_default())?;
-    render::discussion(&outcome.view, args.get_flag("json"), false);
+    render::discussion(&outcome.view.to_json(), args.get_flag("json"), false);
     Ok(ExitCode::from(outcome.exit_code))
 }
 
@@ -627,12 +686,44 @@ fn continue_build(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
 }
 
 fn task_create(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
+    if server_client::server_url().is_some() {
+        let payload = Json::object(vec![(
+            "title",
+            Json::str(arg(args, "title").unwrap_or_default()),
+        )]);
+        return Ok(print_remote("POST", "/tasks", Some(&payload)));
+    }
     let task = relay_ops::create_task(&cwd()?, arg(args, "title").unwrap_or_default())?;
     anstream::println!("{}", dump::task(&task).python());
     Ok(ExitCode::SUCCESS)
 }
 
 fn message_send(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
+    if server_client::server_url().is_some() {
+        let kind = arg(args, "type").unwrap_or("note");
+        if relay_domain::vocab::MessageType::parse(kind).is_none() {
+            anstream::println!(
+                "ERROR {} is not a valid MessageType",
+                relay_domain::pytext::repr_str(kind)
+            );
+            return Ok(ExitCode::FAILURE);
+        }
+        let payload = Json::object(vec![
+            (
+                "recipient",
+                Json::str(arg(args, "recipient").unwrap_or_default()),
+            ),
+            (
+                "content",
+                Json::str(arg(args, "content").unwrap_or_default()),
+            ),
+            ("by", Json::str(arg(args, "by").unwrap_or_default())),
+            ("room_id", Json::opt_str(arg(args, "room"))),
+            ("task_id", Json::opt_str(arg(args, "task"))),
+            ("type", Json::str(kind)),
+        ]);
+        return Ok(print_remote("POST", "/messages", Some(&payload)));
+    }
     let message = relay_ops::send_message(
         &cwd()?,
         &relay_ops::HumanMessage {
@@ -752,7 +843,15 @@ fn inspect(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
 fn approve(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
     let task_id = arg(args, "task_id").unwrap_or_default();
     let by = arg(args, "by").unwrap_or_default();
-    relay_ops::approve(&cwd()?, task_id, by)?;
+    if server_client::server_url().is_some() {
+        let path = format!("/tasks/{}/approve", server_client::quote(task_id));
+        let payload = Json::object(vec![("by", Json::str(by))]);
+        if let Err(code) = remote("POST", &path, Some(&payload)) {
+            return Ok(code);
+        }
+    } else {
+        relay_ops::approve(&cwd()?, task_id, by)?;
+    }
     anstream::println!(
         "{}",
         styled(
@@ -858,6 +957,10 @@ fn room(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
             );
             println!("Implementer {}", outcome.implementer);
             println!("Next: relay continue {}", outcome.task.id);
+        }
+        Some(("graph", args)) if server_client::server_url().is_some() => {
+            let path = format!("/rooms/{}/graph", server_client::quote(&selector(args)));
+            return Ok(print_remote("GET", &path, None));
         }
         Some(("graph", args)) => {
             let graph = relay_ops::graph_room(&root, &selector(args))?;

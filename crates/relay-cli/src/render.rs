@@ -567,78 +567,103 @@ pub fn inspect_task(ledger: &relay_ops::TaskLedger) -> Vec<String> {
 
 /// One discussion (reference `render_discussion`): the JSON envelope, or
 /// literal text; `summary` is the `status` form.
-pub fn discussion(view: &relay_ops::DiscussionView, json: bool, summary: bool) {
+/// Python `str()` of a decoded JSON value inside an f-string.
+fn py_str(value: Option<&Json>) -> String {
+    match value {
+        None | Some(Json::Null) => "None".to_owned(),
+        Some(Json::Str(text)) => text.clone(),
+        Some(Json::Bool(true)) => "True".to_owned(),
+        Some(Json::Bool(false)) => "False".to_owned(),
+        Some(other) => other.python(),
+    }
+}
+
+/// Python truthiness of a decoded JSON value.
+fn py_truthy(value: Option<&Json>) -> bool {
+    match value {
+        None | Some(Json::Null | Json::Bool(false)) => false,
+        Some(Json::Str(text)) => !text.is_empty(),
+        Some(Json::Array(items)) => !items.is_empty(),
+        Some(Json::Object(pairs)) => !pairs.is_empty(),
+        Some(Json::Int(digits)) => digits != "0",
+        Some(Json::Float(f)) => *f != 0.0,
+        Some(Json::Bool(true)) => true,
+    }
+}
+
+/// Reference `render_discussion` over the `relay.discussion.v1` document,
+/// whether built locally or returned by a server.
+pub fn discussion(view: &Json, json: bool, summary: bool) {
     if json {
-        println!("{}", view.to_json().python());
+        println!("{}", view.python());
         return;
     }
-    if let Some((_, message)) = &view.error {
-        anstream::println!("ERROR: {message}");
+    let field = |key: &str| view.get(key);
+    if py_truthy(field("error")) {
+        let message = field("error").and_then(|e| e.get("message"));
+        anstream::println!("ERROR: {}", py_str(message));
     }
-    let Some(id) = &view.execution_id else {
+    if matches!(field("execution_id"), None | Some(Json::Null)) {
         return;
-    };
-    anstream::println!(
-        "Discussion {id} \u{2014} {}",
-        view.topic.as_deref().unwrap_or("None")
-    );
+    }
+    let id = py_str(field("execution_id"));
+    anstream::println!("Discussion {id} \u{2014} {}", py_str(field("topic")));
     if !summary {
-        anstream::println!("Room: {}", view.room_id.as_deref().unwrap_or("None"));
-        if let Some((name, version)) = &view.protocol {
-            anstream::println!("Protocol: {name} v{version}");
+        anstream::println!("Room: {}", py_str(field("room_id")));
+        if py_truthy(field("protocol")) {
+            let protocol = field("protocol");
+            anstream::println!(
+                "Protocol: {} v{}",
+                py_str(protocol.and_then(|p| p.get("name"))),
+                py_str(protocol.and_then(|p| p.get("version")))
+            );
         }
     }
-    if let Some(progress) = &view.progress {
-        let field = |key: &str| {
-            progress.get(key).map_or_else(String::new, |v| match v {
-                relay_domain::json::Json::Str(s) => s.clone(),
-                other => other.python(),
-            })
-        };
+    if py_truthy(field("progress")) {
+        let progress = field("progress");
+        let at = |key: &str| py_str(progress.and_then(|p| p.get(key)));
         anstream::println!(
             "Ledger progress: {} ({}/{} stages)",
-            field("status"),
-            field("completed_stages"),
-            field("total_stages")
+            at("status"),
+            at("completed_stages"),
+            at("total_stages")
         );
     }
-    if let Some(observation) = &view.last_observation {
-        let prefix = if observation.outcome.needs_human() {
+    if py_truthy(field("last_observation")) {
+        let observation = field("last_observation");
+        let at = |key: &str| observation.and_then(|o| o.get(key));
+        let prefix = if py_truthy(at("needs_human")) {
             "Human action needed"
         } else {
             "Last outcome"
         };
-        let stale = if observation.stale == Some(true) {
+        let stale = if py_truthy(at("stale")) {
             " (stale observation)"
         } else {
             ""
         };
-        anstream::println!("{prefix}: {}{stale}", observation.outcome.stop_reason);
+        anstream::println!("{prefix}: {}{stale}", py_str(at("stop_reason")));
     }
-    if !summary {
-        for output in &view.outputs {
-            let field = |key: &str| {
-                output.get(key).map_or_else(String::new, |v| match v {
-                    relay_domain::json::Json::Str(s) => s.clone(),
-                    other => other.python(),
-                })
-            };
+    if !summary && let Some(Json::Array(outputs)) = field("outputs") {
+        for output in outputs {
+            let at = |key: &str| py_str(output.get(key));
             anstream::println!(
                 "{} [{}] / {} / {}",
-                field("stage"),
-                field("occurrence"),
-                field("sender"),
-                field("type")
+                at("stage"),
+                at("occurrence"),
+                at("sender"),
+                at("type")
             );
-            anstream::println!("{}", field("content"));
+            anstream::println!("{}", at("content"));
         }
     }
-    anstream::println!(
-        "{}",
-        view.next_action
-            .as_deref()
-            .unwrap_or("Inspect the discussion ledger.")
-    );
+    let next = field("next_action")
+        .filter(|v| py_truthy(Some(v)))
+        .map_or_else(
+            || "Inspect the discussion ledger.".to_owned(),
+            |v| py_str(Some(v)),
+        );
+    anstream::println!("{next}");
     anstream::println!("relay inspect-discussion {id}");
 }
 

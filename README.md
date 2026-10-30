@@ -19,9 +19,10 @@ oracle test suite passes identically against both implementations.
 
 ## Status
 
-R6 done: the native `relay` binary runs `init`, `status`, `ask`, `build`,
-`continue`, `approve`, `task-create`, `message-send`, `history`, `inspect`,
-`discuss`, `inspect-discussion`, `why`, `serve` and every `relay room` command with parity
+R7 done: the native `relay` binary runs the full P0–P9 surface — `init`,
+`status`, `ask`, `build`, `continue`, `approve`, `task-create`,
+`message-send`, `history`, `inspect`, `discuss`, `inspect-discussion`,
+`why`, `serve` and every `relay room` command — with parity
 against the reference (identical ledger, prompts, diffs, canonical records,
 files and output), and ledgers move freely between the two implementations.
 Builds route stage signals through the conversation bus, and bounded
@@ -35,8 +36,9 @@ plan binds a Room task that builds like any other, and `room graph` shows
 the canonical plan, decision and finding graph. `relay why` explains any
 decision from the ledger alone, naming every link an older ledger lacks.
 `relay serve` exposes the workspace as the authenticated loopback `/v1` API
-with a replayable event WebSocket. CLI server mode (`RELAY_SERVER_URL`) is
-the last R7 step.
+with a replayable event WebSocket, and with `RELAY_SERVER_URL` set the CLI
+sends `status`, `task-create`, `message-send`, `approve`, `room graph` and
+`discuss` to a running server. R8 (sidecar mode and Relay Desktop) is next.
 
 | Slice | Scope |
 | --- | --- |
@@ -47,7 +49,7 @@ the last R7 step.
 | R4 ✅ | Conversation bus, delivery, policy, in-build stage signals; `task-create`, `message-send`, `history`, `inspect` |
 | R5 ✅ | Protocol definitions and runner, stage policy, discussion view; `discuss`, `inspect-discussion` |
 | R6 ✅ | Rooms: lifecycle, seats, feed, participant context, decisions, freeze, Room-bound builds, graph; `relay room *`, `message-send --room` |
-| R7 | Decision provenance, `relay why`, server mode (the rest of P0–P9) |
+| R7 ✅ | Decision provenance, `relay why`; `relay serve` REST + event WebSocket; CLI server mode |
 | R8 | Sidecar mode + Relay Desktop |
 | R9 | Cut-over, first signed release |
 

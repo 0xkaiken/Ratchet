@@ -1276,6 +1276,7 @@ dependencies = [
  "relay-domain",
  "relay-ops",
  "relay-server",
+ "reqwest",
  "tokio",
 ]
 

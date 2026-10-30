@@ -191,10 +191,11 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
 
-      # The sidecar the app and its tests drive.
+      # The sidecar the app and its tests drive, and the fake harness the
+      # screen tests build with.
       - name: Build relay
         working-directory: .
-        run: cargo build -p relay-cli --locked
+        run: cargo build -p relay-cli -p relay-e2e --bins --locked
 
       - name: Install Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

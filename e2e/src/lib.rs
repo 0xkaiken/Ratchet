@@ -48,7 +48,7 @@ pub enum Slice {
 
 /// The last slice the Rust build has completed. Bumped by each slice's PR;
 /// oracle tests of later slices are skipped on the Rust target.
-pub const RUST_COMPLETED: Option<Slice> = Some(Slice::R8(2));
+pub const RUST_COMPLETED: Option<Slice> = Some(Slice::R8(5));
 
 /// How a step's stdout/stderr is compared.
 #[derive(Debug, Clone, Copy)]

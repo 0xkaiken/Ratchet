@@ -46,7 +46,9 @@ every Room command, and `202` background operations for `ask`, `build`,
 `continue`, `discuss`, Room asks and decisions). The Electron shell runs:
 one sidecar per open workspace, a validated `window.relay` bridge, the
 security baseline, and no orphaned sidecar when the app is killed. Its
-screens are next.
+screens cover the CLI: Rooms (feed, seats, ask, decide, freeze, close,
+graph), discussions, the build timeline with Continue and a deliberate
+Approve, runs, `why`, agents and settings. Packaging is next.
 
 | Slice | Scope |
 | --- | --- |
@@ -77,8 +79,9 @@ cargo xtask ts-types                      # regenerate the desktop app's TypeScr
 ```
 
 Relay Desktop (`apps/desktop`, Electron + React) needs Node 24 and a
-`cargo build -p relay-cli` (the app drives `target/debug/relay` as its
-sidecar unless `RELAY_BIN` points elsewhere):
+`cargo build -p relay-cli -p relay-e2e --bins` (the app drives `target/debug/relay` as its
+sidecar unless `RELAY_BIN` points elsewhere; the E2E suite also uses the
+fake harness):
 
 ```bash
 cd apps/desktop

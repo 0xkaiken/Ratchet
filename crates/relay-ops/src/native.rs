@@ -113,6 +113,16 @@ pub fn why(root: &Path, selector: &str) -> Result<Json, OpsError> {
     crate::why(root, &decision_id)
 }
 
+/// `GET /v1/discussions`: the recent discussions' views, newest first.
+pub fn discussions(root: &Path) -> Result<Json, OpsError> {
+    Ok(Json::Array(
+        crate::status_discussions(root)?
+            .iter()
+            .map(|view| view.to_json())
+            .collect(),
+    ))
+}
+
 /// `GET /v1/discussions/{id}`: the `relay.discussion.v1` view.
 pub fn discussion(root: &Path, selector: &str) -> Result<Json, OpsError> {
     let outcome = crate::inspect_discussion(root, selector)?;

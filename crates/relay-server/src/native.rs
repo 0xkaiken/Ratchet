@@ -188,6 +188,14 @@ pub(crate) async fn why(state: Shared, Path(decision_id): Path<String>) -> Respo
     read(&state, decision_id, native::why).await
 }
 
+pub(crate) async fn discussions(State(state): Shared) -> Response {
+    let root = state.root.clone();
+    respond(
+        StatusCode::OK,
+        blocking(move || native::discussions(&root)).await,
+    )
+}
+
 pub(crate) async fn discussion(state: Shared, Path(execution_id): Path<String>) -> Response {
     read(&state, execution_id, native::discussion).await
 }

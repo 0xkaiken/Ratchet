@@ -97,7 +97,10 @@ fn app(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/v1/tasks", post(create_task))
         .route("/v1/messages", post(send_message))
-        .route("/v1/discussions", post(start_discussion))
+        .route(
+            "/v1/discussions",
+            post(start_discussion).get(native::discussions),
+        )
         .route("/v1/rooms/{selector}", get(room))
         .route("/v1/rooms/{selector}/graph", get(room_graph))
         .route("/v1/tasks/{task_id}/approve", post(approve))

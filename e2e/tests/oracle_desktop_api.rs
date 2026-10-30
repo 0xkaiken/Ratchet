@@ -370,3 +370,48 @@ fn desktop_api_ask_rooms_and_discussions() {
     o.attach("openai_requests", fake.finish());
     o.finish();
 }
+
+/// `GET /v1/discussions`: the recent discussions (`relay status`'s panel),
+/// newest first.
+#[test]
+fn desktop_api_discussion_list() {
+    let Some(mut o) = Oracle::native("desktop_api_discussion_list", Slice::R8(5)) else {
+        return;
+    };
+    let fake = FakeOpenAi::start(vec![
+        FakeResponse::completion("Architect: cache reads.", 10, 5),
+        FakeResponse::completion("Synthesis: cache reads.", 10, 5),
+    ]);
+    o.placeholder(&fake.port().to_string(), "<port>");
+    o.set_env("OPENAI_API_KEY", "sk-oracle-test-key");
+    o.write(
+        "relay.yaml",
+        &format!(
+            "agents:\n{}roles:\n  architect: pl\n  moderator: pl\n",
+            api_agent("pl", &fake.base_url()),
+        ),
+    );
+    o.write("protocols/solo.yaml", SOLO);
+    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    o.set_env("RELAY_SERVER_TOKEN", TOKEN);
+    let server = o.serve(&[]);
+
+    let (status, empty) = get(&mut o, &server, "/v1/discussions");
+    assert_eq!(status, 200, "{empty}");
+    assert_eq!(empty, json!([]));
+    let discussed = run_operation(
+        &mut o,
+        &server,
+        "discuss",
+        &json!({"topic": "Cache?", "protocol": "protocols/solo.yaml"}),
+    );
+    assert_eq!(discussed["status"], "succeeded", "{discussed}");
+    let (status, listed) = get(&mut o, &server, "/v1/discussions");
+    assert_eq!(status, 200, "{listed}");
+    assert_eq!(listed.as_array().map(Vec::len), Some(1), "{listed}");
+    assert_eq!(listed[0], discussed["result"]);
+
+    drop(server);
+    o.attach("openai_requests", fake.finish());
+    o.finish();
+}

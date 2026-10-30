@@ -274,6 +274,7 @@ The R8.2 set (native-only, pinned by `e2e/tests/oracle_desktop_api.rs`):
 | `GET /v1/runs/{run_id}` | `history --full`: the run, its artifacts and events |
 | `GET /v1/tasks/{task_id}` | `inspect --json` (id or unique prefix) |
 | `GET /v1/decisions/{id}/why` | `why --json` |
+| `GET /v1/discussions` | the recent discussions `relay status` lists (R8.5) |
 | `GET /v1/discussions/{execution_id}` | `inspect-discussion --json` |
 | `GET /v1/rooms`, `POST /v1/rooms` | `room list` (`[{room, current}]`), `room create` (201) |
 | `POST /v1/rooms/{selector}/resume`, `/close`, `/seats`, `/freeze` | `room resume` (`{room, feed}`), `room close`, `room bind`, `room freeze` |

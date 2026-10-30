@@ -19,6 +19,7 @@ export const RELAY_METHODS = [
   'task',
   'why',
   'discussion',
+  'discussions',
   'rooms',
   // R8.2 Room commands
   'createRoom',

@@ -1,0 +1,117 @@
+// Query hooks over `window.relay`, keyed `[workspace, kind, ...]` so the
+// event stream can invalidate them (lib/relay.ts), and `useOperation` for
+// the 202 operations: start, poll until settled, then refresh.
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+
+import type { RelayInput, Settings } from '../../../shared/ipc'
+import { relay, unwrap } from './relay'
+import type {
+  AgentRow,
+  DiscussionView,
+  Operation,
+  Provenance,
+  Room,
+  RoomGraph,
+  RoomState,
+  Run,
+  RunDetail,
+  FeedEntry,
+  Status,
+  TaskLedger,
+} from './types'
+
+const POLL_MS = 500
+
+export const useStatus = (ws: string) =>
+  useQuery({ queryKey: [ws, 'status'], queryFn: () => unwrap<Status>(relay().status({ workspace: ws })) })
+
+export const useAgents = (ws: string) =>
+  useQuery({ queryKey: [ws, 'agents'], queryFn: () => unwrap<AgentRow[]>(relay().agents({ workspace: ws })) })
+
+export const useRooms = (ws: string) =>
+  useQuery({ queryKey: [ws, 'rooms'], queryFn: () => unwrap<RoomState[]>(relay().rooms({ workspace: ws })) })
+
+export const useRoom = (ws: string, id: string) =>
+  useQuery({
+    queryKey: [ws, 'room', id],
+    queryFn: () => unwrap<{ room: Room; feed: FeedEntry[] }>(relay().room({ workspace: ws, id })),
+  })
+
+export const useRoomGraph = (ws: string, id: string) =>
+  useQuery({
+    queryKey: [ws, 'room-graph', id],
+    queryFn: () => unwrap<RoomGraph>(relay().roomGraph({ workspace: ws, id })),
+  })
+
+export const useDiscussions = (ws: string) =>
+  useQuery({
+    queryKey: [ws, 'discussions'],
+    queryFn: () => unwrap<DiscussionView[]>(relay().discussions({ workspace: ws })),
+  })
+
+export const useDiscussion = (ws: string, id: string) =>
+  useQuery({
+    queryKey: [ws, 'discussion', id],
+    queryFn: () => unwrap<DiscussionView>(relay().discussion({ workspace: ws, id })),
+  })
+
+export const useTask = (ws: string, id: string) =>
+  useQuery({ queryKey: [ws, 'task', id], queryFn: () => unwrap<TaskLedger>(relay().task({ workspace: ws, id })) })
+
+export const useHistory = (ws: string, limit = 50) =>
+  useQuery({
+    queryKey: [ws, 'history', limit],
+    queryFn: () => unwrap<Run[]>(relay().history({ workspace: ws, limit })),
+  })
+
+export const useRun = (ws: string, id: string) =>
+  useQuery({ queryKey: [ws, 'run', id], queryFn: () => unwrap<RunDetail>(relay().run({ workspace: ws, id })) })
+
+export const useWhy = (ws: string, id: string) =>
+  useQuery({ queryKey: [ws, 'why', id], queryFn: () => unwrap<Provenance>(relay().why({ workspace: ws, id })) })
+
+export const useOperations = (ws: string) =>
+  useQuery({
+    queryKey: [ws, 'operations'],
+    queryFn: () => unwrap<Operation[]>(relay().operations({ workspace: ws })),
+    refetchInterval: (query) => (query.state.data?.some((op) => op.status === 'running') ? POLL_MS : false),
+  })
+
+export const useSettings = () =>
+  useQuery({ queryKey: ['settings'], queryFn: () => unwrap<Settings>(relay().getSettings()) })
+
+type Starter =
+  | 'startAsk'
+  | 'startBuild'
+  | 'startContinue'
+  | 'startDiscuss'
+  | 'startRoomAsk'
+  | 'startRoomDecide'
+
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
+
+/**
+ * Start a long-running operation and resolve with it once settled. A
+ * refusal before the start (validation, lookups) rejects; a failed
+ * operation resolves with `status: 'failed'` and its `error`.
+ */
+export function useOperation<M extends Starter>(method: M) {
+  const queries = useQueryClient()
+  return useMutation({
+    mutationFn: async (input: RelayInput<M>): Promise<Operation> => {
+      const start = relay()[method] as (input: RelayInput<M>) => ReturnType<Window['relay']['startAsk']>
+      const started = await unwrap<{ operation_id: string }>(start(input))
+      const ws = input.workspace
+      void queries.invalidateQueries({ queryKey: [ws, 'operations'] })
+      for (;;) {
+        const op = await unwrap<Operation>(relay().operation({ workspace: ws, id: started.operation_id }))
+        if (op.status !== 'running') {
+          await queries.invalidateQueries({ queryKey: [ws] })
+          return op
+        }
+        await sleep(POLL_MS)
+      }
+    },
+  })
+}

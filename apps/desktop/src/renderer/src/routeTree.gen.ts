@@ -12,6 +12,19 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as WWsRouteImport } from './routes/w.$ws'
 import { Route as WWsIndexRouteImport } from './routes/w.$ws.index'
+import { Route as WWsAgentsRouteImport } from './routes/w.$ws.agents'
+import { Route as WWsApprovalsRouteImport } from './routes/w.$ws.approvals'
+import { Route as WWsSettingsRouteImport } from './routes/w.$ws.settings'
+import { Route as WWsDecisionsIdRouteImport } from './routes/w.$ws.decisions.$id'
+import { Route as WWsDiscussionsIndexRouteImport } from './routes/w.$ws.discussions.index'
+import { Route as WWsDiscussionsIdRouteImport } from './routes/w.$ws.discussions.$id'
+import { Route as WWsRoomsIndexRouteImport } from './routes/w.$ws.rooms.index'
+import { Route as WWsRunsIndexRouteImport } from './routes/w.$ws.runs.index'
+import { Route as WWsRunsRunRouteImport } from './routes/w.$ws.runs.$run'
+import { Route as WWsTasksIndexRouteImport } from './routes/w.$ws.tasks.index'
+import { Route as WWsTasksTaskRouteImport } from './routes/w.$ws.tasks.$task'
+import { Route as WWsRoomsRoomIndexRouteImport } from './routes/w.$ws.rooms.$room.index'
+import { Route as WWsRoomsRoomGraphRouteImport } from './routes/w.$ws.rooms.$room.graph'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -28,28 +41,180 @@ const WWsIndexRoute = WWsIndexRouteImport.update({
   path: '/',
   getParentRoute: () => WWsRoute,
 } as any)
+const WWsAgentsRoute = WWsAgentsRouteImport.update({
+  id: '/agents',
+  path: '/agents',
+  getParentRoute: () => WWsRoute,
+} as any)
+const WWsApprovalsRoute = WWsApprovalsRouteImport.update({
+  id: '/approvals',
+  path: '/approvals',
+  getParentRoute: () => WWsRoute,
+} as any)
+const WWsSettingsRoute = WWsSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => WWsRoute,
+} as any)
+const WWsDecisionsIdRoute = WWsDecisionsIdRouteImport.update({
+  id: '/decisions/$id',
+  path: '/decisions/$id',
+  getParentRoute: () => WWsRoute,
+} as any)
+const WWsDiscussionsIndexRoute = WWsDiscussionsIndexRouteImport.update({
+  id: '/discussions/',
+  path: '/discussions/',
+  getParentRoute: () => WWsRoute,
+} as any)
+const WWsDiscussionsIdRoute = WWsDiscussionsIdRouteImport.update({
+  id: '/discussions/$id',
+  path: '/discussions/$id',
+  getParentRoute: () => WWsRoute,
+} as any)
+const WWsRoomsIndexRoute = WWsRoomsIndexRouteImport.update({
+  id: '/rooms/',
+  path: '/rooms/',
+  getParentRoute: () => WWsRoute,
+} as any)
+const WWsRunsIndexRoute = WWsRunsIndexRouteImport.update({
+  id: '/runs/',
+  path: '/runs/',
+  getParentRoute: () => WWsRoute,
+} as any)
+const WWsRunsRunRoute = WWsRunsRunRouteImport.update({
+  id: '/runs/$run',
+  path: '/runs/$run',
+  getParentRoute: () => WWsRoute,
+} as any)
+const WWsTasksIndexRoute = WWsTasksIndexRouteImport.update({
+  id: '/tasks/',
+  path: '/tasks/',
+  getParentRoute: () => WWsRoute,
+} as any)
+const WWsTasksTaskRoute = WWsTasksTaskRouteImport.update({
+  id: '/tasks/$task',
+  path: '/tasks/$task',
+  getParentRoute: () => WWsRoute,
+} as any)
+const WWsRoomsRoomIndexRoute = WWsRoomsRoomIndexRouteImport.update({
+  id: '/rooms/$room/',
+  path: '/rooms/$room/',
+  getParentRoute: () => WWsRoute,
+} as any)
+const WWsRoomsRoomGraphRoute = WWsRoomsRoomGraphRouteImport.update({
+  id: '/rooms/$room/graph',
+  path: '/rooms/$room/graph',
+  getParentRoute: () => WWsRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/w/$ws': typeof WWsRouteWithChildren
+  '/w/$ws/agents': typeof WWsAgentsRoute
+  '/w/$ws/approvals': typeof WWsApprovalsRoute
+  '/w/$ws/settings': typeof WWsSettingsRoute
   '/w/$ws/': typeof WWsIndexRoute
+  '/w/$ws/decisions/$id': typeof WWsDecisionsIdRoute
+  '/w/$ws/discussions/$id': typeof WWsDiscussionsIdRoute
+  '/w/$ws/runs/$run': typeof WWsRunsRunRoute
+  '/w/$ws/tasks/$task': typeof WWsTasksTaskRoute
+  '/w/$ws/discussions/': typeof WWsDiscussionsIndexRoute
+  '/w/$ws/rooms/': typeof WWsRoomsIndexRoute
+  '/w/$ws/runs/': typeof WWsRunsIndexRoute
+  '/w/$ws/tasks/': typeof WWsTasksIndexRoute
+  '/w/$ws/rooms/$room/graph': typeof WWsRoomsRoomGraphRoute
+  '/w/$ws/rooms/$room/': typeof WWsRoomsRoomIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/w/$ws/agents': typeof WWsAgentsRoute
+  '/w/$ws/approvals': typeof WWsApprovalsRoute
+  '/w/$ws/settings': typeof WWsSettingsRoute
   '/w/$ws': typeof WWsIndexRoute
+  '/w/$ws/decisions/$id': typeof WWsDecisionsIdRoute
+  '/w/$ws/discussions/$id': typeof WWsDiscussionsIdRoute
+  '/w/$ws/runs/$run': typeof WWsRunsRunRoute
+  '/w/$ws/tasks/$task': typeof WWsTasksTaskRoute
+  '/w/$ws/discussions': typeof WWsDiscussionsIndexRoute
+  '/w/$ws/rooms': typeof WWsRoomsIndexRoute
+  '/w/$ws/runs': typeof WWsRunsIndexRoute
+  '/w/$ws/tasks': typeof WWsTasksIndexRoute
+  '/w/$ws/rooms/$room/graph': typeof WWsRoomsRoomGraphRoute
+  '/w/$ws/rooms/$room': typeof WWsRoomsRoomIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/w/$ws': typeof WWsRouteWithChildren
+  '/w/$ws/agents': typeof WWsAgentsRoute
+  '/w/$ws/approvals': typeof WWsApprovalsRoute
+  '/w/$ws/settings': typeof WWsSettingsRoute
   '/w/$ws/': typeof WWsIndexRoute
+  '/w/$ws/decisions/$id': typeof WWsDecisionsIdRoute
+  '/w/$ws/discussions/$id': typeof WWsDiscussionsIdRoute
+  '/w/$ws/runs/$run': typeof WWsRunsRunRoute
+  '/w/$ws/tasks/$task': typeof WWsTasksTaskRoute
+  '/w/$ws/discussions/': typeof WWsDiscussionsIndexRoute
+  '/w/$ws/rooms/': typeof WWsRoomsIndexRoute
+  '/w/$ws/runs/': typeof WWsRunsIndexRoute
+  '/w/$ws/tasks/': typeof WWsTasksIndexRoute
+  '/w/$ws/rooms/$room/graph': typeof WWsRoomsRoomGraphRoute
+  '/w/$ws/rooms/$room/': typeof WWsRoomsRoomIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/w/$ws' | '/w/$ws/'
+  fullPaths:
+    | '/'
+    | '/w/$ws'
+    | '/w/$ws/agents'
+    | '/w/$ws/approvals'
+    | '/w/$ws/settings'
+    | '/w/$ws/'
+    | '/w/$ws/decisions/$id'
+    | '/w/$ws/discussions/$id'
+    | '/w/$ws/runs/$run'
+    | '/w/$ws/tasks/$task'
+    | '/w/$ws/discussions/'
+    | '/w/$ws/rooms/'
+    | '/w/$ws/runs/'
+    | '/w/$ws/tasks/'
+    | '/w/$ws/rooms/$room/graph'
+    | '/w/$ws/rooms/$room/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/w/$ws'
-  id: '__root__' | '/' | '/w/$ws' | '/w/$ws/'
+  to:
+    | '/'
+    | '/w/$ws/agents'
+    | '/w/$ws/approvals'
+    | '/w/$ws/settings'
+    | '/w/$ws'
+    | '/w/$ws/decisions/$id'
+    | '/w/$ws/discussions/$id'
+    | '/w/$ws/runs/$run'
+    | '/w/$ws/tasks/$task'
+    | '/w/$ws/discussions'
+    | '/w/$ws/rooms'
+    | '/w/$ws/runs'
+    | '/w/$ws/tasks'
+    | '/w/$ws/rooms/$room/graph'
+    | '/w/$ws/rooms/$room'
+  id:
+    | '__root__'
+    | '/'
+    | '/w/$ws'
+    | '/w/$ws/agents'
+    | '/w/$ws/approvals'
+    | '/w/$ws/settings'
+    | '/w/$ws/'
+    | '/w/$ws/decisions/$id'
+    | '/w/$ws/discussions/$id'
+    | '/w/$ws/runs/$run'
+    | '/w/$ws/tasks/$task'
+    | '/w/$ws/discussions/'
+    | '/w/$ws/rooms/'
+    | '/w/$ws/runs/'
+    | '/w/$ws/tasks/'
+    | '/w/$ws/rooms/$room/graph'
+    | '/w/$ws/rooms/$room/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -80,15 +245,132 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WWsIndexRouteImport
       parentRoute: typeof WWsRoute
     }
+    '/w/$ws/agents': {
+      id: '/w/$ws/agents'
+      path: '/agents'
+      fullPath: '/w/$ws/agents'
+      preLoaderRoute: typeof WWsAgentsRouteImport
+      parentRoute: typeof WWsRoute
+    }
+    '/w/$ws/approvals': {
+      id: '/w/$ws/approvals'
+      path: '/approvals'
+      fullPath: '/w/$ws/approvals'
+      preLoaderRoute: typeof WWsApprovalsRouteImport
+      parentRoute: typeof WWsRoute
+    }
+    '/w/$ws/settings': {
+      id: '/w/$ws/settings'
+      path: '/settings'
+      fullPath: '/w/$ws/settings'
+      preLoaderRoute: typeof WWsSettingsRouteImport
+      parentRoute: typeof WWsRoute
+    }
+    '/w/$ws/decisions/$id': {
+      id: '/w/$ws/decisions/$id'
+      path: '/decisions/$id'
+      fullPath: '/w/$ws/decisions/$id'
+      preLoaderRoute: typeof WWsDecisionsIdRouteImport
+      parentRoute: typeof WWsRoute
+    }
+    '/w/$ws/discussions/': {
+      id: '/w/$ws/discussions/'
+      path: '/discussions'
+      fullPath: '/w/$ws/discussions/'
+      preLoaderRoute: typeof WWsDiscussionsIndexRouteImport
+      parentRoute: typeof WWsRoute
+    }
+    '/w/$ws/discussions/$id': {
+      id: '/w/$ws/discussions/$id'
+      path: '/discussions/$id'
+      fullPath: '/w/$ws/discussions/$id'
+      preLoaderRoute: typeof WWsDiscussionsIdRouteImport
+      parentRoute: typeof WWsRoute
+    }
+    '/w/$ws/rooms/': {
+      id: '/w/$ws/rooms/'
+      path: '/rooms'
+      fullPath: '/w/$ws/rooms/'
+      preLoaderRoute: typeof WWsRoomsIndexRouteImport
+      parentRoute: typeof WWsRoute
+    }
+    '/w/$ws/runs/': {
+      id: '/w/$ws/runs/'
+      path: '/runs'
+      fullPath: '/w/$ws/runs/'
+      preLoaderRoute: typeof WWsRunsIndexRouteImport
+      parentRoute: typeof WWsRoute
+    }
+    '/w/$ws/runs/$run': {
+      id: '/w/$ws/runs/$run'
+      path: '/runs/$run'
+      fullPath: '/w/$ws/runs/$run'
+      preLoaderRoute: typeof WWsRunsRunRouteImport
+      parentRoute: typeof WWsRoute
+    }
+    '/w/$ws/tasks/': {
+      id: '/w/$ws/tasks/'
+      path: '/tasks'
+      fullPath: '/w/$ws/tasks/'
+      preLoaderRoute: typeof WWsTasksIndexRouteImport
+      parentRoute: typeof WWsRoute
+    }
+    '/w/$ws/tasks/$task': {
+      id: '/w/$ws/tasks/$task'
+      path: '/tasks/$task'
+      fullPath: '/w/$ws/tasks/$task'
+      preLoaderRoute: typeof WWsTasksTaskRouteImport
+      parentRoute: typeof WWsRoute
+    }
+    '/w/$ws/rooms/$room/': {
+      id: '/w/$ws/rooms/$room/'
+      path: '/rooms/$room'
+      fullPath: '/w/$ws/rooms/$room/'
+      preLoaderRoute: typeof WWsRoomsRoomIndexRouteImport
+      parentRoute: typeof WWsRoute
+    }
+    '/w/$ws/rooms/$room/graph': {
+      id: '/w/$ws/rooms/$room/graph'
+      path: '/rooms/$room/graph'
+      fullPath: '/w/$ws/rooms/$room/graph'
+      preLoaderRoute: typeof WWsRoomsRoomGraphRouteImport
+      parentRoute: typeof WWsRoute
+    }
   }
 }
 
 interface WWsRouteChildren {
+  WWsAgentsRoute: typeof WWsAgentsRoute
+  WWsApprovalsRoute: typeof WWsApprovalsRoute
+  WWsSettingsRoute: typeof WWsSettingsRoute
   WWsIndexRoute: typeof WWsIndexRoute
+  WWsDecisionsIdRoute: typeof WWsDecisionsIdRoute
+  WWsDiscussionsIdRoute: typeof WWsDiscussionsIdRoute
+  WWsRunsRunRoute: typeof WWsRunsRunRoute
+  WWsTasksTaskRoute: typeof WWsTasksTaskRoute
+  WWsDiscussionsIndexRoute: typeof WWsDiscussionsIndexRoute
+  WWsRoomsIndexRoute: typeof WWsRoomsIndexRoute
+  WWsRunsIndexRoute: typeof WWsRunsIndexRoute
+  WWsTasksIndexRoute: typeof WWsTasksIndexRoute
+  WWsRoomsRoomGraphRoute: typeof WWsRoomsRoomGraphRoute
+  WWsRoomsRoomIndexRoute: typeof WWsRoomsRoomIndexRoute
 }
 
 const WWsRouteChildren: WWsRouteChildren = {
+  WWsAgentsRoute: WWsAgentsRoute,
+  WWsApprovalsRoute: WWsApprovalsRoute,
+  WWsSettingsRoute: WWsSettingsRoute,
   WWsIndexRoute: WWsIndexRoute,
+  WWsDecisionsIdRoute: WWsDecisionsIdRoute,
+  WWsDiscussionsIdRoute: WWsDiscussionsIdRoute,
+  WWsRunsRunRoute: WWsRunsRunRoute,
+  WWsTasksTaskRoute: WWsTasksTaskRoute,
+  WWsDiscussionsIndexRoute: WWsDiscussionsIndexRoute,
+  WWsRoomsIndexRoute: WWsRoomsIndexRoute,
+  WWsRunsIndexRoute: WWsRunsIndexRoute,
+  WWsTasksIndexRoute: WWsTasksIndexRoute,
+  WWsRoomsRoomGraphRoute: WWsRoomsRoomGraphRoute,
+  WWsRoomsRoomIndexRoute: WWsRoomsRoomIndexRoute,
 }
 
 const WWsRouteWithChildren = WWsRoute._addFileChildren(WWsRouteChildren)

@@ -187,6 +187,14 @@ test('an agent answers Ask and a Room seat answers in the feed', async () => {
   })
   const page = await open(dir)
 
+  // The Agents screen states whether each key is configured, never the key.
+  await page.getByRole('link', { name: 'Agents' }).click()
+  const pl = page.getByRole('row', { name: /^pl / })
+  await expect(pl).toContainText('e2e-model')
+  await expect(pl.locator('[data-state="configured"]')).toBeVisible()
+  await expect(page.locator('body')).not.toContainText('sk-e2e-test-key')
+  await shot(page, 'agents')
+
   await page.getByRole('button', { name: 'Ask' }).first().click()
   const ask = page.getByRole('dialog', { name: 'Ask an agent' })
   await ask.locator('select[name="agent"]').selectOption('pl')

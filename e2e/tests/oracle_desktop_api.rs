@@ -415,3 +415,54 @@ fn desktop_api_discussion_list() {
     o.attach("openai_requests", fake.finish());
     o.finish();
 }
+
+/// `GET /v1/status/report`: the `relay status` report (`relay-api`
+/// `StatusReport`), whose agent rows carry the model and the auth
+/// statement the desktop Agents screen shows; never a secret.
+#[test]
+fn desktop_api_status_report() {
+    let Some(mut o) = Oracle::native("desktop_api_status_report", Slice::R8(6)) else {
+        return;
+    };
+    o.set_env("OPENAI_API_KEY", "sk-oracle-test-key");
+    o.write(
+        "relay.yaml",
+        &format!(
+            "agents:\n{}  hx:\n    backend: harness\n    adapter: codex_cli\n    harness:\n      executable_path: {exe}\n      grant: read_only\n",
+            api_agent("gpt", "http://127.0.0.1:9/v1"),
+            exe = yaml_path(&fake_harness_path()),
+        ),
+    );
+    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    o.set_env("RELAY_SERVER_TOKEN", TOKEN);
+    let server = o.serve(&[]);
+
+    let (status, report) = get(&mut o, &server, "/v1/status/report");
+    assert_eq!(status, 200, "{report}");
+    assert_eq!(report["state"], "ready", "{report}");
+    assert_eq!(
+        report["agents"],
+        json!([
+            {"adapter": "openai_compatible", "auth": "configured", "backend": "api", "model_display": "oracle-model", "name": "gpt"},
+            {"adapter": "codex_cli", "auth": "harness-owned auth", "backend": "harness", "model_display": "- · grant:read_only", "name": "hx"},
+        ]),
+        "{report}"
+    );
+    assert!(
+        !report.to_string().contains("sk-oracle-test-key"),
+        "{report}"
+    );
+    assert!(
+        report["tasks"].is_array() && report["workspace"]["id"].is_string(),
+        "{report}"
+    );
+    drop(server);
+
+    // The statement follows the server's own environment.
+    o.remove_env("OPENAI_API_KEY");
+    let server = o.serve(&[]);
+    let (_, report) = get(&mut o, &server, "/v1/status/report");
+    assert_eq!(report["agents"][0]["auth"], "not configured", "{report}");
+    drop(server);
+    o.finish();
+}

@@ -13,7 +13,8 @@ export const RELAY_METHODS = [
   'room',
   'roomGraph',
   'startDiscussion',
-  // R8.2 reads
+  // R8.2 reads (statusReport: after R8, for the Agents screen)
+  'statusReport',
   'history',
   'run',
   'task',

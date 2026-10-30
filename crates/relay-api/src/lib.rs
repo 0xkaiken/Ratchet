@@ -1,11 +1,15 @@
-//! Wire DTOs shared by the server, the CLI server mode and the desktop app
-//! (TypeScript types are generated from here).
+//! Wire DTOs shared by the server, the CLI server mode and the desktop app.
+//! TypeScript types are generated from here into
+//! `apps/desktop/src/shared/api/` by `cargo xtask ts-types` (never edited by
+//! hand; `--check` fails on drift). Counts and sequences are JSON numbers.
 
 use serde::Serialize;
+use ts_rs::TS;
 
 /// One configured agent as `init` and `status` report it. Never carries
 /// secrets: `auth` is a presence statement only (SPEC App. B.3).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct AgentRow {
     pub name: String,
     pub backend: String,
@@ -17,13 +21,15 @@ pub struct AgentRow {
     pub auth: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct WorkspaceSummary {
     pub id: String,
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct InitReport {
     /// The workspace root as the process sees it (its working directory).
     pub root: String,
@@ -31,7 +37,8 @@ pub struct InitReport {
     pub agents: Vec<AgentRow>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum StatusReport {
     NotInitialized,
@@ -47,7 +54,8 @@ pub enum StatusReport {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct RoomSummary {
     pub id: String,
     pub name: String,
@@ -55,7 +63,8 @@ pub struct RoomSummary {
     pub status: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct TaskRow {
     pub id: String,
     pub title: String,
@@ -64,23 +73,27 @@ pub struct TaskRow {
 }
 
 /// One legal edge out of the current state with its missing evidence.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct EdgeGap {
     pub to_state: String,
     pub missing: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct TransitionView {
     pub from_state: String,
     pub to_state: String,
+    #[ts(type = "number | null")]
     pub sequence: Option<i64>,
     /// The transition event's stored ISO-8601 timestamp.
     pub at: String,
 }
 
 /// A task's machine position (reference `TaskView`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct TaskView {
     pub task: TaskRow,
     pub last_transition: Option<TransitionView>,
@@ -89,7 +102,8 @@ pub struct TaskView {
     pub is_terminal: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct StageRun {
     /// Configured agent name recorded on the run.
     pub agent: String,
@@ -99,23 +113,29 @@ pub struct StageRun {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct ReviewView {
     pub disposition: String,
     pub review_artifact_id: Option<String>,
     pub fix_packet_artifact_id: Option<String>,
+    #[ts(type = "number")]
     pub finding_count: usize,
     pub reason_code: Option<String>,
 }
 
 /// The outcome of `build` / `continue` (reference `BuildOutcome` + view).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct BuildReport {
     /// The latest implementation run, else the planning run.
     pub run: Option<StageRun>,
+    #[ts(type = "number")]
     pub observed_events: usize,
     pub diff_artifact_id: Option<String>,
+    #[ts(type = "number")]
     pub attempts: usize,
+    #[ts(type = "number")]
     pub prior_attempts: usize,
     pub resumed_from: Option<String>,
     pub review: Option<ReviewView>,
@@ -126,15 +146,19 @@ pub struct BuildReport {
 }
 
 /// A run as `ask` reports it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct RunSummary {
     pub id: String,
     pub status: String,
+    #[ts(type = "number | null")]
     pub input_size: Option<i64>,
+    #[ts(type = "number | null")]
     pub output_size: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct AskReport {
     /// The configured agent name the user asked.
     pub provider: String,

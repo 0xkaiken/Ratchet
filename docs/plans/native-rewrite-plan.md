@@ -395,6 +395,21 @@ relay serve --sidecar --workspace <path>
   `relay.exe`; macOS Developer ID + notarization + hardened runtime (the
   sidecar is signed as a nested binary).
 
+As built in R8.6: `apps/desktop/electron-builder.config.cjs` (JavaScript,
+so signing is chosen from the environment: Azure Trusted Signing when its
+endpoint is set, else signtool / Developer ID from `CSC_LINK`; `signExts`
+signs the bundled `relay.exe`). `npm run dist` stages the release `relay`
+binary (`scripts/stage-sidecar.mjs`) and builds the installers;
+`tests/e2e/packaged.spec.ts` checks that the packaged app drives its
+bundled sidecar. The manual `package.yml` workflow builds all three
+platforms (a `lipo` universal sidecar on macOS) and uploads the
+installers as artifacts, marked `-unsigned` without signing secrets; it
+never publishes. The updater runs only in builds made with
+`RELAY_SIGNED_BUILD=1`. Not yet: the installer's `PATH` offer (an
+install/uninstall cycle has to be tested on clean machines first),
+Windows/Linux arm64 installers (one staged sidecar per arch), and an app
+icon. All three move to R9.
+
 ## 7. CLI distribution
 
 * `cargo-dist` produces per-target archives, shell/PowerShell installers,
@@ -528,7 +543,7 @@ don't collide with the §27 `P` phases.
 | **R5** ✅ | Protocol definitions with their frozen v1 encodings (definition, participant configuration, stage and request identities), strict protocol YAML and the bundled debate, stage admission in the bus and delivery (schedule, edges, stage budgets), the durable protocol runner, outcome observations with deduplication and escalation, the provider-free discussion view, Room creation and the open-Room fence. Commands: `discuss` (incl. `--resume` and `--json` usage envelopes), `inspect-discussion`; `status` gains the current Room and recent discussions. Room commands, Room asks and the P7.4 session-resume fallback stay with R6. | 5 discussion oracles and 2 cross-implementation handoffs green on Rust, parity empty across all 47, pinned digests re-derived by the tests |
 | **R6** ✅ | Rooms, in six stacked steps. R6.1 lifecycle, seats and the canonical feed (`create/list/resume/close/bind`). R6.2 `room ask` with the P7.4 participant context and the session-resume fallback (`RUN_SESSION_RESUME_REJECTED`, `MESSAGE_DELIVERY_FALLBACK`). R6.3 `room decide` and canonical Room decisions, with shared decision-citation checks. R6.4 `room freeze`, Room-bound builds (freeze chain edges, Room findings, seat-routed signals, `room_closed` escalations, `ROOM_PLAN_REVISED`) and the plan-chain resolver. R6.5 `room graph`. R6.6 `message-send --room`. | 9 Room oracles and 1 cross-implementation test green on Rust, parity empty across all 56 |
 | **R7** ✅ | In three steps. R7.1 decision provenance and `relay why` (text and `relay.decision.provenance.v1` JSON, read-only ledger, gaps for missing historical links). R7.2 `relay serve` with the current P9 endpoints, FastAPI-exact refusal and validation bodies, and the replayable event WebSocket. R7.3 CLI server mode (`RELAY_SERVER_URL`: `status`, `task-create`, `message-send`, `approve`, `room graph`, `discuss`). | 10 new oracles green on Rust; full P0–P9 suite parity empty across all 66 |
-| **R8** | In six steps, Rust first. R8.1 sidecar mode (`relay serve --sidecar`). R8.2 the endpoint additions (§5) and `202` operations. R8.3 the desktop design pass. R8.4 `apps/desktop` shell: SidecarManager, RelayClient, IPC + `zod`, security baseline. R8.5 screens. R8.6 packaging and signed installers in CI. Behavior the reference doesn't have is pinned by native-only oracles (§8). Desktop E2E with Playwright-for-Electron against fakes | desktop E2E green on Win/macOS/Linux; signed installers built in CI |
+| **R8** ✅ (locally) | In six steps, Rust first. R8.1 sidecar mode (`relay serve --sidecar`). R8.2 the endpoint additions (§5) and `202` operations. R8.3 the desktop design pass. R8.4 `apps/desktop` shell: SidecarManager, RelayClient, IPC + `zod`, security baseline. R8.5 screens. R8.6 packaging and signed installers in CI. Behavior the reference doesn't have is pinned by native-only oracles (§8). Desktop E2E with Playwright-for-Electron against fakes | desktop E2E green on Win/macOS/Linux; signed installers built in CI. Met on Windows locally (oracles, parity, desktop unit + E2E, packaged smoke test, unsigned installers); macOS/Linux and the signed CI build wait for Actions minutes and signing accounts |
 | **R9** | Cut-over: release pipeline (cargo-dist + electron-builder) live, README/Quick start final, `v0.2.0` published from this repo; `utkuvibing/relay` gets a final README pointer and is archived; repo naming decided (§12) | first public signed release |
 
 After R9, the §27 roadmap continues on the Rust codebase (P10 MCP via the
@@ -596,7 +611,10 @@ Recorded here and resolved in the slice that needs them:
 * ~~R8.3: desktop visual design~~ — settled in
   `docs/plans/r8.3-desktop-design.md` (router and styling were settled
   when R8 started: TanStack Router, Tailwind + shadcn/ui; §6).
-* R8.6: Windows signing provider (EV cert vs Azure Trusted Signing).
+* Before the first signed build: the Windows signing provider (EV
+  certificate vs Azure Trusted Signing) and an Apple Developer ID. The
+  config accepts either Windows option from secrets; the choice and the
+  accounts are the owner's.
 * R9: repository naming. Either keep `relay-rewrite` or rename it to
   `relay` after renaming the old repo (e.g. `relay-python`) and archiving
   it; GitHub redirects the old URLs.

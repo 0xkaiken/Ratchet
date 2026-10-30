@@ -6,7 +6,10 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
 
 export default defineConfig({
-  main: {},
+  main: {
+    // Only signed release builds check for updates (src/main/updater.ts).
+    define: { __RELAY_SIGNED_BUILD__: JSON.stringify(process.env.RELAY_SIGNED_BUILD === '1') },
+  },
   // Sandboxed preloads cannot load node_modules: bundle everything.
   preload: { build: { externalizeDeps: false } },
   renderer: {

@@ -38,9 +38,9 @@ decision from the ledger alone, naming every link an older ledger lacks.
 `relay serve` exposes the workspace as the authenticated loopback `/v1` API
 with a replayable event WebSocket, and with `RELAY_SERVER_URL` set the CLI
 sends `status`, `task-create`, `message-send`, `approve`, `room graph` and
-`discuss` to a running server. R8 is under way: `relay serve --sidecar`
+`discuss` to a running server. R8 is done locally: `relay serve --sidecar`
 (token on stdin, one JSON ready line, exit and harness tree-kill on stdin
-EOF) is the process the Electron desktop app will drive, and the server
+EOF) is the process the Electron desktop app drives, and the server
 carries the rest of the operations (history, inspect, why, discussions,
 every Room command, and `202` background operations for `ask`, `build`,
 `continue`, `discuss`, Room asks and decisions). The Electron shell runs:
@@ -48,7 +48,10 @@ one sidecar per open workspace, a validated `window.relay` bridge, the
 security baseline, and no orphaned sidecar when the app is killed. Its
 screens cover the CLI: Rooms (feed, seats, ask, decide, freeze, close,
 graph), discussions, the build timeline with Continue and a deliberate
-Approve, runs, `why`, agents and settings. Packaging is next.
+Approve, runs, `why`, agents and settings. `npm run dist` builds the
+installers (NSIS + portable on Windows, a universal `.dmg`, AppImage +
+`.deb`) with the release `relay` binary inside; signed builds wait for
+signing accounts, and the release pipeline is R9.
 
 | Slice | Scope |
 | --- | --- |
@@ -60,7 +63,7 @@ Approve, runs, `why`, agents and settings. Packaging is next.
 | R5 ✅ | Protocol definitions and runner, stage policy, discussion view; `discuss`, `inspect-discussion` |
 | R6 ✅ | Rooms: lifecycle, seats, feed, participant context, decisions, freeze, Room-bound builds, graph; `relay room *`, `message-send --room` |
 | R7 ✅ | Decision provenance, `relay why`; `relay serve` REST + event WebSocket; CLI server mode |
-| R8 | Sidecar mode ✅, endpoint additions ✅, Relay Desktop (Electron + React) |
+| R8 ✅ | Sidecar mode, endpoint additions, Relay Desktop (Electron + React): shell, screens, installers (signing pending accounts) |
 | R9 | Cut-over, first signed release |
 
 ## Development
@@ -89,6 +92,7 @@ npm ci
 npm run dev        # the app with hot reload
 npm run typecheck && npm run lint && npm test
 npm run e2e        # Playwright-for-Electron against the real sidecar
+npm run dist       # installers in dist/ (needs `cargo build --release -p relay-cli`)
 ```
 
 ## Documents

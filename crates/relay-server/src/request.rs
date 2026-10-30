@@ -5,7 +5,7 @@
 
 use relay_domain::json::Json;
 use relay_domain::pytext;
-use relay_domain::vocab::MessageType;
+use relay_domain::vocab::{AgentRole, MessageType};
 
 use crate::pyjson::{self, BodyError};
 
@@ -29,6 +29,10 @@ pub enum Field {
     OptStr,
     /// `MessageType = MessageType.NOTE`.
     MessageType,
+    /// `AgentRole = AgentRole.RESEARCHER` (native-only endpoints).
+    Role,
+    /// `bool = False`, strict (native-only endpoints); `"true"`/`"false"`.
+    Bool,
 }
 
 fn error(kind: &str, loc: Vec<Json>, msg: &str, input: Json, ctx: Option<Json>) -> Json {
@@ -145,6 +149,33 @@ pub fn model(
             }
             (Field::OptStr, None | Some(Json::Null)) => values.push(None),
             (Field::MessageType, None) => values.push(Some(MessageType::Note.as_str().to_owned())),
+            (Field::Role, None) => values.push(Some(AgentRole::Researcher.as_str().to_owned())),
+            (Field::Role, Some(Json::Str(text))) if AgentRole::parse(text).is_some() => {
+                values.push(Some(text.clone()));
+            }
+            (Field::Role, Some(other)) => {
+                let expected = AgentRole::ALL
+                    .iter()
+                    .map(|r| format!("'{}'", r.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                errors.push(error(
+                    "enum",
+                    loc(),
+                    &format!("Input should be one of {expected}"),
+                    other.clone(),
+                    None,
+                ));
+            }
+            (Field::Bool, None) => values.push(Some("false".to_owned())),
+            (Field::Bool, Some(Json::Bool(flag))) => values.push(Some(flag.to_string())),
+            (Field::Bool, Some(other)) => errors.push(error(
+                "bool_type",
+                loc(),
+                "Input should be a valid boolean",
+                other.clone(),
+                None,
+            )),
             (Field::Str | Field::OptStr, Some(Json::Str(text))) => values.push(Some(text.clone())),
             (Field::Str | Field::OptStr, Some(other)) => errors.push(error(
                 "string_type",
@@ -222,6 +253,24 @@ fn integer(text: &str) -> Option<i128> {
     let digits: String = unsigned.chars().filter(|c| *c != '_').collect();
     let value: i128 = digits.parse().ok()?;
     Some(if text.starts_with('-') { -value } else { value })
+}
+
+/// The `/history` `limit` query parameter (native-only): a positive
+/// integer, default 10.
+pub fn history_limit(query: Option<&str>) -> Result<usize, Rejection> {
+    let Some(raw) = query_param(query, "limit") else {
+        return Ok(10);
+    };
+    match integer(pytext::strip(&raw)).and_then(|n| usize::try_from(n).ok()) {
+        Some(limit) if limit > 0 => Ok(limit),
+        _ => Err(Rejection::Invalid(vec![error(
+            "greater_than_equal",
+            vec![Json::str("query"), Json::str("limit")],
+            "Input should be a positive integer",
+            Json::str(raw),
+            None,
+        )])),
+    }
 }
 
 /// The `/events` `last_sequence` query parameter: pydantic's lax `int`

@@ -6,7 +6,6 @@
 use std::io::{BufRead, Write};
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{AppState, app};
@@ -34,10 +33,7 @@ pub async fn serve(root: PathBuf, token: &str, version: &str) -> Result<(), Stri
         .await
         .map_err(|err| format!("cannot bind 127.0.0.1:0: {err}"))?;
     let port = listener.local_addr().map_err(|err| err.to_string())?.port();
-    let state = Arc::new(AppState {
-        root,
-        expected: format!("Bearer {token}"),
-    });
+    let state = AppState::new(root, token);
 
     let mut stdout = std::io::stdout().lock();
     writeln!(

@@ -1,8 +1,10 @@
 //! Loopback REST + WebSocket server over `relay-ops` (reference
 //! `relay/server/app.py`, SPEC §27 P9): one initialized workspace behind a
 //! bearer token, the P9 endpoints under `/v1`, and a replayable event
-//! stream. [`sidecar`] serves the same app to the desktop shell.
+//! stream. [`sidecar`] serves the same app to the desktop shell, and the
+//! R8 additions (`native`) put the rest of `relay-ops` on the wire.
 
+mod native;
 mod pyjson;
 mod request;
 pub mod sidecar;
@@ -35,6 +37,17 @@ struct AppState {
     root: PathBuf,
     /// The exact `Authorization` value every request must carry.
     expected: String,
+    operations: native::Operations,
+}
+
+impl AppState {
+    fn new(root: PathBuf, token: &str) -> Arc<AppState> {
+        Arc::new(AppState {
+            root,
+            expected: format!("Bearer {token}"),
+            operations: native::Operations::default(),
+        })
+    }
 }
 
 type Shared = State<Arc<AppState>>;
@@ -73,11 +86,7 @@ pub async fn serve(
     root: PathBuf,
     token: &str,
 ) -> std::io::Result<()> {
-    let state = Arc::new(AppState {
-        root,
-        expected: format!("Bearer {token}"),
-    });
-    axum::serve(listener, app(state))
+    axum::serve(listener, app(AppState::new(root, token)))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
@@ -96,6 +105,25 @@ fn app(state: Arc<AppState>) -> Router {
         .route("/v1/agents", get(agents))
         .route("/v1/events", get(events))
         .route(EVENTS_WS, get(event_stream))
+        // R8 additions (native-only).
+        .route("/v1/history", get(native::history))
+        .route("/v1/runs/{run_id}", get(native::run))
+        .route("/v1/tasks/{task_id}", get(native::task))
+        .route("/v1/decisions/{decision_id}/why", get(native::why))
+        .route("/v1/discussions/{execution_id}", get(native::discussion))
+        .route("/v1/rooms", get(native::rooms).post(native::create_room))
+        .route("/v1/rooms/{selector}/resume", post(native::resume_room))
+        .route("/v1/rooms/{selector}/close", post(native::close_room))
+        .route("/v1/rooms/{selector}/seats", post(native::bind_seat))
+        .route("/v1/rooms/{selector}/freeze", post(native::freeze_room))
+        .route("/v1/operations", get(native::operations))
+        .route("/v1/operations/{operation_id}", get(native::operation))
+        .route("/v1/operations/ask", post(native::ask))
+        .route("/v1/operations/build", post(native::build))
+        .route("/v1/operations/continue", post(native::continue_build))
+        .route("/v1/operations/discuss", post(native::discuss))
+        .route("/v1/operations/room-ask", post(native::room_ask))
+        .route("/v1/operations/room-decide", post(native::room_decide))
         .fallback(|| async { no_route() })
         .layer(middleware::map_response(method_not_allowed))
         .layer(middleware::from_fn_with_state(state.clone(), authenticate))
@@ -177,8 +205,9 @@ fn rejection(rejection: Rejection) -> Response {
     }
 }
 
-/// The reference's `call()` mapping of operation failures to responses.
-fn refusal(err: &OpsError) -> Response {
+/// The reference's `call()` mapping of operation failures to responses:
+/// `(status, code, message)`, or `None` for an internal error.
+fn refusal_parts(err: &OpsError) -> Option<(StatusCode, &'static str, String)> {
     match err {
         OpsError::Operation { code, message } => {
             let status = if *code == "not_found" {
@@ -186,15 +215,32 @@ fn refusal(err: &OpsError) -> Response {
             } else {
                 StatusCode::CONFLICT
             };
-            detail(status, code, message)
+            Some((status, code, message.clone()))
         }
-        OpsError::RoomLookup(message) => detail(StatusCode::NOT_FOUND, "not_found", message),
+        OpsError::RoomLookup(message) => {
+            Some((StatusCode::NOT_FOUND, "not_found", message.clone()))
+        }
         OpsError::Config(_) | OpsError::Refused(_) => {
-            detail(StatusCode::CONFLICT, "policy_refused", &err.to_string())
+            Some((StatusCode::CONFLICT, "policy_refused", err.to_string()))
         }
-        OpsError::UnknownAdapter(_) => detail(StatusCode::CONFLICT, "refused", "operation refused"),
-        err if err.is_integrity() => detail(StatusCode::CONFLICT, "refused", "operation refused"),
-        _ => internal_error(),
+        OpsError::UnknownAdapter(_) => Some((
+            StatusCode::CONFLICT,
+            "refused",
+            "operation refused".to_owned(),
+        )),
+        err if err.is_integrity() => Some((
+            StatusCode::CONFLICT,
+            "refused",
+            "operation refused".to_owned(),
+        )),
+        _ => None,
+    }
+}
+
+fn refusal(err: &OpsError) -> Response {
+    match refusal_parts(err) {
+        Some((status, code, message)) => detail(status, code, &message),
+        None => internal_error(),
     }
 }
 

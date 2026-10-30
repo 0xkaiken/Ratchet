@@ -6,6 +6,7 @@ pub mod agents;
 mod ask;
 mod discuss;
 mod messages;
+pub mod native;
 pub mod operations;
 mod provenance;
 mod room_exchange;

@@ -40,8 +40,10 @@ with a replayable event WebSocket, and with `RELAY_SERVER_URL` set the CLI
 sends `status`, `task-create`, `message-send`, `approve`, `room graph` and
 `discuss` to a running server. R8 is under way: `relay serve --sidecar`
 (token on stdin, one JSON ready line, exit and harness tree-kill on stdin
-EOF) is the process the Electron desktop app will drive; the endpoint
-additions and the app itself come next.
+EOF) is the process the Electron desktop app will drive, and the server
+carries the rest of the operations (history, inspect, why, discussions,
+every Room command, and `202` background operations for `ask`, `build`,
+`continue`, `discuss`, Room asks and decisions). The app itself is next.
 
 | Slice | Scope |
 | --- | --- |
@@ -53,7 +55,7 @@ additions and the app itself come next.
 | R5 ✅ | Protocol definitions and runner, stage policy, discussion view; `discuss`, `inspect-discussion` |
 | R6 ✅ | Rooms: lifecycle, seats, feed, participant context, decisions, freeze, Room-bound builds, graph; `relay room *`, `message-send --room` |
 | R7 ✅ | Decision provenance, `relay why`; `relay serve` REST + event WebSocket; CLI server mode |
-| R8 | Sidecar mode ✅, endpoint additions, Relay Desktop (Electron + React) |
+| R8 | Sidecar mode ✅, endpoint additions ✅, Relay Desktop (Electron + React) |
 | R9 | Cut-over, first signed release |
 
 ## Development

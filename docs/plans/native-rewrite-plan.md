@@ -277,9 +277,15 @@ relay serve --sidecar --workspace <path>
   so it doesn't show up in process listings).
 * Prints exactly one JSON line to stdout when ready:
   `{"event":"ready","port":<u16>,"schema_version":9,"version":"<semver>"}`.
+* `--workspace` is required with `--sidecar`; `--host`, `--port` and
+  `RELAY_SERVER_TOKEN` don't apply. Refusals (empty token, uninitialized
+  workspace, invalid configuration) print `ERROR <message>` on stdout
+  instead of the ready line and exit 1, like `relay serve`.
 * Exits when stdin reaches EOF, i.e. the parent died. This is the orphan
   guard on every platform: on exit the sidecar tears down its running
-  harness children through the normal process-runtime ladder. On Windows
+  harness children through the normal process-runtime ladder. Operations
+  in flight record nothing further, so the ledger looks exactly as after
+  a crash (`relay continue --settle-interrupted` applies). On Windows
   every harness child is already in a kill-on-close Job Object owned by the
   sidecar, so even a hard sidecar kill takes the harness trees with it.
 * One sidecar per open workspace; the desktop app may open several
@@ -332,8 +338,9 @@ relay serve --sidecar --workspace <path>
 * Data: TanStack Query for request/response operations, plus an event-store
   hook fed by `window.relay.onEvent`, which keeps `last_sequence` and resumes
   after sidecar restarts (gaps are valid, as today).
-* Routing: TanStack Router (file-based) or React Router — chosen in R8.0.
-* Styling/components: decided in the desktop design pass (R8.0), not here.
+* Routing: TanStack Router (file-based).
+* Styling/components: Tailwind CSS + shadcn/ui (Radix primitives, copied
+  into the repo). The visual design is the R8.3 design pass.
 * Screens (v1 desktop scope = parity with the CLI, nothing more):
   workspace picker/init, Rooms list + Room feed + seats, discussion view,
   build/task timeline (stages, attempts, verification, review findings,
@@ -396,6 +403,11 @@ on this suite.
   `relay-cli`) and runs the `relay-e2e` tests with `RELAY_BIN`,
   `RELAY_TARGET` and `RELAY_ORACLE_OUT` set. `cargo xtask parity` then diffs
   `e2e/out/rust` against `e2e/out/reference`.
+* Native-only oracles (from R8): behavior the reference doesn't have
+  (sidecar mode, the R8 endpoints) is pinned by tests started with
+  `Oracle::native`. They are skipped on the reference target, and their
+  artifacts carry `"native_only": true`, so `cargo xtask parity` counts
+  them but compares nothing.
 * Slice gate: each test declares the slice at which Rust must pass it
   (`Oracle::start(name, Slice::R1)`). `relay_e2e::RUST_COMPLETED` names the
   last completed slice; each slice's PR bumps it. Tests of later slices
@@ -484,7 +496,7 @@ don't collide with the §27 `P` phases.
 | **R5** ✅ | Protocol definitions with their frozen v1 encodings (definition, participant configuration, stage and request identities), strict protocol YAML and the bundled debate, stage admission in the bus and delivery (schedule, edges, stage budgets), the durable protocol runner, outcome observations with deduplication and escalation, the provider-free discussion view, Room creation and the open-Room fence. Commands: `discuss` (incl. `--resume` and `--json` usage envelopes), `inspect-discussion`; `status` gains the current Room and recent discussions. Room commands, Room asks and the P7.4 session-resume fallback stay with R6. | 5 discussion oracles and 2 cross-implementation handoffs green on Rust, parity empty across all 47, pinned digests re-derived by the tests |
 | **R6** ✅ | Rooms, in six stacked steps. R6.1 lifecycle, seats and the canonical feed (`create/list/resume/close/bind`). R6.2 `room ask` with the P7.4 participant context and the session-resume fallback (`RUN_SESSION_RESUME_REJECTED`, `MESSAGE_DELIVERY_FALLBACK`). R6.3 `room decide` and canonical Room decisions, with shared decision-citation checks. R6.4 `room freeze`, Room-bound builds (freeze chain edges, Room findings, seat-routed signals, `room_closed` escalations, `ROOM_PLAN_REVISED`) and the plan-chain resolver. R6.5 `room graph`. R6.6 `message-send --room`. | 9 Room oracles and 1 cross-implementation test green on Rust, parity empty across all 56 |
 | **R7** ✅ | In three steps. R7.1 decision provenance and `relay why` (text and `relay.decision.provenance.v1` JSON, read-only ledger, gaps for missing historical links). R7.2 `relay serve` with the current P9 endpoints, FastAPI-exact refusal and validation bodies, and the replayable event WebSocket. R7.3 CLI server mode (`RELAY_SERVER_URL`: `status`, `task-create`, `message-send`, `approve`, `room graph`, `discuss`). | 10 new oracles green on Rust; full P0–P9 suite parity empty across all 66 |
-| **R8** | Server endpoint additions + sidecar mode; `apps/desktop` (R8.0 design pass → R8.1 shell/sidecar/IPC → R8.2 screens); desktop E2E with Playwright-for-Electron against fakes | desktop E2E green on Win/macOS/Linux; signed installers built in CI |
+| **R8** | In six steps, Rust first. R8.1 sidecar mode (`relay serve --sidecar`). R8.2 the endpoint additions (§5) and `202` operations. R8.3 the desktop design pass. R8.4 `apps/desktop` shell: SidecarManager, RelayClient, IPC + `zod`, security baseline. R8.5 screens. R8.6 packaging and signed installers in CI. Behavior the reference doesn't have is pinned by native-only oracles (§8). Desktop E2E with Playwright-for-Electron against fakes | desktop E2E green on Win/macOS/Linux; signed installers built in CI |
 | **R9** | Cut-over: release pipeline (cargo-dist + electron-builder) live, README/Quick start final, `v0.2.0` published from this repo; `utkuvibing/relay` gets a final README pointer and is archived; repo naming decided (§12) | first public signed release |
 
 After R9, the §27 roadmap continues on the Rust codebase (P10 MCP via the
@@ -518,7 +530,7 @@ as another `relay-ops` client).
 | Windows process-tree edge cases | port the Job Object code 1:1; grandchild-kill oracle test on `windows-latest` |
 | Sidecar orphaning | stdin-EOF exit + Job Object on Windows; test kills Electron main with SIGKILL/TerminateProcess and asserts that no `relay`/fake-harness process is left |
 | Electron attack surface | security baseline in §6 is enforced by a test that inspects `webPreferences`, and by the Electronegativity scanner in CI |
-| Installer trust (SmartScreen/Gatekeeper) | signing certificates provisioned before R8.1; unsigned builds are never published |
+| Installer trust (SmartScreen/Gatekeeper) | signing certificates provisioned before R8.6; unsigned builds are never published |
 | Two implementations to maintain until R9 | shortest-path slice order; the reference repo is feature-frozen from R0 |
 | Reference pin drifts from the reference repo's `main` | the pin moves only with a PR here that also passes parity; this project never changes the reference repo |
 
@@ -549,8 +561,9 @@ a decision: fix the reference (oracle test first), or accept it here.
 Recorded here and resolved in the slice that needs them:
 
 
-* R8.0: router, component/styling system, desktop visual design.
-* R8.1: Windows signing provider (EV cert vs Azure Trusted Signing).
+* R8.3: desktop visual design. (Router and styling were settled when R8
+  started: TanStack Router, Tailwind + shadcn/ui; §6.)
+* R8.6: Windows signing provider (EV cert vs Azure Trusted Signing).
 * R9: repository naming. Either keep `relay-rewrite` or rename it to
   `relay` after renaming the old repo (e.g. `relay-python`) and archiving
   it; GitHub redirects the old URLs.

@@ -20,8 +20,9 @@ pub mod scripts;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -41,12 +42,13 @@ pub enum Slice {
     R6(u8),
     /// Provenance and the server land in steps (`R7(1)`…), like Rooms.
     R7(u8),
-    R8,
+    /// The sidecar, the endpoint additions and the desktop app (`R8(1)`…).
+    R8(u8),
 }
 
 /// The last slice the Rust build has completed. Bumped by each slice's PR;
 /// oracle tests of later slices are skipped on the Rust target.
-pub const RUST_COMPLETED: Option<Slice> = Some(Slice::R7(3));
+pub const RUST_COMPLETED: Option<Slice> = Some(Slice::R8(1));
 
 /// How a step's stdout/stderr is compared.
 #[derive(Debug, Clone, Copy)]
@@ -71,6 +73,8 @@ pub struct Step {
 pub struct Server {
     child: Child,
     pub port: u16,
+    /// A sidecar's stdin, held open: closing it is the parent dying.
+    stdin: Option<ChildStdin>,
 }
 
 impl Drop for Server {
@@ -106,6 +110,8 @@ pub struct Oracle {
     extra: BTreeMap<String, Value>,
     captured_files: Vec<String>,
     normalizer: Normalizer,
+    /// Started by [`Oracle::native`]: no reference counterpart.
+    native_only: bool,
 }
 
 impl Oracle {
@@ -160,11 +166,25 @@ impl Oracle {
             extra: BTreeMap::new(),
             captured_files: Vec::new(),
             normalizer,
+            native_only: false,
             workspace,
             home,
             root,
         };
         oracle.env = oracle.base_env();
+        Some(oracle)
+    }
+
+    /// Start a native-only test: behavior the reference doesn't have (R8
+    /// sidecar mode and endpoint additions). Skipped on the reference
+    /// target; its artifact is marked `native_only` and parity skips it.
+    pub fn native(name: &str, slice: Slice) -> Option<Oracle> {
+        if std::env::var("RELAY_TARGET").as_deref() != Ok("rust") {
+            println!("oracle {name}: native-only test, runs on the rust target only");
+            return None;
+        }
+        let mut oracle = Self::start(name, slice)?;
+        oracle.native_only = true;
         Some(oracle)
     }
 
@@ -272,14 +292,43 @@ impl Oracle {
         self.run_bin(&bin, args, mode)
     }
 
+    /// Run `relay <args>` with `stdin` as its whole standard input.
+    pub fn relay_stdin(&mut self, args: &[&str], stdin: &str) -> Step {
+        let bin = self.relay_bin.clone();
+        self.run_bin_with(&bin, args, OutputMode::Text, Some(stdin))
+    }
+
     fn run_bin(&mut self, bin: &Path, args: &[&str], mode: OutputMode) -> Step {
-        let output = Command::new(bin)
+        self.run_bin_with(bin, args, mode, None)
+    }
+
+    fn run_bin_with(
+        &mut self,
+        bin: &Path,
+        args: &[&str],
+        mode: OutputMode,
+        stdin: Option<&str>,
+    ) -> Step {
+        let mut child = Command::new(bin)
             .args(args)
             .current_dir(&self.workspace)
             .env_clear()
             .envs(&self.env)
-            .stdin(Stdio::null())
-            .output()
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|err| panic!("cannot run {}: {err}", bin.display()));
+        if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
+            // A child that refuses before reading everything is fine.
+            let _ = pipe.write_all(data.as_bytes());
+        }
+        let output = child
+            .wait_with_output()
             .unwrap_or_else(|err| panic!("cannot run {}: {err}", bin.display()));
         let step = Step {
             exit_code: output.status.code().unwrap_or(-1),
@@ -351,7 +400,77 @@ impl Oracle {
             assert!(Instant::now() < deadline, "relay serve never listened");
             std::thread::sleep(Duration::from_millis(50));
         }
-        Server { child, port }
+        Server {
+            child,
+            port,
+            stdin: None,
+        }
+    }
+
+    /// Start `relay serve --sidecar --workspace <workspace>`, write `token`
+    /// as the first line of its stdin (kept open), and wait for the ready
+    /// line, which is recorded as a step and returned parsed. The port
+    /// becomes the `<server-port>` placeholder.
+    pub fn sidecar(&mut self, token: &str) -> (Server, Value) {
+        let workspace = self.workspace.to_string_lossy().into_owned();
+        let args = ["serve", "--sidecar", "--workspace", workspace.as_str()];
+        let mut child = Command::new(&self.relay_bin)
+            .args(args)
+            .current_dir(&self.root)
+            .env_clear()
+            .envs(&self.env)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start relay serve --sidecar");
+        let mut stdin = child.stdin.take().expect("sidecar stdin");
+        writeln!(stdin, "{token}").expect("write sidecar token");
+        stdin.flush().expect("flush sidecar token");
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().expect("sidecar stdout"))
+            .read_line(&mut line)
+            .expect("read sidecar ready line");
+        let ready: Value = serde_json::from_str(line.trim_end())
+            .unwrap_or_else(|err| panic!("sidecar ready line {line:?}: {err}"));
+        let port = ready["port"]
+            .as_u64()
+            .and_then(|p| u16::try_from(p).ok())
+            .unwrap_or_else(|| panic!("sidecar ready line without a port: {ready}"));
+        self.placeholder(&port.to_string(), "<server-port>");
+        self.steps.push(json!({
+            "argv": args,
+            "exit_code": Value::Null,
+            "mode": format!("{:?}", OutputMode::Exact),
+            "stdout": line,
+            "stderr": "",
+        }));
+        let server = Server {
+            child,
+            port,
+            stdin: Some(stdin),
+        };
+        (server, ready)
+    }
+
+    /// Close a sidecar's stdin, as when its parent dies, and wait up to
+    /// `within` for it to exit. Recorded as a step; `None` if it is still
+    /// running.
+    pub fn close_sidecar(&mut self, server: &mut Server, within: Duration) -> Option<i32> {
+        drop(server.stdin.take());
+        let deadline = Instant::now() + within;
+        let code = loop {
+            if let Some(status) = server.child.try_wait().expect("poll sidecar") {
+                break Some(status.code().unwrap_or(-1));
+            }
+            if Instant::now() >= deadline {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        self.steps
+            .push(json!({"sidecar_stdin_closed": {"exit_code": code}}));
+        code
     }
 
     /// Send one HTTP request to `server` and record it as a step; `token`
@@ -497,7 +616,7 @@ impl Oracle {
             .collect();
         listing.sort();
 
-        let artifact = json!({
+        let mut artifact = json!({
             "test": self.name,
             "target": self.target,
             "steps": steps,
@@ -506,6 +625,9 @@ impl Oracle {
             "ledger": ledger,
             "observed": extra,
         });
+        if self.native_only {
+            artifact["native_only"] = Value::Bool(true);
+        }
 
         if let Some(out) = std::env::var_os("RELAY_ORACLE_OUT") {
             let out = PathBuf::from(out);
@@ -578,6 +700,34 @@ impl Oracle {
 }
 
 /// Absolute, symlink-free path without the Windows verbatim prefix.
+/// Whether process `pid` is gone within `within` (tree-kill probes).
+pub fn wait_until_dead(pid: u32, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    while Instant::now() < deadline {
+        if !process_alive(pid) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    !process_alive(pid)
+}
+
+fn process_alive(pid: u32) -> bool {
+    if cfg!(windows) {
+        let output = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .output()
+            .expect("run tasklist");
+        String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\""))
+    } else {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+}
+
 pub fn canonical(path: &Path) -> PathBuf {
     let canonical = std::fs::canonicalize(path).expect("canonicalize path");
     let text = canonical.to_string_lossy();

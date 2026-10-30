@@ -1,10 +1,11 @@
 //! Loopback REST + WebSocket server over `relay-ops` (reference
 //! `relay/server/app.py`, SPEC §27 P9): one initialized workspace behind a
 //! bearer token, the P9 endpoints under `/v1`, and a replayable event
-//! stream. Desktop sidecar mode arrives in R8.
+//! stream. [`sidecar`] serves the same app to the desktop shell.
 
 mod pyjson;
 mod request;
+pub mod sidecar;
 
 use std::net::IpAddr;
 use std::path::PathBuf;

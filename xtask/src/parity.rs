@@ -1,5 +1,7 @@
 //! Parity gate: every artifact the Rust target produced must equal the
 //! reference artifact of the same test, apart from the `target` field.
+//! Native-only artifacts (behavior the reference doesn't have) are counted
+//! but not compared.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -14,7 +16,12 @@ pub fn run() -> Result<()> {
     let reference = read_dir(&out.join("reference"))?;
 
     let mut failures = Vec::new();
+    let mut native_only = 0;
     for (name, rust_artifact) in &rust {
+        if rust_artifact.get("native_only") == Some(&Value::Bool(true)) {
+            native_only += 1;
+            continue;
+        }
         match reference.get(name) {
             None => failures.push(format!("{name}: no reference artifact")),
             Some(reference_artifact) if reference_artifact != rust_artifact => {
@@ -25,8 +32,8 @@ pub fn run() -> Result<()> {
     }
 
     println!(
-        "parity: {} rust artifacts compared, {} differ",
-        rust.len(),
+        "parity: {} rust artifacts compared, {} differ ({native_only} native-only not compared)",
+        rust.len() - native_only,
         failures.len()
     );
     if failures.is_empty() {

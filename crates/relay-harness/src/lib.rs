@@ -13,6 +13,7 @@
 pub mod adapters;
 pub mod discovery;
 pub mod env_policy;
+pub mod mcp;
 pub mod process;
 pub mod py;
 pub mod runtime;

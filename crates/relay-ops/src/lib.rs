@@ -5,7 +5,9 @@
 pub mod agents;
 mod ask;
 mod discuss;
+mod mcp;
 mod messages;
+mod models;
 pub mod native;
 pub mod operations;
 mod provenance;

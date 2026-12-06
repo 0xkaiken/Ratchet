@@ -1,46 +1,80 @@
 // The human identity every deliberate action records as `human:<name>`
-// (design §6): prefilled only from an identity the user saved in
-// Settings, always visible and editable, validated like the CLI.
+// (design §6): typed once, then remembered on this computer. It is always
+// visible and editable where it is recorded, and validated like the CLI.
 
-import { useEffect, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 
-import { identity as identitySchema } from '../../../shared/ipc'
-import { Field, Input } from '@/components/ui/field'
+import { type Settings, identity as identitySchema } from '../../../shared/ipc'
+import { Field } from '@/components/ui/field'
 import { useSettings } from '@/lib/queries'
+import { relay, unwrap } from '@/lib/relay'
+import { cn } from '@/lib/utils'
 
-export function useIdentity(): [string, (value: string) => void, string | null] {
+/**
+ * The name for one action: the saved one until the field is edited.
+ * `remember` keeps the name just used as the saved one, when none is saved
+ * yet; call it once the action it was recorded with has gone through.
+ */
+export function useIdentity(): [string, (value: string) => void, string | null, () => void] {
   const settings = useSettings()
-  const [value, setValue] = useState('')
+  const queries = useQueryClient()
+  const [edited, setEdited] = useState<string | null>(null)
   const saved = settings.data?.identity ?? null
-  useEffect(() => {
-    if (saved) setValue((current) => current || saved)
-  }, [saved])
+  const value = edited ?? saved ?? ''
   const parsed = identitySchema.safeParse(value)
   const error = value === '' ? null : parsed.success ? null : (parsed.error.issues[0]?.message ?? 'invalid')
-  return [value, setValue, error]
+  const remember = (): void => {
+    if (saved !== null || !settings.data || !parsed.success) return
+    void unwrap<Settings>(relay().setSettings({ identity: value }))
+      .then((next) => queries.setQueryData(['settings'], next))
+      .catch(() => undefined)
+  }
+  return [value, setEdited, error, remember]
 }
 
 export function IdentityField({
   value,
   onChange,
   error,
+  inline = false,
 }: {
   value: string
   onChange: (value: string) => void
   error: string | null
+  /** One line, for a composer: the `human:` prefix sits inside the field. */
+  inline?: boolean
 }) {
-  return (
-    <Field
-      label="Recorded as"
-      hint={error ?? (value ? `human:${value}` : 'A bare name, recorded as human:<name>.')}
+  const input = (
+    <span
+      className={cn(
+        'flex h-8 items-center rounded-md border border-border-strong bg-surface transition-colors focus-within:border-accent focus-within:outline-2 focus-within:outline-accent/30 hover:border-faint',
+        error && 'border-failed',
+      )}
     >
-      <Input
+      <span className="pl-2.5 font-mono text-[12px] text-muted">human:</span>
+      <input
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        placeholder="your name"
+        placeholder="your-name"
         aria-invalid={error !== null}
+        aria-label={inline ? 'Recorded as' : undefined}
         name="identity"
+        className="h-full min-w-0 flex-1 bg-transparent pr-2.5 font-mono text-[12px] outline-none placeholder:text-faint"
       />
+    </span>
+  )
+  if (inline) {
+    return (
+      <span className="flex min-w-0 items-center gap-2" title={error ?? 'The name this is recorded under'}>
+        <span className="shrink-0 text-[12px] text-muted">Recorded as</span>
+        <span className="w-44">{input}</span>
+      </span>
+    )
+  }
+  return (
+    <Field label="Recorded as" error={error} hint="Your name, without spaces. It is stored in the ledger with this action.">
+      {input}
     </Field>
   )
 }

@@ -1,17 +1,27 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { useState } from 'react'
+import { ArrowRight, CircleCheckBig, FileText, type LucideIcon, ShieldCheck } from 'lucide-react'
+import { type ReactNode, useState } from 'react'
 import { z } from 'zod'
 
 import { ApproveDialog, ContinueDialog } from '@/components/actions'
-import { Empty, ErrorBox, Id, List, Loading, PageHeader, Section, StateBadge, When } from '@/components/common'
+import { ArtifactBody } from '@/components/artifact'
+import { Empty, ErrorBox, Id, List, Loading, PageHeader, StateBadge, When, inlineLink } from '@/components/common'
 import { StateRail } from '@/components/state-rail'
 import { Button } from '@/components/ui/button'
+import { humanize, stateLabel } from '@/lib/labels'
 import { useTask } from '@/lib/queries'
-import { ArtifactBody } from '@/components/artifact'
 import type { Artifact, TaskLedger } from '@/lib/types'
-import { cn } from '@/lib/utils'
+import { cn, shortId } from '@/lib/utils'
 
 const TABS = ['timeline', 'artifacts', 'evidence', 'approvals'] as const
+type Tab = (typeof TABS)[number]
+
+const TAB_LABEL: Record<Tab, string> = {
+  timeline: 'Timeline',
+  artifacts: 'Artifacts',
+  evidence: 'Evidence',
+  approvals: 'Approval record',
+}
 
 export const Route = createFileRoute('/w/$ws/tasks/$task')({
   validateSearch: z.object({ tab: z.enum(TABS).optional() }),
@@ -25,18 +35,29 @@ function TaskScreen() {
   const [dialog, setDialog] = useState<'continue' | 'approve' | null>(null)
   if (ledger.isPending) return <Loading />
   if (ledger.isError) return <ErrorBox error={ledger.error} />
-  const { task, edges, transitions } = ledger.data
+  const { task, transitions, artifacts, evidence, approvals } = ledger.data
   const done = task.state === 'done'
+  const counts: Record<Tab, number> = {
+    timeline: transitions.length + evidence.length + artifacts.length,
+    artifacts: artifacts.length,
+    evidence: evidence.length,
+    approvals: approvals.length,
+  }
   return (
-    <div className="flex max-w-6xl flex-col gap-5">
+    <div className="flex max-w-6xl flex-col gap-6">
       <PageHeader
+        crumbs={[{ label: 'Tasks', to: '/w/$ws/tasks', params: { ws } }]}
         title={task.title}
         meta={
           <>
-            task <Id id={task.id} /> <StateBadge state={task.state} />
+            <StateBadge state={task.state} />
+            <Id id={task.id} />
+            <span className="text-[12px]">
+              Started <When at={task.created_at} />
+            </span>
             {task.room_id && (
-              <Link to="/w/$ws/rooms/$room" params={{ ws, room: task.room_id }} className="hover:underline">
-                Room-bound
+              <Link to="/w/$ws/rooms/$room" params={{ ws, room: task.room_id }} className={inlineLink}>
+                From a Room plan
               </Link>
             )}
           </>
@@ -44,7 +65,9 @@ function TaskScreen() {
         actions={
           <>
             {!done && task.state !== 'approval_required' && (
-              <Button onClick={() => setDialog('continue')}>Continue</Button>
+              <Button variant="primary" onClick={() => setDialog('continue')}>
+                Continue
+              </Button>
             )}
             {task.state === 'approval_required' && (
               <Button variant="primary" onClick={() => setDialog('approve')}>
@@ -54,47 +77,37 @@ function TaskScreen() {
           </>
         }
       />
-      <StateRail state={task.state} transitions={transitions} />
-      {edges.length > 0 && (
-        <Section title="Next edges">
-          <ul className="flex flex-col gap-1">
-            {edges.map((edge) => (
-              <li key={edge.to} className="flex flex-wrap items-center gap-2">
-                <span className="text-muted">→</span> <StateBadge state={edge.to} tone="neutral" />
-                {edge.missing.length === 0 ? (
-                  <span className="text-done">evidence complete</span>
-                ) : (
-                  edge.missing.map((kind) => (
-                    <span key={kind} className="rounded border border-attention px-1 font-mono text-attention">
-                      missing {kind}
-                    </span>
-                  ))
-                )}
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
-      <nav className="flex gap-1 border-b border-border" aria-label="Task sections">
-        {TABS.map((name) => (
-          <Link
-            key={name}
-            to="/w/$ws/tasks/$task"
-            params={{ ws, task: id }}
-            search={{ tab: name }}
-            className={cn(
-              '-mb-px border-b-2 px-3 py-1.5 capitalize',
-              tab === name ? 'border-accent font-medium' : 'border-transparent text-muted hover:text-foreground',
-            )}
-          >
-            {name}
-          </Link>
-        ))}
-      </nav>
-      {tab === 'timeline' && <Timeline ledger={ledger.data} ws={ws} />}
-      {tab === 'artifacts' && <Artifacts artifacts={ledger.data.artifacts} />}
-      {tab === 'evidence' && <EvidenceList ledger={ledger.data} ws={ws} />}
-      {tab === 'approvals' && <Approvals ledger={ledger.data} />}
+
+      <div className="flex flex-col gap-4 rounded-lg border border-border px-4 py-4">
+        <StateRail state={task.state} transitions={transitions} />
+        <NextStep ws={ws} ledger={ledger.data} />
+      </div>
+
+      <div className="flex flex-col gap-4">
+        <nav className="flex gap-5 border-b border-border" aria-label="Task sections">
+          {TABS.map((name) => (
+            <Link
+              key={name}
+              to="/w/$ws/tasks/$task"
+              params={{ ws, task: id }}
+              search={{ tab: name }}
+              className={cn(
+                '-mb-px flex items-center gap-1.5 border-b-2 pb-2 transition-colors',
+                tab === name
+                  ? 'border-foreground font-medium text-foreground'
+                  : 'border-transparent text-muted hover:text-foreground',
+              )}
+            >
+              {TAB_LABEL[name]}
+              <span className="text-[12px] text-faint tabular-nums">{counts[name]}</span>
+            </Link>
+          ))}
+        </nav>
+        {tab === 'timeline' && <Timeline ledger={ledger.data} ws={ws} />}
+        {tab === 'artifacts' && <Artifacts artifacts={artifacts} />}
+        {tab === 'evidence' && <EvidenceList ledger={ledger.data} ws={ws} />}
+        {tab === 'approvals' && <Approvals ledger={ledger.data} />}
+      </div>
 
       <ContinueDialog ws={ws} taskId={task.id} open={dialog === 'continue'} onClose={() => setDialog(null)} />
       <ApproveDialog ws={ws} task={task} open={dialog === 'approve'} onClose={() => setDialog(null)} />
@@ -102,26 +115,86 @@ function TaskScreen() {
   )
 }
 
+/** What this task is waiting for, in the ledger's own evidence kinds. */
+function NextStep({ ws, ledger }: { ws: string; ledger: TaskLedger }) {
+  const { task, edges } = ledger
+  if (task.state === 'done') {
+    return <p className="text-muted">Approved and done. Nothing is left to do on this task.</p>
+  }
+  if (task.state === 'approval_required') {
+    return (
+      <p>
+        <span className="font-medium">Waiting for your approval.</span>{' '}
+        <span className="text-muted">Verification and review are recorded. </span>
+        <Link to="/w/$ws/tasks/$task" params={{ ws, task: task.id }} search={{ tab: 'artifacts' }} className={inlineLink}>
+          Review the work
+        </Link>
+      </p>
+    )
+  }
+  if (edges.length === 0) return <p className="text-muted">No next step is recorded for this state.</p>
+  return (
+    <ul className="flex flex-col gap-1.5">
+      {edges.map((edge) => (
+        <li key={edge.to} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-muted">Next:</span>
+          <span className="font-medium" title={edge.to}>
+            {stateLabel(edge.to)}
+          </span>
+          {edge.missing.length === 0 ? (
+            <span className="text-done">Ready. Press Continue.</span>
+          ) : (
+            <>
+              <span className="text-muted">needs</span>
+              {edge.missing.map((kind) => (
+                <span
+                  key={kind}
+                  title={kind}
+                  className="rounded-full bg-attention/14 px-2 py-0.5 text-[12px] font-medium text-attention"
+                >
+                  {humanize(kind)}
+                </span>
+              ))}
+            </>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+interface TimelineRow {
+  at: string
+  key: string
+  icon: LucideIcon
+  tone: string
+  node: ReactNode
+}
+
 /** Transitions, evidence and artifacts interleaved by time. */
 function Timeline({ ledger, ws }: { ledger: TaskLedger; ws: string }) {
-  const rows = [
+  const rows: TimelineRow[] = [
     ...ledger.transitions.map((t) => ({
       at: t.at,
-      key: `t${t.sequence}`,
+      key: `t${t.sequence}:${t.to}`,
+      icon: t.to === 'done' ? CircleCheckBig : ArrowRight,
+      tone: 'bg-progress/12 text-progress',
       node: (
-        <>
-          <span className="w-28 text-muted">transition</span>
-          <StateBadge state={t.from} tone="neutral" /> → <StateBadge state={t.to} />
-        </>
+        <span title={`${t.from} to ${t.to}`}>
+          Moved to <span className="font-medium">{stateLabel(t.to)}</span>
+        </span>
       ),
     })),
     ...ledger.evidence.map((e) => ({
       at: e.created_at,
       key: e.id,
+      icon: ShieldCheck,
+      tone: 'bg-done/12 text-done',
       node: (
         <>
-          <span className="w-28 text-muted">evidence</span>
-          <span className="font-mono">{e.kind}</span>
+          <span title={e.kind}>
+            Evidence: <span className="font-medium">{humanize(e.kind)}</span>
+          </span>
           <span className="text-muted">by {e.produced_by}</span>
           {e.run_id && <RunLink ws={ws} id={e.run_id} />}
         </>
@@ -130,10 +203,13 @@ function Timeline({ ledger, ws }: { ledger: TaskLedger; ws: string }) {
     ...ledger.artifacts.map((a) => ({
       at: a.created_at,
       key: a.id,
+      icon: FileText,
+      tone: 'bg-subtle text-muted',
       node: (
         <>
-          <span className="w-28 text-muted">artifact</span>
-          <span className="font-mono">{a.kind}</span>
+          <span title={a.kind}>
+            Artifact: <span className="font-medium">{humanize(a.kind)}</span>
+          </span>
           <Id id={a.id} />
           {a.run_id && <RunLink ws={ws} id={a.run_id} />}
         </>
@@ -142,61 +218,83 @@ function Timeline({ ledger, ws }: { ledger: TaskLedger; ws: string }) {
   ].sort((a, b) => a.at.localeCompare(b.at))
   if (rows.length === 0) return <Empty>Nothing recorded yet.</Empty>
   return (
-    <List>
-      {rows.map((row) => (
-        <li key={row.key} className="flex min-h-9 flex-wrap items-center gap-2 px-3 py-1">
-          {row.node}
-          <span className="ml-auto">
-            <When at={row.at} />
+    <ol className="flex flex-col">
+      {rows.map((row, index) => (
+        <li key={row.key} className="relative flex items-center gap-3 py-1.5">
+          {index < rows.length - 1 && (
+            <span className="absolute top-8 bottom-[-6px] left-3 w-px bg-border" aria-hidden />
+          )}
+          <span className={cn('z-0 flex size-6 shrink-0 items-center justify-center rounded-full', row.tone)}>
+            <row.icon size={13} aria-hidden />
           </span>
+          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5">{row.node}</span>
+          <When at={row.at} />
         </li>
       ))}
-    </List>
+    </ol>
   )
 }
 
 const RunLink = ({ ws, id }: { ws: string; id: string }) => (
-  <Link to="/w/$ws/runs/$run" params={{ ws, run: id }} className="font-mono text-accent hover:underline">
-    run {id.slice(0, 8)}
+  <Link to="/w/$ws/runs/$run" params={{ ws, run: id }} className={cn(inlineLink, 'text-[12px]')} title={id}>
+    Run {shortId(id)}
   </Link>
 )
 
 function Artifacts({ artifacts }: { artifacts: Artifact[] }) {
   const [open, setOpen] = useState<string | null>(artifacts.at(-1)?.id ?? null)
-  if (artifacts.length === 0) return <Empty>No artifacts.</Empty>
+  if (artifacts.length === 0) {
+    return (
+      <Empty icon={FileText} title="No artifacts yet">
+        Plans, diffs, verification reports and reviews appear here as the build produces them.
+      </Empty>
+    )
+  }
   return (
-    <div className="grid grid-cols-[260px_1fr] gap-4">
-      <List>
+    <div className="grid grid-cols-[240px_minmax(0,1fr)] items-start gap-5">
+      <ul className="flex flex-col gap-0.5">
         {artifacts.map((a) => (
           <li key={a.id}>
             <button
               type="button"
               onClick={() => setOpen(a.id)}
-              className={cn('flex w-full items-center gap-2 px-3 py-1.5 text-left', open === a.id && 'bg-background')}
+              aria-current={open === a.id}
+              className={cn(
+                'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-muted transition-colors hover:bg-subtle hover:text-foreground',
+                open === a.id && 'bg-subtle font-medium text-foreground',
+              )}
             >
-              <span className="flex-1 truncate font-mono">{a.kind}</span>
-              <span className="font-mono text-muted">{a.id.slice(0, 8)}</span>
+              <span className="min-w-0 flex-1 truncate" title={a.kind}>
+                {humanize(a.kind)}
+              </span>
+              <span className="font-mono text-[12px] text-faint">{shortId(a.id)}</span>
             </button>
           </li>
         ))}
-      </List>
+      </ul>
       <ArtifactBody artifact={artifacts.find((a) => a.id === open) ?? null} />
     </div>
   )
 }
 
 function EvidenceList({ ledger, ws }: { ledger: TaskLedger; ws: string }) {
-  if (ledger.evidence.length === 0) return <Empty>No evidence recorded.</Empty>
+  if (ledger.evidence.length === 0) {
+    return (
+      <Empty icon={ShieldCheck} title="No evidence yet">
+        Each step records evidence. A task only moves forward once the evidence its next state needs exists.
+      </Empty>
+    )
+  }
   return (
     <List>
       {ledger.evidence.map((e) => (
-        <li key={e.id} className="flex h-9 items-center gap-3 px-3">
-          <span className="font-mono">{e.kind}</span>
+        <li key={e.id} className="flex min-h-11 items-center gap-3 px-3.5 py-2">
+          <span className="font-medium" title={e.kind}>
+            {humanize(e.kind)}
+          </span>
           <span className="text-muted">by {e.produced_by}</span>
           {e.run_id && <RunLink ws={ws} id={e.run_id} />}
-          <span className="ml-auto">
-            <When at={e.created_at} />
-          </span>
+          <When at={e.created_at} className="ml-auto" />
         </li>
       ))}
     </List>
@@ -204,20 +302,26 @@ function EvidenceList({ ledger, ws }: { ledger: TaskLedger; ws: string }) {
 }
 
 function Approvals({ ledger }: { ledger: TaskLedger }) {
-  if (ledger.approvals.length === 0) return <Empty>No approvals recorded.</Empty>
+  if (ledger.approvals.length === 0) {
+    return (
+      <Empty icon={CircleCheckBig} title="No approval recorded">
+        Once someone approves this task, who did it and when shows here.
+      </Empty>
+    )
+  }
   return (
     <List>
       {ledger.approvals.map((a) => (
-        <li key={a.id} className="flex h-9 items-center gap-3 px-3">
-          <span className="font-mono">{a.action}</span>
+        <li key={a.id} className="flex min-h-11 items-center gap-3 px-3.5 py-2">
+          <span className="font-medium" title={a.action}>
+            {humanize(a.action)}
+          </span>
           <StateBadge state={a.status} />
-          <span className="text-muted">
-            requested by {a.requested_by}
+          <span className="min-w-0 truncate text-muted">
+            Requested by {a.requested_by}
             {a.decided_by && `, decided by ${a.decided_by}`}
           </span>
-          <span className="ml-auto">
-            <When at={a.decided_at ?? a.created_at} />
-          </span>
+          <When at={a.decided_at ?? a.created_at} className="ml-auto" />
         </li>
       ))}
     </List>

@@ -13,4 +13,4 @@ model_display: string,
 /**
  * `configured`, `not configured` or `harness-owned auth`.
  */
-auth: string, };
+auth: string, configured_model?: string, };

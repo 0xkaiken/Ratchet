@@ -164,10 +164,12 @@ pub fn room(room: &Room) -> Json {
                 room.members
                     .iter()
                     .map(|m| {
-                        Json::object(vec![
-                            ("agent", Json::str(&m.agent)),
-                            ("role", Json::str(&m.role)),
-                        ])
+                        let mut fields =
+                            vec![("agent", Json::str(&m.agent)), ("role", Json::str(&m.role))];
+                        if let Some(model) = &m.model {
+                            fields.push(("model", Json::str(model)));
+                        }
+                        Json::object(fields)
                     })
                     .collect(),
             ),

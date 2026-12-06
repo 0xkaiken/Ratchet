@@ -1,11 +1,14 @@
-// Packaging (plan §6 Packaging, R8.6). The platform's `relay` binary is
-// staged into resources/bin (scripts/stage-sidecar.mjs) and ships in
+// Packaging (plan §6 Packaging, R8.6, R9). One `relay` binary per arch is
+// staged into resources/bin/<arch> (scripts/stage-sidecar.mjs) and ships in
 // extraResources/bin, where the app resolves it from process.resourcesPath.
+// Windows and Linux build an installer for every arch that is staged;
+// macOS always builds the universal app (the staged binary is universal).
 //
 // Signing comes from the environment, never from this file:
 // * Windows: Azure Trusted Signing when AZURE_TRUSTED_SIGNING_ENDPOINT is
-//   set, else signtool with CSC_LINK / CSC_KEY_PASSWORD (a certificate
-//   file). Both the Electron exe and the bundled relay.exe are signed.
+//   set, else signtool with WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD (a
+//   certificate file; CSC_LINK when only Windows is signed). Both the
+//   Electron exe and the bundled relay.exe are signed.
 // * macOS: Developer ID from CSC_LINK, hardened runtime, notarized with
 //   APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID; the sidecar is
 //   signed as a nested binary.
@@ -23,6 +26,12 @@ const azure = process.env.AZURE_TRUSTED_SIGNING_ENDPOINT
     }
   : {}
 
+const { existsSync } = require('node:fs')
+const { join } = require('node:path')
+
+const staged = ['x64', 'arm64'].filter((arch) => existsSync(join(__dirname, 'resources', 'bin', arch)))
+if (staged.length === 0) throw new Error('no relay binary staged; run `npm run stage`')
+
 /** @type {import('electron-builder').Configuration} */
 module.exports = {
   appId: 'com.utkuvibing.relay',
@@ -30,15 +39,17 @@ module.exports = {
   copyright: 'Copyright © Utku Şahin',
   directories: { output: 'dist', buildResources: 'build' },
   files: ['out/**', 'package.json'],
-  extraResources: [{ from: 'resources/bin', to: 'bin', filter: ['relay', 'relay.exe'] }],
+  extraResources: [{ from: 'resources/bin/${arch}', to: 'bin', filter: ['relay', 'relay.exe'] }],
   asar: true,
   publish: [{ provider: 'github', owner: 'utkuvibing', repo: 'relay-rewrite', releaseType: 'draft' }],
   win: {
-    // x64 only: one staged sidecar per build. Windows arm64 needs a
-    // per-arch staged relay.exe and comes with the R9 release pipeline.
+    // With both archs staged, NSIS builds an installer per arch plus one
+    // for both, all listed in latest.yml (the updater picks the machine's
+    // arch); portable builds one exe per arch plus a combined one, which
+    // the release leaves out.
     target: [
-      { target: 'nsis', arch: ['x64'] },
-      { target: 'portable', arch: ['x64'] },
+      { target: 'nsis', arch: staged },
+      { target: 'portable', arch: staged },
     ],
     signExts: ['.exe'],
     ...azure,
@@ -49,9 +60,13 @@ module.exports = {
     allowToChangeInstallationDirectory: true,
     artifactName: '${productName}-Setup-${version}-${arch}.${ext}',
   },
-  portable: { artifactName: '${productName}-Portable-${version}.${ext}' },
+  portable: { artifactName: '${productName}-Portable-${version}-${arch}.${ext}' },
   mac: {
-    target: [{ target: 'dmg', arch: ['universal'] }],
+    // electron-updater updates a macOS app from the zip, not the dmg.
+    target: [
+      { target: 'dmg', arch: ['universal'] },
+      { target: 'zip', arch: ['universal'] },
+    ],
     category: 'public.app-category.developer-tools',
     hardenedRuntime: true,
     notarize: Boolean(process.env.APPLE_ID && process.env.APPLE_APP_SPECIFIC_PASSWORD && process.env.APPLE_TEAM_ID),
@@ -59,7 +74,10 @@ module.exports = {
     x64ArchFiles: 'Contents/Resources/bin/relay',
   },
   linux: {
-    target: ['AppImage', 'deb'],
+    target: [
+      { target: 'AppImage', arch: staged },
+      { target: 'deb', arch: staged },
+    ],
     category: 'Development',
     executableName: 'relay-desktop',
     maintainer: 'Utku Şahin <utku1551@gmail.com>',

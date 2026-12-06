@@ -15,6 +15,8 @@ export const RELAY_METHODS = [
   'startDiscussion',
   // R8.2 reads (statusReport: after R8, for the Agents screen)
   'statusReport',
+  'agentModels',
+  'agentMcpServers',
   'history',
   'run',
   'task',
@@ -51,6 +53,12 @@ export const APP_METHODS = [
   'sidecarInfo',
   'getSettings',
   'setSettings',
+  // Agent setup: edits to the workspace's relay.yaml
+  'agentSetup',
+  'addAgent',
+  'removeAgent',
+  'setAgentModel',
+  'setRole',
 ] as const
 
 export type AppMethod = (typeof APP_METHODS)[number]

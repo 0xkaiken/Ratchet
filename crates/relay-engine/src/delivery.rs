@@ -121,12 +121,13 @@ impl DeliveryContext {
 
 /// The newest persisted session handle of one Room seat (P7.4): delivery
 /// markers newest first, accepted only when the message was addressed to
-/// this seat and the run is this seat's own.
+/// this seat and the run used the requested model.
 pub fn latest_session_ref(
     conn: &Connection,
     room_id: &str,
     agent_name: &str,
     role: &str,
+    model: Option<&str>,
 ) -> Result<Option<String>, StoreError> {
     let mut markers: Vec<EventLogEntry> = rows::events_of_type(conn, EventType::MessageDelivered)?
         .into_iter()
@@ -164,6 +165,7 @@ pub fn latest_session_ref(
         if let Some(run) = rows::load_run(conn, run_id)?
             && run.agent == agent_name
             && run.role.as_str() == role
+            && run.model.as_deref() == model
             && let Some(reference) = run.external_session_ref.filter(|r| !r.is_empty())
         {
             return Ok(Some(reference));

@@ -146,6 +146,7 @@ fn agent_rows(config: &RelayConfig, env: &dyn Env) -> Vec<AgentRow> {
                 name: name.clone(),
                 backend: agent.backend.as_str().to_owned(),
                 adapter: agent.adapter.clone(),
+                configured_model: agent.model.clone(),
                 model_display,
                 auth: auth.to_owned(),
             }

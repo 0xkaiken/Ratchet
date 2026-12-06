@@ -1,53 +1,81 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
+import { Hammer, ListChecks } from 'lucide-react'
 import { useState } from 'react'
 
-import { Empty, ErrorBox, List, Loading, PageHeader, StateBadge, When } from '@/components/common'
-import { Select } from '@/components/ui/field'
+import { Empty, ErrorBox, List, Loading, PageHeader, StateBadge, When, rowLink } from '@/components/common'
+import { useStart } from '@/components/start'
+import { Button } from '@/components/ui/button'
+import { Segmented } from '@/components/ui/segmented'
 import { useStatus } from '@/lib/queries'
-import { TASK_STATES } from '@/lib/types'
+import type { Task } from '@/lib/types'
+import { shortId } from '@/lib/utils'
 
 export const Route = createFileRoute('/w/$ws/tasks/')({ component: Tasks })
+
+const FILTERS = [
+  { value: 'all', label: 'All' },
+  { value: 'active', label: 'In progress' },
+  { value: 'approval', label: 'Needs approval' },
+  { value: 'done', label: 'Done' },
+] as const
+
+type Filter = (typeof FILTERS)[number]['value']
+
+const matches = (task: Task, filter: Filter): boolean =>
+  filter === 'all' ||
+  (filter === 'done' && task.state === 'done') ||
+  (filter === 'approval' && task.state === 'approval_required') ||
+  (filter === 'active' && task.state !== 'done' && task.state !== 'approval_required')
 
 function Tasks() {
   const { ws } = Route.useParams()
   const status = useStatus(ws)
-  const [state, setState] = useState('')
+  const { start, ready } = useStart()
+  const [filter, setFilter] = useState<Filter>('all')
   if (status.isPending) return <Loading />
   if (status.isError) return <ErrorBox error={status.error} />
-  const tasks = status.data.tasks.filter((t) => !state || t.state === state)
+  const all = status.data.tasks
+  const tasks = all.filter((task) => matches(task, filter))
   return (
-    <div className="flex max-w-5xl flex-col gap-4">
+    <div className="flex max-w-5xl flex-col gap-5">
       <PageHeader
         title="Tasks"
-        meta="The 20 most recent tasks, as `relay status` lists them."
+        meta="Every build is a task. The 20 most recent are listed."
         actions={
-          <Select value={state} onChange={(e) => setState(e.target.value)} aria-label="Filter by state">
-            <option value="">every state</option>
-            {TASK_STATES.map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </Select>
+          <Button variant="primary" disabled={!ready} onClick={() => start('build')}>
+            <Hammer size={14} aria-hidden /> New build
+          </Button>
         }
       />
-      {tasks.length === 0 ? (
-        <Empty>No tasks{state ? ` in ${state}` : ''}.</Empty>
+      {all.length === 0 ? (
+        <Empty icon={ListChecks} title="No tasks yet">
+          A build turns a request into a task that is planned, implemented, verified and reviewed, then waits for
+          your approval.
+        </Empty>
       ) : (
-        <List>
-          {tasks.map((task) => (
-            <li key={task.id}>
-              <Link
-                to="/w/$ws/tasks/$task"
-                params={{ ws, task: task.id }}
-                className="flex h-9 items-center gap-3 px-3 hover:bg-background"
-              >
-                <span className="font-mono text-muted">{task.id.slice(0, 8)}</span>
-                <span className="flex-1 truncate">{task.title}</span>
-                <When at={task.created_at} />
-                <StateBadge state={task.state} />
-              </Link>
-            </li>
-          ))}
-        </List>
+        <>
+          <Segmented label="Filter tasks" value={filter} onChange={setFilter} options={FILTERS} />
+          {tasks.length === 0 ? (
+            <Empty>No tasks match this filter.</Empty>
+          ) : (
+            <List>
+              {tasks.map((task) => (
+                <li key={task.id}>
+                  <Link to="/w/$ws/tasks/$task" params={{ ws, task: task.id }} className={rowLink}>
+                    <span className="min-w-0 flex-1 truncate font-medium">{task.title}</span>
+                    <span className="font-mono text-[12px] text-faint" title={task.id}>
+                      {shortId(task.id)}
+                    </span>
+                    <When at={task.updated_at} className="w-24 text-right" />
+                    <span className="flex w-32 justify-end">
+                      <StateBadge state={task.state} />
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </List>
+          )}
+        </>
       )}
     </div>
   )

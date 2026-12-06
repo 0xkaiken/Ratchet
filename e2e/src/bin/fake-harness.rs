@@ -68,6 +68,21 @@ enum Script {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args
+        .iter()
+        .map(String::as_str)
+        .rev()
+        .take(3)
+        .eq(["--json", "list", "mcp"])
+        && let Some(home) = std::env::var_os("CODEX_HOME")
+    {
+        let file = std::path::PathBuf::from(home).join("relay-test-mcp.json");
+        print!(
+            "{}",
+            std::fs::read_to_string(file).expect("fake MCP registry")
+        );
+        return ExitCode::SUCCESS;
+    }
     match args.as_slice() {
         [flag] if flag == "--version" => {
             println!("fake-harness 1.2.3");

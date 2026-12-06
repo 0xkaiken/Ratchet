@@ -44,7 +44,7 @@ pub fn resolve_settings(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Adapter {
+pub(crate) enum Adapter {
     OpenAi,
     Codex,
     Claude,
@@ -52,7 +52,14 @@ enum Adapter {
 }
 
 impl Adapter {
-    fn backend(self) -> BackendType {
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        REGISTRY
+            .iter()
+            .find(|(registered, _)| *registered == name)
+            .map(|(_, adapter)| *adapter)
+    }
+
+    pub(crate) fn backend(self) -> BackendType {
         match self {
             Adapter::OpenAi => BackendType::Api,
             Adapter::Codex | Adapter::Claude | Adapter::Antigravity => BackendType::Harness,
@@ -117,8 +124,14 @@ pub fn build_agent(
     let settings = settings.clone();
     Ok(match adapter {
         Adapter::OpenAi => Box::new(OpenAiCompatible::new(settings)),
-        Adapter::Codex => Box::new(HarnessAgent::new(CodexCli, settings, options, root)),
-        Adapter::Claude => Box::new(HarnessAgent::new(ClaudeCode, settings, options, root)),
+        Adapter::Codex => Box::new(
+            HarnessAgent::new(CodexCli, settings, options, root)
+                .with_mcp(crate::mcp::selection(*adapter, name)?),
+        ),
+        Adapter::Claude => Box::new(
+            HarnessAgent::new(ClaudeCode, settings, options, root)
+                .with_mcp(crate::mcp::selection(*adapter, name)?),
+        ),
         Adapter::Antigravity => {
             Box::new(HarnessAgent::new(AntigravityCli, settings, options, root))
         }

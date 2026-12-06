@@ -113,7 +113,7 @@ export interface Room {
   id: string
   name: string
   status: 'open' | 'closed'
-  members: { agent: string; role: string }[]
+  members: { agent: string; role: string; model?: string }[]
   active_task_id: string | null
   created_at: string
   closed_at: string | null

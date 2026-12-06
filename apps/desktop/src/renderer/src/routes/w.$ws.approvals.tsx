@@ -1,8 +1,9 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
+import { CircleCheckBig } from 'lucide-react'
 import { useState } from 'react'
 
 import { ApproveDialog } from '@/components/actions'
-import { Empty, ErrorBox, List, Loading, PageHeader, When } from '@/components/common'
+import { Empty, ErrorBox, List, Loading, PageHeader, When, inlineLink } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { useStatus } from '@/lib/queries'
 import type { Task } from '@/lib/types'
@@ -19,23 +20,33 @@ function ApprovalInbox() {
     .filter((t) => t.state === 'approval_required')
     .sort((a, b) => a.updated_at.localeCompare(b.updated_at))
   return (
-    <div className="flex max-w-5xl flex-col gap-4">
-      <PageHeader title="Approvals" meta="Tasks waiting for the human approval that closes them, oldest first." />
+    <div className="flex max-w-5xl flex-col gap-5">
+      <PageHeader
+        title="Approvals"
+        meta="Builds that passed verification and review and now need your sign-off. Oldest first."
+      />
       {waiting.length === 0 ? (
-        <Empty>Nothing is waiting for approval.</Empty>
+        <Empty icon={CircleCheckBig} title="Nothing is waiting for approval.">
+          A build stops here once it is verified and reviewed.
+        </Empty>
       ) : (
         <List>
           {waiting.map((task) => (
-            <li key={task.id} className="flex h-10 items-center gap-3 px-3">
+            <li key={task.id} className="flex min-h-13 items-center gap-4 px-3.5 py-2">
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium">{task.title}</p>
+                <p className="text-[12px] text-muted">
+                  Waiting since <When at={task.updated_at} />
+                </p>
+              </div>
               <Link
                 to="/w/$ws/tasks/$task"
                 params={{ ws, task: task.id }}
                 search={{ tab: 'artifacts' }}
-                className="flex-1 truncate hover:underline"
+                className={inlineLink}
               >
-                {task.title}
+                Review the work
               </Link>
-              <When at={task.updated_at} />
               <Button size="sm" variant="primary" onClick={() => setApproving(task)}>
                 Approve…
               </Button>

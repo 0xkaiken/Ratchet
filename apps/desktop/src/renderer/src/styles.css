@@ -4,45 +4,67 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #fbfbfa;
-  --surface: #ffffff;
-  --border: #e4e4e1;
-  --foreground: #1c1d1f;
-  --muted: #6b6d70;
-  --accent: #3b5bdb;
-  --state-progress: #3b5bdb;
-  --state-done: #2f855a;
-  --state-attention: #b7791f;
-  --state-failed: #c53030;
+  /* Window chrome (title bar, sidebar) and the content panel on top of it. */
+  --background: #f4f4f6;
+  --surface: #fcfcfd;
+  --subtle: #eeeef1;
+  --border: #e3e3e8;
+  --border-strong: #cfcfd7;
+  --foreground: #17171a;
+  --muted: #62626d;
+  --faint: #9a9aa6;
+  /* Primary actions are ink, so color stays reserved for state. */
+  --primary: #17171a;
+  --primary-foreground: #fcfcfd;
+  --accent: #2c5bd8;
+  --state-progress: #2c5bd8;
+  --state-done: #1d7548;
+  --state-attention: #9a5b08;
+  --state-failed: #bd2f29;
+  --shadow-overlay: 0 16px 48px -12px rgb(23 23 26 / 0.22), 0 2px 6px rgb(23 23 26 / 0.06);
 }
 
 .dark {
-  --background: #121314;
-  --surface: #1a1b1d;
-  --border: #2a2c2f;
-  --foreground: #e8e8e6;
-  --muted: #9a9c9f;
-  --accent: #7c94f0;
-  --state-progress: #7c94f0;
-  --state-done: #5fbf8a;
-  --state-attention: #e0b04f;
-  --state-failed: #f07171;
+  --background: #0e0e10;
+  --surface: #151518;
+  --subtle: #1d1d21;
+  --border: #27272d;
+  --border-strong: #36363e;
+  --foreground: #ececef;
+  --muted: #9d9da9;
+  --faint: #6b6b77;
+  --primary: #ececef;
+  --primary-foreground: #0e0e10;
+  --accent: #82a6ff;
+  --state-progress: #82a6ff;
+  --state-done: #5cc68d;
+  --state-attention: #e4b155;
+  --state-failed: #f47a72;
+  --shadow-overlay: 0 16px 48px -12px rgb(0 0 0 / 0.7), 0 2px 6px rgb(0 0 0 / 0.4);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
   --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
   --color-foreground: var(--foreground);
   --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
   --color-accent: var(--accent);
   --color-progress: var(--state-progress);
   --color-done: var(--state-done);
   --color-attention: var(--state-attention);
   --color-failed: var(--state-failed);
-  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
-  --radius-md: 6px;
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
+  /* One radius scale: controls 8, panels and overlays 12, badges pill. */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
 }
 
 html,
@@ -57,7 +79,72 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans);
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.5;
+  font-feature-settings: 'cv11', 'ss01';
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+/* The title bar is the window's drag handle; controls inside it opt out. */
+.app-drag {
+  -webkit-app-region: drag;
+}
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Room for the OS window controls when the title bar overlays the app. */
+.titlebar {
+  padding-left: calc(env(titlebar-area-x, 0px) + 12px);
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px);
+}
+
+/* Thin scrollbars that sit on the surface instead of a system-gray track. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+dialog.overlay {
+  box-shadow: var(--shadow-overlay);
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  /* Entry only: on close the content unmounts at once. */
+  transition:
+    opacity 120ms ease-out,
+    transform 120ms ease-out;
+}
+dialog.overlay::backdrop {
+  background: rgb(10 10 14 / 0.45);
+}
+@starting-style {
+  dialog.overlay[open] {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+
+[popover].menu {
+  box-shadow: var(--shadow-overlay);
+}
+
+@keyframes skeleton {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+.skeleton {
+  border-radius: var(--radius-sm);
+  background: var(--subtle);
+  animation: skeleton 1.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -65,4 +152,111 @@ body {
     transition: none !important;
     animation: none !important;
   }
+}
+
+/* Agent replies rendered as Markdown: the app's type scale, not a document's. */
+.markdown {
+  line-height: 1.6;
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown pre,
+.markdown blockquote,
+.markdown table {
+  margin: 0.5em 0;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+  margin: 1em 0 0.35em;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+.markdown h1 {
+  font-size: 16px;
+}
+.markdown h2 {
+  font-size: 15px;
+}
+.markdown h3,
+.markdown h4 {
+  font-size: 13px;
+}
+.markdown strong {
+  font-weight: 600;
+}
+.markdown ul,
+.markdown ol {
+  padding-left: 1.4em;
+}
+.markdown ul {
+  list-style: disc;
+}
+.markdown ol {
+  list-style: decimal;
+}
+.markdown li {
+  margin: 0.15em 0;
+}
+.markdown li > ul,
+.markdown li > ol {
+  margin: 0.15em 0;
+}
+.markdown li::marker {
+  color: var(--faint);
+}
+.markdown code {
+  border-radius: 4px;
+  background: var(--subtle);
+  padding: 0.1em 0.35em;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.markdown pre {
+  overflow-x: auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--background);
+  padding: 10px 12px;
+  line-height: 1.55;
+}
+.markdown pre code {
+  background: none;
+  padding: 0;
+}
+.markdown blockquote {
+  border-left: 2px solid var(--border-strong);
+  padding-left: 12px;
+  color: var(--muted);
+}
+.markdown hr {
+  margin: 1em 0;
+  border-color: var(--border);
+}
+.markdown table {
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.markdown th,
+.markdown td {
+  border: 1px solid var(--border);
+  padding: 4px 10px;
+  text-align: left;
+}
+.markdown th {
+  background: var(--subtle);
+  font-weight: 600;
+}
+.markdown input[type='checkbox'] {
+  margin-right: 0.4em;
+  accent-color: var(--primary);
 }

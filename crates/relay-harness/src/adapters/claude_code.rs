@@ -34,6 +34,25 @@ const RESUME_REJECTED_SIGNATURES: &[&str] = &[
     "invalid session",
 ];
 
+fn envelope_failure(name: &str, envelope: &serde_json::Map<String, Value>) -> Option<AgentError> {
+    let is_error = envelope.get("is_error").is_some_and(py::truthy);
+    let subtype = envelope.get("subtype").map_or_else(String::new, py::str_of);
+    if !is_error && !subtype.starts_with("error") {
+        return None;
+    }
+    let result = envelope.get("result").map_or_else(String::new, py::str_of);
+    let detail = py::prefix(&redact(&result), 200);
+    let detail = if detail.is_empty() {
+        "no detail"
+    } else {
+        &detail
+    };
+    Some(error(
+        AgentErrorKind::Output,
+        format!("{name}: harness reported failure: {detail}"),
+    ))
+}
+
 /// Windows npm/ps1 shims need an interpreter; everything else execs directly.
 fn launchable_command(command: &str) -> Vec<String> {
     if !cfg!(windows) {
@@ -57,6 +76,19 @@ fn launchable_command(command: &str) -> Vec<String> {
     }
 }
 
+fn grant_controls(kind: ExecutionGrantKind) -> Result<(&'static str, &'static str), AgentError> {
+    match kind {
+        ExecutionGrantKind::ReadOnly => Ok(("default", "Read,Grep,Glob")),
+        ExecutionGrantKind::WorkspaceWrite => {
+            Ok(("acceptEdits", "Read,Grep,Glob,Edit,Write,NotebookEdit"))
+        }
+        ExecutionGrantKind::WorkspaceWriteNetwork => Err(error(
+            AgentErrorKind::UnsupportedCapability,
+            "claude_code: WORKSPACE_WRITE_NETWORK has no safe native translation (vendor guidance requires container isolation) — refusing pre-spawn; provide your own sandboxed invocation via harness.extra_args if you accept full responsibility",
+        )),
+    }
+}
+
 impl HarnessProfile for ClaudeCode {
     fn name(&self) -> &'static str {
         "claude_code"
@@ -71,7 +103,11 @@ impl HarnessProfile for ClaudeCode {
     }
 
     fn extra_conflict_variables(&self) -> &'static [&'static str] {
-        &["CLAUDE_CODE_OAUTH_TOKEN"]
+        &["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"]
+    }
+
+    fn self_allowed_env(&self) -> &'static [&'static str] {
+        &["CLAUDE_CONFIG_DIR"]
     }
 
     fn invocation_argv(
@@ -88,21 +124,7 @@ impl HarnessProfile for ClaudeCode {
     }
 
     fn grant_arguments(&self, kind: ExecutionGrantKind) -> Result<Vec<String>, AgentError> {
-        let (mode, tools) = match kind {
-            ExecutionGrantKind::ReadOnly => ("default", "Read,Grep,Glob"),
-            ExecutionGrantKind::WorkspaceWrite => {
-                ("acceptEdits", "Read,Grep,Glob,Edit,Write,NotebookEdit")
-            }
-            ExecutionGrantKind::WorkspaceWriteNetwork => {
-                return Err(error(
-                    AgentErrorKind::UnsupportedCapability,
-                    format!(
-                        "{}: WORKSPACE_WRITE_NETWORK has no safe native translation (vendor guidance requires container isolation) — refusing pre-spawn; provide your own sandboxed invocation via harness.extra_args if you accept full responsibility",
-                        self.name()
-                    ),
-                ));
-            }
-        };
+        let (mode, tools) = grant_controls(kind)?;
         Ok([
             "--safe-mode",
             "--permission-mode",
@@ -114,6 +136,33 @@ impl HarnessProfile for ClaudeCode {
             "--strict-mcp-config",
             "--mcp-config",
             r#"{"mcpServers":{}}"#,
+        ]
+        .map(str::to_owned)
+        .to_vec())
+    }
+
+    fn grant_arguments_with_mcp(
+        &self,
+        kind: ExecutionGrantKind,
+        config: &Path,
+    ) -> Result<Vec<String>, AgentError> {
+        if kind == ExecutionGrantKind::ReadOnly {
+            return self.grant_arguments(kind);
+        }
+        let (mode, tools) = grant_controls(kind)?;
+        Ok([
+            "--setting-sources",
+            "",
+            "--settings",
+            r#"{"disableAllHooks":true,"disableClaudeAiConnectors":true}"#,
+            "--disable-slash-commands",
+            "--permission-mode",
+            mode,
+            "--tools",
+            tools,
+            "--strict-mcp-config",
+            "--mcp-config",
+            &config.to_string_lossy(),
         ]
         .map(str::to_owned)
         .to_vec())
@@ -142,20 +191,8 @@ impl HarnessProfile for ClaudeCode {
             }
         }
 
-        let is_error = envelope.get("is_error").is_some_and(py::truthy);
-        let subtype = envelope.get("subtype").map_or_else(String::new, py::str_of);
-        if is_error || subtype.starts_with("error") {
-            let result = envelope.get("result").map_or_else(String::new, py::str_of);
-            let detail = redact(&py::prefix(&result, 200));
-            let detail = if detail.is_empty() {
-                "no detail".to_owned()
-            } else {
-                detail
-            };
-            return Err(error(
-                AgentErrorKind::Output,
-                format!("{name}: harness reported failure: {detail}"),
-            ));
+        if let Some(err) = envelope_failure(name, &envelope) {
+            return Err(err);
         }
 
         let Some(Value::String(result)) = envelope
@@ -181,6 +218,14 @@ impl HarnessProfile for ClaudeCode {
             session_ref: uuid_or_none(envelope.get("session_id")),
             tool_observations: Vec::new(),
         })
+    }
+
+    fn reported_failure(&self, stdout: &str) -> Option<AgentError> {
+        let envelope = decode_envelope(self.name(), stdout).ok()?;
+        if envelope.get("type").and_then(Value::as_str) != Some("result") {
+            return None;
+        }
+        envelope_failure(self.name(), &envelope)
     }
 
     fn reports_session_ref(&self) -> bool {

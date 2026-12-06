@@ -26,7 +26,7 @@ export class Workspaces extends EventEmitter<{
 }> {
   private readonly entries = new Map<string, Entry>()
 
-  constructor(private readonly binary: string) {
+  constructor(private readonly binary: string, private readonly mcpSettings: string) {
     super()
   }
 
@@ -41,6 +41,11 @@ export class Workspaces extends EventEmitter<{
       name: entry.name,
       state: entry.sidecar.state,
     }))
+  }
+
+  /** The folder of an open workspace. */
+  path(key: string): string | null {
+    return this.entries.get(key)?.path ?? null
   }
 
   connection(key: string): Connection | null {
@@ -61,7 +66,7 @@ export class Workspaces extends EventEmitter<{
     const key = Workspaces.key(absolute)
     let entry = this.entries.get(key)
     if (!entry) {
-      const sidecar = new SidecarManager({ binary: this.binary, workspace: absolute, key })
+      const sidecar = new SidecarManager({ binary: this.binary, workspace: absolute, key, mcpSettings: this.mcpSettings })
       const bridge = new EventBridge((event) => this.emit('event', key, event))
       sidecar.on('state', (state) => this.emit('state', key, state))
       sidecar.on('ready', (connection) => bridge.connect(connection))

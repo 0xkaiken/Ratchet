@@ -82,6 +82,7 @@ pub(crate) struct SeatRequest<'a> {
     pub target: &'a str,
     pub content: &'a str,
     pub room: Option<&'a str>,
+    pub model: Option<&'a str>,
     pub kind: MessageType,
     pub reply_type: Option<MessageType>,
     /// Appended to both the primary and the fallback context suffix.
@@ -113,14 +114,11 @@ pub(crate) async fn exchange(request: &SeatRequest<'_>) -> Result<RoomExchange, 
         .iter()
         .map(|m| (m.role.clone(), m.agent.clone()))
         .collect();
-    let Some(agent_name) = seats
-        .iter()
-        .find(|(r, _)| *r == role)
-        .map(|(_, a)| a.clone())
-    else {
+    let Some(seat) = room.members.iter().find(|seat| seat.role == role) else {
         return Err(refused(format!("Room '{}' has no @{role} seat", room.name)));
     };
-    if config.agent(&agent_name).is_none() {
+    let agent_name = &seat.agent;
+    if config.agent(agent_name).is_none() {
         return Err(refused(format!(
             "Room seat @{role} references unknown agent '{agent_name}' - add it under agents: in relay.yaml or rebind the seat"
         )));
@@ -130,6 +128,11 @@ pub(crate) async fn exchange(request: &SeatRequest<'_>) -> Result<RoomExchange, 
         config: &config,
         env: request.env,
         root: request.root,
+        model_override: request
+            .model
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .or(seat.model.as_deref()),
     };
     let resolver = RoleResolver::new(
         seats.clone(),
@@ -142,7 +145,7 @@ pub(crate) async fn exchange(request: &SeatRequest<'_>) -> Result<RoomExchange, 
         gate: None,
         stage: None,
     };
-    let prepared = prepare_recipient(&factory, &agent_name).map_err(delivery_error)?;
+    let prepared = prepare_recipient(&factory, agent_name).map_err(delivery_error)?;
     let message = Message {
         recipient_role: Some(role.clone()),
         room_id: Some(room.id.clone()),
@@ -155,7 +158,7 @@ pub(crate) async fn exchange(request: &SeatRequest<'_>) -> Result<RoomExchange, 
             BusError::RoomClosed(text) => refused(format!("Room exchange refused: {text}")),
             other => refused(other.to_string()),
         })?;
-    let mut context = participant_context(&store, &room, &role, &agent_name, &prepared)?;
+    let mut context = participant_context(&store, &room, &role, agent_name, &prepared)?;
     context.prompt_suffix.push_str(request.contract);
     if let Some(fallback) = &mut context.fallback_prompt_suffix {
         fallback.push_str(request.contract);
@@ -193,9 +196,9 @@ pub(crate) async fn exchange(request: &SeatRequest<'_>) -> Result<RoomExchange, 
         ));
     };
     Ok(RoomExchange {
-        room,
         role,
-        agent: agent_name,
+        agent: agent_name.clone(),
+        room,
         request: sent,
         reply,
     })
@@ -226,7 +229,13 @@ fn participant_context(
             .capabilities()
             .contains(&HarnessCapability::SessionResume)
         && agent.persists_session_ref()
-        && let Some(prior) = latest_session_ref(store.conn(), &room.id, agent_name, role)?
+        && let Some(prior) = latest_session_ref(
+            store.conn(),
+            &room.id,
+            agent_name,
+            role,
+            prepared.model.as_deref(),
+        )?
         && agent.resume_arguments(&prior).is_ok()
     {
         resume = Some(prior);
@@ -262,6 +271,7 @@ pub async fn room_ask(
     question: &str,
     by: &str,
     room: Option<&str>,
+    model: Option<&str>,
 ) -> Result<RoomExchange, OpsError> {
     exchange(&SeatRequest {
         root,
@@ -270,6 +280,7 @@ pub async fn room_ask(
         target,
         content: question,
         room,
+        model,
         kind: MessageType::ClarificationRequest,
         reply_type: None,
         contract: "",
@@ -288,6 +299,7 @@ pub async fn room_decide(
     question: &str,
     by: &str,
     room: Option<&str>,
+    model: Option<&str>,
 ) -> Result<(RoomExchange, Option<Decision>), OpsError> {
     let exchange = exchange(&SeatRequest {
         root,
@@ -296,6 +308,7 @@ pub async fn room_decide(
         target,
         content: question,
         room,
+        model,
         kind: MessageType::Proposal,
         reply_type: Some(MessageType::FinalPosition),
         contract: ROOM_DECISION_CONTRACT,

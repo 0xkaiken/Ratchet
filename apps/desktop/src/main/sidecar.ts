@@ -42,6 +42,7 @@ export function parseReadyLine(line: string): Ready | { error: string } {
 export interface SidecarOptions {
   binary: string
   workspace: string
+  mcpSettings?: string
   /** Workspace key, for events and logs. */
   key: string
 }
@@ -109,7 +110,15 @@ export class SidecarManager extends EventEmitter<{ state: [SidecarState]; ready:
     const child = spawn(
       this.options.binary,
       ['serve', '--sidecar', '--workspace', this.options.workspace],
-      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
+      {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+        env: {
+          ...process.env,
+          RELAY_DESKTOP_MCP_SETTINGS: this.options.mcpSettings,
+          RELAY_DESKTOP_MCP_WORKSPACE: this.options.key,
+        },
+      },
     )
     this.child = child
     child.stderr.setEncoding('utf8')

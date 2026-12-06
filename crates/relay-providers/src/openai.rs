@@ -19,6 +19,42 @@ const DEFAULT_MODEL: &str = "gpt-4o-mini";
 const TIMEOUT: Duration = Duration::from_secs(120);
 const NAME: &str = "openai";
 
+/// Read model IDs from the same API that serves chat completions.
+pub async fn list_model_ids(base_url: &str, api_key: &str) -> Result<Vec<String>, &'static str> {
+    const TRANSPORT: &str = "Could not reach the model catalog.";
+    const INVALID: &str = "The provider returned an invalid model catalog.";
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| TRANSPORT)?;
+    let mut response = client
+        .get(format!("{}/models", base_url.trim_end_matches('/')))
+        .bearer_auth(api_key)
+        .send()
+        .await
+        .map_err(|_| TRANSPORT)?;
+    match response.status().as_u16() {
+        200 => {}
+        401 | 403 => return Err("The API key could not access the model catalog."),
+        _ => return Err("The provider did not return a model catalog."),
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| TRANSPORT)? {
+        if body.len() + chunk.len() > 2 * 1024 * 1024 {
+            return Err(INVALID);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let json: Value = serde_json::from_slice(&body).map_err(|_| INVALID)?;
+    Ok(json["data"]
+        .as_array()
+        .ok_or(INVALID)?
+        .iter()
+        .filter_map(|model| model["id"].as_str().map(str::to_owned))
+        .collect())
+}
+
 #[derive(Debug, Clone)]
 pub struct OpenAiCompatible {
     settings: AgentSettings,

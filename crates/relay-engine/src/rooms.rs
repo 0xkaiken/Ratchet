@@ -63,6 +63,7 @@ fn validated_members(
             Ok(RoomMember {
                 agent: agent.clone(),
                 role: role.as_str().to_owned(),
+                model: None,
             })
         })
         .collect()
@@ -291,12 +292,14 @@ pub fn close(store: &mut Store, workspace: &Workspace, room: &Room) -> Result<Ro
     })
 }
 
-/// Create or rebind one role seat; rebinding to the same agent is a no-op.
+/// Create or rebind a seat. An omitted model preserves an existing model
+/// for the same agent, while a blank model clears it.
 pub fn bind(
     store: &mut Store,
     room: &Room,
     role: &str,
     agent: &str,
+    model: Option<&str>,
     known_agents: &[String],
 ) -> Result<Room, RoomError> {
     let Some(role) = AgentRole::parse(role) else {
@@ -311,7 +314,21 @@ pub fn bind(
     store.try_transaction(|conn| {
         let persisted = required_room(conn, &room.id)?;
         let current = persisted.members.iter().find(|m| m.role == role).cloned();
-        if current.as_ref().is_some_and(|m| m.agent == agent) {
+        let model = match model {
+            Some(value) => Some(value.trim())
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned),
+            None => current
+                .as_ref()
+                .filter(|m| m.agent == agent)
+                .and_then(|m| m.model.clone()),
+        };
+        let member = RoomMember {
+            agent: agent.to_owned(),
+            role: role.to_owned(),
+            model,
+        };
+        if current.as_ref() == Some(&member) {
             return Ok(persisted);
         }
         let mut members: Vec<RoomMember> = persisted
@@ -320,10 +337,7 @@ pub fn bind(
             .filter(|m| m.role != role)
             .cloned()
             .collect();
-        members.push(RoomMember {
-            agent: agent.to_owned(),
-            role: role.to_owned(),
-        });
+        members.push(member);
         members.sort_by(|a, b| a.role.cmp(&b.role));
         let rebound = Room {
             members,

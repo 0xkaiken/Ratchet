@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { extname, join, normalize, sep } from 'node:path'
 
-import { BrowserWindow, app, protocol } from 'electron'
+import { BrowserWindow, app, nativeTheme, protocol } from 'electron'
 
 import { EVENT_CHANNEL, SIDECAR_CHANNEL } from '../shared/methods'
 import { registerIpc } from './ipc'
@@ -47,7 +47,10 @@ const MIME: Record<string, string> = {
 /** Serve the built renderer; client-side routes fall back to index.html. */
 async function serveRenderer(request: Request): Promise<Response> {
   const pathname = decodeURIComponent(new URL(request.url).pathname)
-  let file = normalize(join(rendererDir, pathname))
+  // The build references assets relative to the page (`./assets/…`), so
+  // after a reload on a nested route they are asked for under that route.
+  const assets = pathname.lastIndexOf('/assets/')
+  let file = normalize(join(rendererDir, assets > 0 ? pathname.slice(assets) : pathname))
   if (!file.startsWith(rendererDir + sep) || !extname(file) || !existsSync(file)) {
     file = join(rendererDir, 'index.html')
   }
@@ -61,6 +64,24 @@ async function serveRenderer(request: Request): Promise<Response> {
   })
 }
 
+/** The window chrome colors: `--background` and `--foreground` of styles.css. */
+const CHROME = {
+  light: { color: '#f4f4f6', symbolColor: '#17171a' },
+  dark: { color: '#0e0e10', symbolColor: '#ececef' },
+} as const
+const TITLE_BAR_HEIGHT = 40
+/** Windows draws its caption buttons over the app's own title bar. */
+const overlaysTitleBar = process.platform === 'win32'
+const chrome = () => (nativeTheme.shouldUseDarkColors ? CHROME.dark : CHROME.light)
+
+/** Keep the caption buttons and window background in step with the theme. */
+function applyChrome(): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.setBackgroundColor(chrome().color)
+    if (overlaysTitleBar) window.setTitleBarOverlay({ ...chrome(), height: TITLE_BAR_HEIGHT })
+  }
+}
+
 function createWindow(): BrowserWindow {
   // The security baseline (plan §6), spelled out where the window is made
   // so static scanners see it; the E2E suite checks the renderer's view.
@@ -71,7 +92,10 @@ function createWindow(): BrowserWindow {
     minHeight: 640,
     show: false,
     title: 'Relay',
-    backgroundColor: '#121314',
+    backgroundColor: chrome().color,
+    ...(overlaysTitleBar
+      ? { titleBarStyle: 'hidden' as const, titleBarOverlay: { ...chrome(), height: TITLE_BAR_HEIGHT } }
+      : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -99,7 +123,8 @@ function broadcast(channel: string, payload: unknown): void {
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  const workspaces = new Workspaces(relayBinary())
+  const settings = new SettingsStore(app.getPath('userData'))
+  const workspaces = new Workspaces(relayBinary(), settings.file)
   workspaces.on('event', (workspace, event) => broadcast(EVENT_CHANNEL, { workspace, event }))
   workspaces.on('state', (workspace, state) => broadcast(SIDECAR_CHANNEL, { workspace, state }))
 
@@ -122,15 +147,19 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(async () => {
     installGuards(devUrl)
     protocol.handle(APP_SCHEME, serveRenderer)
-    const settings = new SettingsStore(app.getPath('userData'))
+    // The saved theme drives `prefers-color-scheme` and the window chrome.
+    nativeTheme.themeSource = settings.get().theme
+    settings.onChange = (next) => {
+      nativeTheme.themeSource = next.theme
+    }
+    nativeTheme.on('updated', applyChrome)
     registerIpc(workspaces, settings, devUrl)
     createWindow()
     startUpdates()
     const initial = process.env.RELAY_DESKTOP_OPEN
     if (initial) {
       try {
-        await workspaces.open(initial)
-        settings.remember(initial)
+        settings.remember((await workspaces.open(initial)).path)
       } catch (err) {
         console.error(`cannot open ${initial}: ${(err as Error).message}`)
       }

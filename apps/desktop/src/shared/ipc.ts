@@ -10,6 +10,12 @@ import type { AppMethod, RelayMethod } from './methods'
 const workspace = z.string().regex(/^[0-9a-f]{16}$/, 'unknown workspace key')
 const id = z.string().min(1).max(200)
 const text = z.string().min(1).max(200_000)
+const model = z.string().trim().min(1).max(200)
+const modelDefaults = z.record(z.string().min(1).max(200), model)
+export const roomModelDefaults = z.record(workspace, modelDefaults)
+const mcpNames = z.array(z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/)).max(128)
+const mcpAgents = z.record(z.string().min(1).max(200), mcpNames)
+export const mcpServers = z.record(workspace, mcpAgents)
 
 /** A bare human identity (`human:<name>`): no spaces, no colon. */
 export const identity = z
@@ -34,12 +40,21 @@ const role = z.enum([
 
 const messageType = z.string().min(1).max(64)
 
+/** A relay.yaml agent name the app will write: a plain word. */
+const agentName = z
+  .string()
+  .regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/, 'letters, digits, - and _, starting with a letter')
+const harnessAdapter = z.enum(['claude_code', 'codex_cli', 'antigravity_cli'])
+export type HarnessAdapter = z.infer<typeof harnessAdapter>
+
 const onlyWorkspace = z.object({ workspace }).strict()
 const withId = z.object({ workspace, id }).strict()
 
 export const relaySchemas = {
   status: onlyWorkspace,
   statusReport: onlyWorkspace,
+  agentModels: z.object({ workspace, agent: z.string().min(1).max(200) }).strict(),
+  agentMcpServers: z.object({ workspace, agent: z.string().min(1).max(200) }).strict(),
   agents: onlyWorkspace,
   events: z.object({ workspace, lastSequence: z.number().int().min(0) }).strict(),
   createTask: z.object({ workspace, title: text }).strict(),
@@ -70,7 +85,7 @@ export const relaySchemas = {
   createRoom: z.object({ workspace, name: z.string().min(1).max(200) }).strict(),
   resumeRoom: withId,
   closeRoom: withId,
-  bindSeat: z.object({ workspace, id, role, agent: z.string().min(1).max(200) }).strict(),
+  bindSeat: z.object({ workspace, id, role, agent: z.string().min(1).max(200), model: z.union([model, z.literal('')]).optional() }).strict(),
   freezeRoom: z
     .object({
       workspace,
@@ -110,7 +125,7 @@ export const relaySchemas = {
     })
     .strict(),
   startRoomAsk: z
-    .object({ workspace, target: z.string().min(2), prompt: text, by: identity, room: id.optional() })
+    .object({ workspace, target: z.string().min(2), prompt: text, by: identity, room: id.optional(), model: model.optional() })
     .strict(),
   startRoomDecide: z
     .object({
@@ -119,6 +134,7 @@ export const relaySchemas = {
       question: text,
       by: identity,
       room: id.optional(),
+      model: model.optional(),
     })
     .strict(),
   operations: onlyWorkspace,
@@ -147,6 +163,8 @@ type Parsed<M extends RelayMethod> = z.output<(typeof relaySchemas)[M]>
 export const relayRequests: { [M in RelayMethod]: (input: Parsed<M>) => HttpRequest } = {
   status: () => get('/v1/status'),
   statusReport: () => get('/v1/status/report'),
+  agentModels: (i) => get(`/v1/agents/${seg(i.agent)}/models`),
+  agentMcpServers: (i) => get(`/v1/agents/${seg(i.agent)}/mcp-servers`),
   agents: () => get('/v1/agents'),
   events: (i) => get(`/v1/events?last_sequence=${i.lastSequence}`),
   createTask: (i) => post('/v1/tasks', { title: i.title }),
@@ -173,7 +191,7 @@ export const relayRequests: { [M in RelayMethod]: (input: Parsed<M>) => HttpRequ
   createRoom: (i) => post('/v1/rooms', { name: i.name }),
   resumeRoom: (i) => post(`/v1/rooms/${seg(i.id)}/resume`),
   closeRoom: (i) => post(`/v1/rooms/${seg(i.id)}/close`),
-  bindSeat: (i) => post(`/v1/rooms/${seg(i.id)}/seats`, { role: i.role, agent: i.agent }),
+  bindSeat: (i) => post(`/v1/rooms/${seg(i.id)}/seats`, { role: i.role, agent: i.agent, model: i.model }),
   freezeRoom: (i) =>
     post(`/v1/rooms/${seg(i.id)}/freeze`, {
       by: i.by,
@@ -211,6 +229,7 @@ export const relayRequests: { [M in RelayMethod]: (input: Parsed<M>) => HttpRequ
       prompt: i.prompt,
       by: i.by,
       room: i.room ?? null,
+      model: i.model,
     }),
   startRoomDecide: (i) =>
     post('/v1/operations/room-decide', {
@@ -218,6 +237,7 @@ export const relayRequests: { [M in RelayMethod]: (input: Parsed<M>) => HttpRequ
       question: i.question,
       by: i.by,
       room: i.room ?? null,
+      model: i.model,
     }),
   operations: () => get('/v1/operations'),
   operation: (i) => get(`/v1/operations/${seg(i.id)}`),
@@ -245,8 +265,24 @@ export const appSchemas = {
     .object({
       identity: identity.nullable().optional(),
       theme: z.enum(['system', 'light', 'dark']).optional(),
+      roomModels: z.object({ workspace, models: modelDefaults }).strict().optional(),
+      mcpSelection: z.object({ workspace, agent: z.string().min(1).max(200), servers: mcpNames }).strict().optional(),
     })
     .strict(),
+  agentSetup: onlyWorkspace,
+  addAgent: z
+    .object({
+      workspace,
+      name: agentName,
+      adapter: harnessAdapter,
+      grant: z.enum(['read_only', 'workspace_write']).optional(),
+    })
+    .strict(),
+  removeAgent: z.object({ workspace, name: z.string().min(1).max(200) }).strict(),
+  /** `model: null` clears it. */
+  setAgentModel: z.object({ workspace, name: z.string().min(1).max(200), model: model.nullable() }).strict(),
+  /** `agent: null` clears the role's binding. */
+  setRole: z.object({ workspace, role, agent: z.string().min(1).max(200).nullable() }).strict(),
 } satisfies Record<AppMethod, z.ZodType>
 
 export type AppInput<M extends AppMethod> = z.input<(typeof appSchemas)[M]>
@@ -277,6 +313,25 @@ export interface Settings {
   identity: string | null
   theme: 'system' | 'light' | 'dark'
   recent: { path: string; openedAt: string }[]
+  roomModelDefaults: z.infer<typeof roomModelDefaults>
+  mcpServers: z.infer<typeof mcpServers>
+}
+
+/** The Agents screen's view of relay.yaml and of this computer. */
+export interface AgentSetup {
+  agents: { name: string; adapter: string }[]
+  /** Role → agent name, as bound under `roles:`. */
+  roles: Record<string, string>
+  harnesses: {
+    adapter: HarnessAdapter
+    label: string
+    command: string
+    /** Whether its adapter accepts a grant that lets it change files. */
+    canEdit: boolean
+    installed: boolean
+    /** The workspace agents that already use this adapter. */
+    configuredAs: string[]
+  }[]
 }
 
 export interface SidecarStateEvent {

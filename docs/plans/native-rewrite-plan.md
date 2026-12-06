@@ -363,6 +363,10 @@ relay serve --sidecar --workspace <path>
 * Harness authentication stays with the harness (App. B.3): the desktop app
   may *launch* `claude login` / `codex login` in an external terminal but
   never reads or stores their sessions.
+* MCP selections are stored as server names in the desktop profile, keyed by
+  workspace and agent. The sidecar resolves the selected names against the
+  CLI registry for runs with a write grant. Codex uses its directly registered
+  servers. Claude Code receives an explicit per-run configuration.
 
 ### Renderer stack
 
@@ -407,14 +411,27 @@ platforms (a `lipo` universal sidecar on macOS) and uploads the
 installers as artifacts, marked `-unsigned` without signing secrets; it
 never publishes. The updater runs only in builds made with
 `RELAY_SIGNED_BUILD=1`. Not yet: the installer's `PATH` offer (an
-install/uninstall cycle has to be tested on clean machines first),
-Windows/Linux arm64 installers (one staged sidecar per arch), and an app
-icon. All three move to R9.
+install/uninstall cycle has to be tested on clean machines first).
+
+Added in R9: one staged sidecar per arch (`resources/bin/<arch>`, packed
+through `extraResources` `${arch}`), and Windows/Linux build an installer
+for every staged arch (NSIS installers per arch and one for both, all in
+`latest.yml`; a portable exe and an AppImage/`.deb` per arch); the macOS build adds a universal `.zip`
+because `electron-updater` updates a macOS app from the zip, not the dmg;
+the app icon is `apps/desktop/build/icon.png`. Windows certificate signing
+reads `WIN_CSC_LINK` so it can coexist with the macOS `CSC_LINK`.
 
 ## 7. CLI distribution
 
 * `cargo-dist` produces per-target archives, shell/PowerShell installers,
   a Homebrew formula and checksums from the same release tag.
+  As built in R9: `cargo xtask dist-cli` instead of `cargo-dist` (no
+  extra tool, runs on every developer machine, and the workflow keeps
+  pinned action SHAs): one `relay-vX.Y.Z-<target>` `.zip`/`.tar.gz` per
+  target with README, LICENSE and CHANGELOG, a `.sha256` each and one
+  `SHA256SUMS` per release; `cargo xtask smoke-cli` runs the unpacked
+  binary. Install scripts, Homebrew, winget and the musl build come after
+  the first release.
 * Targets: `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`,
   `x86_64-apple-darwin`, `aarch64-apple-darwin`,
   `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`
@@ -545,7 +562,7 @@ don't collide with the §27 `P` phases.
 | **R6** ✅ | Rooms, in six stacked steps. R6.1 lifecycle, seats and the canonical feed (`create/list/resume/close/bind`). R6.2 `room ask` with the P7.4 participant context and the session-resume fallback (`RUN_SESSION_RESUME_REJECTED`, `MESSAGE_DELIVERY_FALLBACK`). R6.3 `room decide` and canonical Room decisions, with shared decision-citation checks. R6.4 `room freeze`, Room-bound builds (freeze chain edges, Room findings, seat-routed signals, `room_closed` escalations, `ROOM_PLAN_REVISED`) and the plan-chain resolver. R6.5 `room graph`. R6.6 `message-send --room`. | 9 Room oracles and 1 cross-implementation test green on Rust, parity empty across all 56 |
 | **R7** ✅ | In three steps. R7.1 decision provenance and `relay why` (text and `relay.decision.provenance.v1` JSON, read-only ledger, gaps for missing historical links). R7.2 `relay serve` with the current P9 endpoints, FastAPI-exact refusal and validation bodies, and the replayable event WebSocket. R7.3 CLI server mode (`RELAY_SERVER_URL`: `status`, `task-create`, `message-send`, `approve`, `room graph`, `discuss`). | 10 new oracles green on Rust; full P0–P9 suite parity empty across all 66 |
 | **R8** ✅ (locally) | In six steps, Rust first. R8.1 sidecar mode (`relay serve --sidecar`). R8.2 the endpoint additions (§5) and `202` operations. R8.3 the desktop design pass. R8.4 `apps/desktop` shell: SidecarManager, RelayClient, IPC + `zod`, security baseline. R8.5 screens. R8.6 packaging and signed installers in CI. Behavior the reference doesn't have is pinned by native-only oracles (§8). Desktop E2E with Playwright-for-Electron against fakes | desktop E2E green on Win/macOS/Linux; signed installers built in CI. Met on Windows locally (oracles, parity, desktop unit + E2E, packaged smoke test, unsigned installers); macOS/Linux and the signed CI build wait for Actions minutes and signing accounts |
-| **R9** | Cut-over: release pipeline (cargo-dist + electron-builder) live, README/Quick start final, `v0.2.0` published from this repo; `utkuvibing/relay` gets a final README pointer and is archived; repo naming decided (§12) | first public signed release |
+| **R9** 🚧 | Cut-over: release pipeline (cargo-dist + electron-builder) live, README/Quick start final, `v0.2.0` published from this repo; `utkuvibing/relay` gets a final README pointer and is archived; repo naming decided (§12) | first public signed release. Done locally: `release.yml`, `cargo xtask release-check/dist-cli/smoke-cli`, per-arch sidecars, app icon, version `0.2.0`, CHANGELOG, LICENSE, README Install/Quick start, `docs/RELEASING.md`. Waiting on the owner: signing secrets, arm64 runners, a dry run, the tag, publishing the draft, repo naming and archiving the reference |
 
 After R9, the §27 roadmap continues on the Rust codebase (P10 MCP via the
 `rmcp` crate as another `relay-ops` transport, P11, P12 TUI via `ratatui`
@@ -568,6 +585,14 @@ as another `relay-ops` client).
   release + update feed.
 * Pinned action SHAs, `persist-credentials: false` and least-privilege
   `permissions:` are kept as today.
+* As built in R9: `release.yml` jobs `gate` (lineage; `cargo xtask
+  release-check`: tag == Cargo.toml == package.json == package-lock.json,
+  no `-dev`, a dated CHANGELOG section that becomes the notes), `ci` (the
+  whole `ci.yml` through `workflow_call`), `cli` (six targets, signed,
+  archived, smoked), `desktop` (installers from those binaries, packaged
+  smoke), `publish` (tag only; refuses `-unsigned` artifacts; a **draft**
+  release the owner publishes). A manual run is a dry run.
+  `docs/RELEASING.md` is the runbook.
 
 ## 11. Risks
 
@@ -594,6 +619,8 @@ a decision: fix the reference (oracle test first), or accept it here.
 | R1 | long `profile.yaml` scalars | PyYAML folds plain/quoted scalars past column 80 | no folding | accepted until a real profile value reaches 80 columns; oracle would catch it |
 | R2 | model output containing rich markup (`[x]`, `[/x]`) in `ask` | rich interprets it: tags vanish, an unmatched closing tag crashes the command | printed verbatim | accepted: reference bug, stays in the reference |
 | R2 | a UTF-8 character split across two 64 KiB reads of harness output | decoded per chunk: two U+FFFD | decoded incrementally: the character | accepted (the native behavior is the correct one; outputs rarely hit it) |
+| R8 desktop | Claude Code exits nonzero with a JSON error result on stdout | reports a generic abnormal exit | reports the sanitized error result, including usage-limit reset details when present | accepted: reference bug, stays in the reference |
+| R8 desktop | a Room seat with its own model (`model` beside `agent` and `role` in `members_json`, set from the desktop app) | has no seat model: reads such a ledger, ignores the field, and drops it when it rewrites the Room | the seat's model overrides the agent's configured one; session resume only reuses a session of the same model | accepted: native-only, written only when a seat model is chosen, so ledgers without one stay identical |
 | R2 | CLI usage errors and `--help` text | typer/click wording | clap wording | accepted: exit code 2 matches; usage text is not a contract |
 | R2 | `ask` panel width on an interactive terminal | the terminal width | `COLUMNS`, else 80 | accepted until a terminal-size dependency is justified; content is unaffected. Non-interactive output matches rich exactly, including its Windows `legacy_windows` column (R4) |
 | R4 | artifact content with rich markup in `history --full` panels | interpreted like `ask` output (R2) | printed verbatim | accepted: same reference bug as R2 |

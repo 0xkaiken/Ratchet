@@ -1,7 +1,10 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
+import type { ReactNode } from 'react'
 
-import { ErrorBox, Id, Loading, PageHeader, Section, StateBadge, Text } from '@/components/common'
+import { type Crumb, ErrorBox, Id, Loading, PageHeader, Section, StateBadge, Text, inlineLink } from '@/components/common'
+import { humanize } from '@/lib/labels'
 import { useWhy } from '@/lib/queries'
+import { shortId } from '@/lib/utils'
 
 export const Route = createFileRoute('/w/$ws/decisions/$id')({ component: WhyScreen })
 
@@ -16,81 +19,97 @@ function WhyScreen() {
   if (why.isError) return <ErrorBox error={why.error} />
   const { decision, exchange, graph, supersession, gaps } = why.data
   const allGaps = [...new Set([...gaps, ...graph.gaps])]
+  const crumbs: Crumb[] = decision.room_id
+    ? [
+        { label: 'Rooms', to: '/w/$ws/rooms', params: { ws } },
+        { label: 'Room', to: '/w/$ws/rooms/$room', params: { ws, room: decision.room_id } },
+      ]
+    : [{ label: 'Decision' }]
   return (
-    <div className="flex max-w-4xl flex-col gap-6">
+    <div className="flex max-w-4xl flex-col gap-8">
       <PageHeader
-        title="Why"
+        crumbs={crumbs}
+        title="Why this decision"
         meta={
           <>
-            decision <Id id={decision.id} /> <StateBadge state={decision.status} />
-            {decision.room_id && (
-              <Link to="/w/$ws/rooms/$room" params={{ ws, room: decision.room_id }} className="hover:underline">
-                its Room
-              </Link>
-            )}
+            <StateBadge state={decision.status} />
+            <Id id={decision.id} />
+            <span className="text-[12px]">Traced from the ledger alone.</span>
           </>
         }
       />
-      <ol className="flex flex-col gap-3 border-l-2 border-border pl-4" data-testid="provenance">
-        <li>
-          <p className="text-muted">Decision</p>
-          <Text className="font-medium">{decision.statement}</Text>
-          {decision.rationale && <Text className="text-muted">{decision.rationale}</Text>}
-          <p className="text-[12px] text-muted">
-            proposed by {decision.proposed_by ?? '—'} · accepted by {decision.accepted_by ?? '—'}
+      <ol className="flex flex-col" data-testid="provenance">
+        <Step label="The decision">
+          <Text className="text-[15px] leading-relaxed font-medium">{decision.statement}</Text>
+          {decision.rationale && <Text className="mt-1 leading-relaxed text-muted">{decision.rationale}</Text>}
+          <p className="mt-1.5 text-[12px] text-muted">
+            Proposed by {decision.proposed_by ?? 'not recorded'}, accepted by {decision.accepted_by ?? 'not recorded'}
           </p>
-        </li>
-        <li>
-          <p className="text-muted">Reply {exchange?.reply_message_id && <Id id={exchange.reply_message_id} />}</p>
+        </Step>
+        <Step label="came from this reply" id={exchange?.reply_message_id}>
           {exchange?.reply_text ? (
-            <Text className="font-mono text-[12px]">{exchange.reply_text}</Text>
+            <Text className="rounded-md bg-subtle px-3.5 py-2.5 font-mono text-[12px] leading-relaxed">
+              {exchange.reply_text}
+            </Text>
           ) : (
-            <Gap name="reply not recorded in this ledger" />
+            <Gap name="The reply is not recorded in this ledger" />
           )}
-        </li>
-        <li>
-          <p className="text-muted">Request {exchange?.proposal_message_id && <Id id={exchange.proposal_message_id} />}</p>
-          {exchange?.proposal_text ? <Text>{exchange.proposal_text}</Text> : <Gap name="request not recorded in this ledger" />}
-        </li>
+        </Step>
+        <Step label="to this request" id={exchange?.proposal_message_id} last={!supersession.predecessor_id && !supersession.successor_id}>
+          {exchange?.proposal_text ? (
+            <Text className="leading-relaxed">{exchange.proposal_text}</Text>
+          ) : (
+            <Gap name="The request is not recorded in this ledger" />
+          )}
+        </Step>
         {(supersession.predecessor_id || supersession.successor_id) && (
-          <li>
-            <p className="text-muted">Supersession</p>
-            {supersession.predecessor_id && (
-              <Link to="/w/$ws/decisions/$id" params={{ ws, id: supersession.predecessor_id }} className="text-accent hover:underline">
-                supersedes {supersession.predecessor_id.slice(0, 8)}
-              </Link>
-            )}{' '}
-            {supersession.successor_id && (
-              <Link to="/w/$ws/decisions/$id" params={{ ws, id: supersession.successor_id }} className="text-accent hover:underline">
-                superseded by {supersession.successor_id.slice(0, 8)}
-              </Link>
-            )}
-          </li>
+          <Step label="Related decisions" last>
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {supersession.predecessor_id && (
+                <Link to="/w/$ws/decisions/$id" params={{ ws, id: supersession.predecessor_id }} className={inlineLink}>
+                  Replaces {shortId(supersession.predecessor_id)}
+                </Link>
+              )}
+              {supersession.successor_id && (
+                <Link to="/w/$ws/decisions/$id" params={{ ws, id: supersession.successor_id }} className={inlineLink}>
+                  Replaced by {shortId(supersession.successor_id)}
+                </Link>
+              )}
+            </div>
+          </Step>
         )}
       </ol>
-      <Section title="Provenance graph">
-        <ul className="flex flex-col gap-1">
-          {Object.entries(graph.nodes).map(([kind, nodes]) =>
-            nodes.length === 0 ? (
-              <li key={kind} className="flex items-center gap-2">
-                <span className="w-24 font-mono text-muted">{kind}</span>
-                <Gap name="none recorded" />
-              </li>
-            ) : (
-              nodes.map((node) => (
-                <li key={node.provenance_ref} className="flex items-center gap-2">
-                  <span className="w-24 font-mono text-muted">{kind}</span>
-                  <span className="font-mono text-[12px]">{node.provenance_ref}</span>
-                  <span className="truncate">{node.summary}</span>
-                </li>
-              ))
-            ),
-          )}
-        </ul>
+      <Section title="What it rests on">
+        <dl className="flex flex-col gap-3">
+          {Object.entries(graph.nodes).map(([kind, nodes]) => (
+            <div key={kind} className="grid grid-cols-[120px_minmax(0,1fr)] gap-x-4">
+              <dt className="text-muted" title={kind}>
+                {humanize(kind)}
+              </dt>
+              <dd className="flex min-w-0 flex-col gap-1">
+                {nodes.length === 0 ? (
+                  <span className="text-faint">None recorded</span>
+                ) : (
+                  nodes.map((node) => (
+                    <span key={node.provenance_ref} className="flex min-w-0 items-baseline gap-2.5">
+                      <span className="min-w-0 truncate">{node.summary}</span>
+                      <span className="shrink-0 font-mono text-[11px] text-faint" title={node.provenance_ref}>
+                        {node.provenance_ref.length > 28 ? `${node.provenance_ref.slice(0, 28)}…` : node.provenance_ref}
+                      </span>
+                    </span>
+                  ))
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
       </Section>
       {allGaps.length > 0 && (
-        <Section title="Not recorded in this ledger">
-          <ul className="flex flex-wrap gap-1">
+        <Section title="Not recorded in this ledger" count={allGaps.length}>
+          <p className="text-muted">
+            Older ledgers did not store every link. These are missing here, so they are named instead of guessed.
+          </p>
+          <ul className="flex flex-wrap gap-1.5">
             {allGaps.map((gap) => (
               <li key={gap}>
                 <Gap name={gap} />
@@ -103,6 +122,35 @@ function WhyScreen() {
   )
 }
 
+/** One link in the chain from a decision back to what caused it. */
+function Step({
+  label,
+  id,
+  last = false,
+  children,
+}: {
+  label: string
+  id?: string | null
+  last?: boolean
+  children: ReactNode
+}) {
+  return (
+    <li className="relative flex gap-4 pb-6 last:pb-0">
+      {!last && <span className="absolute top-5 bottom-0 left-[5px] w-px bg-border-strong" aria-hidden />}
+      <span className="mt-1.5 size-[11px] shrink-0 rounded-full border-2 border-foreground bg-surface" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <p className="mb-1 flex items-center gap-2 text-[12px] text-muted">
+          {label}
+          {id && <Id id={id} />}
+        </p>
+        {children}
+      </div>
+    </li>
+  )
+}
+
 const Gap = ({ name }: { name: string }) => (
-  <span className="rounded border border-dashed border-attention px-1.5 font-mono text-[12px] text-attention">{name}</span>
+  <span className="inline-flex rounded-full border border-dashed border-attention/60 px-2 py-0.5 text-[12px] text-attention">
+    {name}
+  </span>
 )

@@ -146,7 +146,21 @@ fn fields(
 
 // ---------------------------------------------------------------------------
 // Reads
+
+pub(crate) async fn agent_models(State(state): Shared, Path(agent): Path<String>) -> Response {
+    respond(
+        StatusCode::OK,
+        native::agent_models(&state.root, &ProcessEnv, &agent).await,
+    )
+}
 // ---------------------------------------------------------------------------
+
+pub(crate) async fn agent_mcp_servers(State(state): Shared, Path(agent): Path<String>) -> Response {
+    respond(
+        StatusCode::OK,
+        native::agent_mcp_servers(&state.root, &agent).await,
+    )
+}
 
 pub(crate) async fn status_report(State(state): Shared) -> Response {
     let root = state.root.clone();
@@ -274,7 +288,11 @@ pub(crate) async fn bind_seat(
     if selector.is_empty() {
         return no_route();
     }
-    let spec = [("role", Field::Str), ("agent", Field::Str)];
+    let spec = [
+        ("role", Field::Str),
+        ("agent", Field::Str),
+        ("model", Field::OptStr),
+    ];
     let mut values = match fields(&headers, &bytes, &spec) {
         Ok(values) => values,
         Err(err) => return rejection(err),
@@ -283,10 +301,12 @@ pub(crate) async fn bind_seat(
         take(&mut values).unwrap_or_default(),
         take(&mut values).unwrap_or_default(),
     );
+    let model = take(&mut values);
     let root = state.root.clone();
     respond(
         StatusCode::OK,
-        blocking(move || native::bind_seat(&root, &selector, &role, &agent)).await,
+        blocking(move || native::bind_seat(&root, &selector, &role, &agent, model.as_deref()))
+            .await,
     )
 }
 
@@ -451,15 +471,17 @@ fn room_request(
     headers: &HeaderMap,
     bytes: &Bytes,
     text: &'static str,
-) -> Result<[Option<String>; 4], request::Rejection> {
+) -> Result<[Option<String>; 5], request::Rejection> {
     let spec = [
         ("target", Field::Str),
         (text, Field::Str),
         ("by", Field::Str),
         ("room", Field::OptStr),
+        ("model", Field::OptStr),
     ];
     let mut values = fields(headers, bytes, &spec)?;
     Ok([
+        take(&mut values),
         take(&mut values),
         take(&mut values),
         take(&mut values),
@@ -468,7 +490,7 @@ fn room_request(
 }
 
 pub(crate) async fn room_ask(state: Shared, headers: HeaderMap, bytes: Bytes) -> Response {
-    let [target, prompt, by, room] = match room_request(&headers, &bytes, "prompt") {
+    let [target, prompt, by, room, model] = match room_request(&headers, &bytes, "prompt") {
         Ok(values) => values,
         Err(err) => return rejection(err),
     };
@@ -482,13 +504,14 @@ pub(crate) async fn room_ask(state: Shared, headers: HeaderMap, bytes: Bytes) ->
                 prompt.as_deref().unwrap_or_default(),
                 by.as_deref().unwrap_or_default(),
                 room.as_deref(),
+                model.as_deref(),
             )
         })
     })
 }
 
 pub(crate) async fn room_decide(state: Shared, headers: HeaderMap, bytes: Bytes) -> Response {
-    let [target, question, by, room] = match room_request(&headers, &bytes, "question") {
+    let [target, question, by, room, model] = match room_request(&headers, &bytes, "question") {
         Ok(values) => values,
         Err(err) => return rejection(err),
     };
@@ -502,6 +525,7 @@ pub(crate) async fn room_decide(state: Shared, headers: HeaderMap, bytes: Bytes)
                 question.as_deref().unwrap_or_default(),
                 by.as_deref().unwrap_or_default(),
                 room.as_deref(),
+                model.as_deref(),
             )
         })
     })

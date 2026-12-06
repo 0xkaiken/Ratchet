@@ -946,6 +946,7 @@ fn room(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
                 arg(args, "prompt").unwrap_or_default(),
                 arg(args, "by").unwrap_or_default(),
                 arg(args, "room"),
+                None,
             ))?;
             render::room_exchange(&exchange);
         }
@@ -957,6 +958,7 @@ fn room(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
                 arg(args, "question").unwrap_or_default(),
                 arg(args, "by").unwrap_or_default(),
                 arg(args, "room"),
+                None,
             ))?;
             render::room_exchange(&exchange);
             let Some(decision) = decision else {
@@ -1017,6 +1019,7 @@ fn room(args: &clap::ArgMatches) -> Result<ExitCode, OpsError> {
                 &selector(args),
                 arg(args, "role").unwrap_or_default(),
                 arg(args, "agent").unwrap_or_default(),
+                None,
             )?;
             render::room(&state.room, state.current);
         }

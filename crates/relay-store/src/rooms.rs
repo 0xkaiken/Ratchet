@@ -27,11 +27,15 @@ fn members_json(members: &[RoomMember]) -> String {
     let items: Vec<String> = members
         .iter()
         .map(|m| {
-            format!(
-                "{{\"agent\": {}, \"role\": {}}}",
-                dumps_str(&m.agent),
-                dumps_str(&m.role)
-            )
+            let agent = dumps_str(&m.agent);
+            let role = dumps_str(&m.role);
+            match &m.model {
+                Some(model) => format!(
+                    "{{\"agent\": {agent}, \"model\": {}, \"role\": {role}}}",
+                    dumps_str(model)
+                ),
+                None => format!("{{\"agent\": {agent}, \"role\": {role}}}"),
+            }
         })
         .collect();
     format!("[{}]", items.join(", "))
@@ -48,6 +52,11 @@ fn decode_members(text: &str) -> Result<Vec<RoomMember>> {
             (Some(Json::Str(agent)), Some(Json::Str(role))) => Ok(RoomMember {
                 agent: agent.clone(),
                 role: role.clone(),
+                model: match item.get("model") {
+                    Some(Json::Str(model)) => Some(model.clone()),
+                    None | Some(Json::Null) => None,
+                    _ => return Err(bad()),
+                },
             }),
             _ => Err(bad()),
         })

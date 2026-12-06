@@ -1,0 +1,98 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+
+import type { McpServerOption } from '../../../shared/api/McpServerOption'
+import { ErrorBox } from '@/components/common'
+import { Button } from '@/components/ui/button'
+import { Field, Select } from '@/components/ui/field'
+import { useAgents, useSettings } from '@/lib/queries'
+import { relay, unwrap } from '@/lib/relay'
+
+const MCP_ADAPTERS = ['codex_cli', 'codex', 'claude_code']
+
+export function McpSettings({ workspace }: { workspace: string }) {
+  const agents = useAgents(workspace)
+  const [agent, setAgent] = useState('')
+  const eligible = agents.data?.filter((item) => item.backend === 'harness' && MCP_ADAPTERS.includes(item.adapter)) ?? []
+  const selected = eligible.find((item) => item.name === agent)?.name ?? eligible[0]?.name
+  return (
+    <section aria-labelledby="mcp-servers" className="flex flex-col gap-3">
+      <div>
+        <h3 id="mcp-servers" className="font-medium">MCP Servers</h3>
+        <p className="mt-0.5 text-muted">
+          Pick from the servers registered in each agent's own CLI. An agent loads them when it runs a build, or
+          answers an Ask, with access to edit files. Rooms and discussions are read-only and load none.
+        </p>
+      </div>
+      <ErrorBox error={agents.error} />
+      {selected ? (
+        <>
+          <Field label="MCP agent">
+            <Select value={selected} onChange={(event) => setAgent(event.target.value)} aria-label="MCP agent">
+              {eligible.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
+            </Select>
+          </Field>
+          <AgentServers key={selected} workspace={workspace} agent={selected} />
+        </>
+      ) : agents.isSuccess && <p className="text-muted">Add a Codex or Claude Code agent to choose MCP servers.</p>}
+    </section>
+  )
+}
+
+function AgentServers({ workspace, agent }: { workspace: string; agent: string }) {
+  const settings = useSettings()
+  const queries = useQueryClient()
+  const [draft, setDraft] = useState<string[] | null>(null)
+  const registry = useQuery({
+    queryKey: ['mcp-servers', workspace, agent],
+    queryFn: () => unwrap<McpServerOption[]>(relay().agentMcpServers({ workspace, agent })),
+    staleTime: 30_000,
+    retry: false,
+  })
+  const saved = settings.data?.mcpServers[workspace]?.[agent]
+  const checked = draft ?? saved ?? []
+  const dirty = !saved || checked.length !== saved.length || checked.some((name) => !saved.includes(name))
+  const save = useMutation({
+    mutationFn: () => unwrap(relay().setSettings({ mcpSelection: { workspace, agent, servers: checked } })),
+    onSuccess: (value) => {
+      queries.setQueryData(['settings'], value)
+      setDraft(null)
+    },
+  })
+  const options = registry.data ?? []
+  const missing = checked.filter((name) => !options.some((server) => server.name === name))
+  return (
+    <>
+      <ErrorBox error={registry.error ?? save.error} />
+      {registry.isPending && <p role="status" className="text-muted">Loading registered servers…</p>}
+      {registry.isSuccess && (
+        <>
+          {options.length === 0 && missing.length === 0 && <p className="text-muted">This agent has no registered MCP servers.</p>}
+          <div className="grid gap-2">
+            {[...options, ...missing.map((name) => ({ name, enabled: false }))].map((server) => (
+              <label key={server.name} className="flex items-center gap-2.5">
+                <input
+                  type="checkbox"
+                  className="accent-accent"
+                  checked={checked.includes(server.name)}
+                  disabled={save.isPending || (!server.enabled && !checked.includes(server.name))}
+                  onChange={(event) => setDraft(event.target.checked
+                    ? [...checked, server.name]
+                    : checked.filter((name) => name !== server.name))}
+                />
+                {server.name}
+                {!server.enabled && <span className="text-[12px] text-muted">Unavailable</span>}
+              </label>
+            ))}
+          </div>
+          <div className="flex items-center gap-3">
+            <Button type="button" variant="primary" disabled={!settings.data || !dirty || save.isPending} onClick={() => save.mutate()}>
+              Save MCP servers
+            </Button>
+            {save.isSuccess && !dirty && <span role="status" className="text-[12px] text-done">Saved</span>}
+          </div>
+        </>
+      )}
+    </>
+  )
+}

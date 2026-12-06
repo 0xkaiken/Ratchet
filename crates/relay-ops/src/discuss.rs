@@ -144,6 +144,7 @@ pub async fn discuss(
         config: &config,
         env,
         root,
+        model_override: None,
     };
     let gate = policy_gate(&config);
     let runner = ProtocolRunner {

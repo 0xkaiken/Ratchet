@@ -1,7 +1,11 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
+import { History } from 'lucide-react'
 
-import { Empty, ErrorBox, Loading, PageHeader, StateBadge, When } from '@/components/common'
+import { Empty, ErrorBox, Loading, PageHeader, StateBadge, When, inlineLink } from '@/components/common'
+import { Table, Td, Th } from '@/components/ui/table'
+import { humanize } from '@/lib/labels'
 import { useHistory } from '@/lib/queries'
+import { shortId, size } from '@/lib/utils'
 
 export const Route = createFileRoute('/w/$ws/runs/')({ component: Runs })
 
@@ -11,55 +15,65 @@ function Runs() {
   if (history.isPending) return <Loading />
   if (history.isError) return <ErrorBox error={history.error} />
   return (
-    <div className="flex max-w-6xl flex-col gap-4">
-      <PageHeader title="Runs" meta="The 50 most recent runs, newest first (`relay history`)." />
+    <div className="flex max-w-6xl flex-col gap-5">
+      <PageHeader
+        title="Runs"
+        meta="Every time an agent was called, newest first. The 50 most recent are listed."
+      />
       {history.data.length === 0 ? (
-        <Empty>No runs yet.</Empty>
+        <Empty icon={History} title="No runs yet">
+          A run is one call to one agent. Asking, building and discussing all leave runs here.
+        </Empty>
       ) : (
-        <table className="w-full border-collapse overflow-hidden rounded-md border border-border bg-surface">
-          <thead className="text-left text-muted">
-            <tr className="border-b border-border">
-              {['started', 'run', 'agent', 'role', 'status', 'in / out', 'task'].map((h) => (
-                <th key={h} className="px-3 py-1.5 font-medium">
-                  {h}
-                </th>
-              ))}
+        <Table>
+          <thead>
+            <tr>
+              <Th>Agent</Th>
+              <Th>Role</Th>
+              <Th>Status</Th>
+              <Th>Sent</Th>
+              <Th>Received</Th>
+              <Th>Task</Th>
+              <Th className="text-right">Started</Th>
             </tr>
           </thead>
           <tbody>
             {history.data.map((run) => (
-              <tr key={run.id} className="h-9 border-b border-border last:border-0">
-                <td className="px-3">
-                  <When at={run.started_at} />
-                </td>
-                <td className="px-3">
-                  <Link to="/w/$ws/runs/$run" params={{ ws, run: run.id }} className="font-mono text-accent hover:underline">
-                    {run.id.slice(0, 8)}
+              <tr key={run.id} className="border-t border-border transition-colors hover:bg-subtle">
+                <Td>
+                  <Link to="/w/$ws/runs/$run" params={{ ws, run: run.id }} className="font-medium hover:underline" title={run.id}>
+                    {run.agent}
                   </Link>
-                </td>
-                <td className="px-3">{run.agent}</td>
-                <td className="px-3 font-mono">{run.role}</td>
-                <td className="px-3">
+                </Td>
+                <Td className="text-muted" title={run.role}>
+                  {humanize(run.role)}
+                </Td>
+                <Td>
                   <StateBadge state={run.status} />
-                </td>
-                <td className="px-3 font-mono text-muted">
-                  {run.input_size ?? '—'} / {run.output_size ?? '—'}
-                </td>
-                <td className="px-3">
-                  {run.task_id && (
+                </Td>
+                <Td className="text-muted tabular-nums">{size(run.input_size)}</Td>
+                <Td className="text-muted tabular-nums">{size(run.output_size)}</Td>
+                <Td>
+                  {run.task_id ? (
                     <Link
                       to="/w/$ws/tasks/$task"
                       params={{ ws, task: run.task_id }}
-                      className="font-mono text-accent hover:underline"
+                      className={inlineLink}
+                      title={run.task_id}
                     >
-                      {run.task_id.slice(0, 8)}
+                      {shortId(run.task_id)}
                     </Link>
+                  ) : (
+                    <span className="text-faint">none</span>
                   )}
-                </td>
+                </Td>
+                <Td className="text-right">
+                  <When at={run.started_at} />
+                </Td>
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       )}
     </div>
   )

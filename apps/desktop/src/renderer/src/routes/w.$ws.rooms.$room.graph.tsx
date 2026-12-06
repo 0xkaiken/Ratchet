@@ -1,7 +1,8 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 
-import { Empty, ErrorBox, Id, Loading, PageHeader, Section, StateBadge, Text } from '@/components/common'
+import { Empty, ErrorBox, Id, List, Loading, PageHeader, Section, StateBadge, Text, inlineLink } from '@/components/common'
 import { useRoomGraph } from '@/lib/queries'
+import { cn, shortId } from '@/lib/utils'
 
 export const Route = createFileRoute('/w/$ws/rooms/$room/graph')({ component: RoomGraphScreen })
 
@@ -13,35 +14,35 @@ function RoomGraphScreen() {
   if (graph.isError) return <ErrorBox error={graph.error} />
   const { room, plans, decisions, findings } = graph.data
   return (
-    <div className="flex max-w-5xl flex-col gap-6">
+    <div className="flex max-w-5xl flex-col gap-8">
       <PageHeader
-        title={`${room.name} · graph`}
-        meta={
-          <Link to="/w/$ws/rooms/$room" params={{ ws, room: id }} className="hover:underline">
-            back to the Room
-          </Link>
-        }
+        crumbs={[
+          { label: 'Rooms', to: '/w/$ws/rooms', params: { ws } },
+          { label: room.name, to: '/w/$ws/rooms/$room', params: { ws, room: id } },
+        ]}
+        title="Plans and decisions"
+        meta="What this Room has settled: frozen plans, recorded decisions and review findings."
       />
-      <Section title="Plan chains">
+      <Section title="Plans" count={plans.length}>
         {plans.length === 0 ? (
-          <Empty>No frozen plans.</Empty>
+          <Empty>No plan has been frozen in this Room.</Empty>
         ) : (
           plans.map((chain) => (
-            <div key={chain.task_id} className="rounded-md border border-border bg-surface p-3">
-              <Link
-                to="/w/$ws/tasks/$task"
-                params={{ ws, task: chain.task_id }}
-                className="font-mono text-accent hover:underline"
-              >
-                task {chain.task_id.slice(0, 8)}
+            <div key={chain.task_id} className="rounded-lg border border-border px-4 py-3">
+              <Link to="/w/$ws/tasks/$task" params={{ ws, task: chain.task_id }} className={inlineLink}>
+                Task {shortId(chain.task_id)}
               </Link>
-              <ol className="mt-2 flex flex-col gap-1 border-l border-border pl-4">
+              <ol className="mt-2.5 flex flex-col gap-2 border-l border-border-strong pl-4">
                 {chain.nodes.map((node) => (
-                  <li key={node.plan.id} className="flex flex-wrap items-center gap-2">
-                    <StateBadge state={node.edge} tone="neutral" /> plan <Id id={node.plan.id} />
+                  <li key={node.plan.id} className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <StateBadge state={node.edge} tone="neutral" />
+                    <span>Plan</span>
+                    <Id id={node.plan.id} />
                     {node.frozen_by && <span className="text-muted">frozen by {node.frozen_by}</span>}
                     {node.supersedes_plan_artifact_id && (
-                      <span className="text-muted">supersedes {node.supersedes_plan_artifact_id.slice(0, 8)}</span>
+                      <span className="text-muted" title={node.supersedes_plan_artifact_id}>
+                        replaces {shortId(node.supersedes_plan_artifact_id)}
+                      </span>
                     )}
                   </li>
                 ))}
@@ -50,52 +51,62 @@ function RoomGraphScreen() {
           ))
         )}
       </Section>
-      <Section title="Decisions">
+      <Section title="Decisions" count={decisions.length}>
         {decisions.length === 0 ? (
-          <Empty>No canonical decisions.</Empty>
+          <Empty>No decision has been recorded in this Room.</Empty>
         ) : (
-          <ul className="flex flex-col gap-2">
+          <List>
             {decisions.map(({ decision, superseded_by }) => (
-              <li key={decision.id} className="rounded-md border border-border bg-surface p-3">
-                <div className="flex items-center gap-2">
+              <li key={decision.id} className="px-4 py-3">
+                <div className="flex items-center gap-2.5">
+                  <StateBadge state={decision.status} />
+                  {superseded_by && (
+                    <span className="text-[12px] text-muted" title={superseded_by}>
+                      replaced by {shortId(superseded_by)}
+                    </span>
+                  )}
                   <Link
                     to="/w/$ws/decisions/$id"
                     params={{ ws, id: decision.id }}
-                    className="font-mono text-accent hover:underline"
+                    className={cn(inlineLink, 'ml-auto text-[12px]')}
                   >
-                    {decision.id.slice(0, 8)}
+                    Why this decision
                   </Link>
-                  <StateBadge state={decision.status} />
-                  {superseded_by && <span className="text-muted">superseded by {superseded_by.slice(0, 8)}</span>}
                 </div>
-                <Text className="mt-1">{decision.statement}</Text>
+                <Text className="mt-1.5 leading-relaxed">{decision.statement}</Text>
               </li>
             ))}
-          </ul>
+          </List>
         )}
       </Section>
-      <Section title="Findings">
+      <Section title="Review findings" count={findings.length}>
         {findings.length === 0 ? (
-          <Empty>No review findings.</Empty>
+          <Empty>No review has raised a finding.</Empty>
         ) : (
-          <ul className="flex flex-col gap-2">
+          <List>
             {findings.map(({ finding, review_run }) => (
-              <li key={finding.id} className="rounded-md border border-border bg-surface p-3">
-                <div className="flex items-center gap-2">
+              <li key={finding.id} className="px-4 py-3">
+                <div className="flex items-center gap-2.5">
                   <StateBadge state={finding.severity} tone="attention" />
-                  <span className="font-medium">{finding.title}</span>
+                  <span className="min-w-0 truncate font-medium">{finding.title}</span>
                   <Link
                     to="/w/$ws/runs/$run"
                     params={{ ws, run: review_run.id }}
-                    className="ml-auto font-mono text-accent hover:underline"
+                    className={cn(inlineLink, 'ml-auto shrink-0 text-[12px]')}
                   >
-                    review run {review_run.id.slice(0, 8)}
+                    Review run {shortId(review_run.id)}
                   </Link>
                 </div>
-                <Text className="mt-1 text-muted">{finding.description}</Text>
+                <Text className="mt-1.5 leading-relaxed text-muted">{finding.description}</Text>
+                {finding.requested_change && (
+                  <p className="mt-1.5">
+                    <span className="text-muted">Requested change: </span>
+                    {finding.requested_change}
+                  </p>
+                )}
               </li>
             ))}
-          </ul>
+          </List>
         )}
       </Section>
     </div>

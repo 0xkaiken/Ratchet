@@ -120,12 +120,13 @@ pub fn bind_room(
     selector: &str,
     role: &str,
     agent: &str,
+    model: Option<&str>,
 ) -> Result<RoomState, OpsError> {
     let config = load_config(root)?;
     let mut store = open_store(root)?;
     let workspace = room_workspace(&store, root)?;
     let room = rooms::resolve(store.conn(), &workspace.id, selector)?;
-    let room = rooms::bind(&mut store, &room, role, agent, &agent_names(&config))?;
+    let room = rooms::bind(&mut store, &room, role, agent, model, &agent_names(&config))?;
     Ok(RoomState {
         current: workspace.active_room_id.as_deref() == Some(room.id.as_str()),
         room,
@@ -160,16 +161,15 @@ pub fn freeze_room(
     let seat = room
         .members
         .iter()
-        .find(|m| m.role == AgentRole::Implementer.as_str())
-        .map(|m| m.agent.clone());
+        .find(|m| m.role == AgentRole::Implementer.as_str());
     let mut implementer_model = None;
     if let Some(seat) = seat
-        && let Some(cfg) = config.agent(&seat)
+        && let Some(cfg) = config.agent(&seat.agent)
     {
-        let settings = resolve_settings(None, env, Some(cfg));
+        let settings = resolve_settings(seat.model.as_deref(), env, Some(cfg));
         implementer_model = settings.model.clone();
-        let agent = build_agent(&seat, &settings, cfg, root)?;
-        require_implementer_write_grant(agent.as_ref(), &seat).map_err(freeze_error)?;
+        let agent = build_agent(&seat.agent, &settings, cfg, root)?;
+        require_implementer_write_grant(agent.as_ref(), &seat.agent).map_err(freeze_error)?;
     }
     freeze_room_plan(
         &mut store,

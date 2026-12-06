@@ -101,18 +101,19 @@ pub(crate) struct ConfigAgentFactory<'a> {
     pub(crate) config: &'a RelayConfig,
     pub(crate) env: &'a dyn Env,
     pub(crate) root: &'a Path,
+    pub(crate) model_override: Option<&'a str>,
 }
 
 impl AgentFactory for ConfigAgentFactory<'_> {
     fn build_read_only(&self, name: &str) -> Result<Box<dyn Agent>, String> {
         let cfg = agent_config(self.config, name).map_err(|e| e.to_string())?;
-        let settings = resolve_settings(None, self.env, Some(cfg));
+        let settings = resolve_settings(self.model_override, self.env, Some(cfg));
         build_agent(name, &settings, &read_only(cfg, true), self.root).map_err(|e| e.to_string())
     }
 
     fn model_of(&self, name: &str) -> Result<Option<String>, String> {
         let cfg = agent_config(self.config, name).map_err(|e| e.to_string())?;
-        Ok(resolve_settings(None, self.env, Some(cfg)).model)
+        Ok(resolve_settings(self.model_override, self.env, Some(cfg)).model)
     }
 }
 
@@ -396,7 +397,12 @@ fn with_signals<T>(
         Some(room) => seat_resolver(room, config),
     };
     let gate = policy_gate(config);
-    let factory = ConfigAgentFactory { config, env, root };
+    let factory = ConfigAgentFactory {
+        config,
+        env,
+        root,
+        model_override: None,
+    };
     body(&SignalServices {
         resolver: &resolver,
         gate: &gate,

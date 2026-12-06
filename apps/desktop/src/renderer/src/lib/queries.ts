@@ -5,6 +5,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type { RelayInput, Settings } from '../../../shared/ipc'
+import type { ModelOption } from '../../../shared/api/ModelOption'
 import { relay, unwrap } from './relay'
 import type {
   AgentRow,
@@ -38,6 +39,15 @@ export const useAgents = (ws: string) =>
       const report = await unwrap<StatusReport>(relay().statusReport({ workspace: ws }))
       return report.state === 'ready' ? report.agents : ([] as AgentRow[])
     },
+  })
+
+export const useAgentModels = (ws: string, agent: string) =>
+  useQuery({
+    queryKey: ['agent-models', ws, agent],
+    queryFn: () => unwrap<ModelOption[]>(relay().agentModels({ workspace: ws, agent })),
+    enabled: !!agent,
+    staleTime: 5 * 60_000,
+    retry: false,
   })
 
 export const useRooms = (ws: string) =>

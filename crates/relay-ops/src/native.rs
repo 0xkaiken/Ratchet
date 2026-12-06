@@ -69,6 +69,19 @@ pub fn status_report(root: &Path, env: &dyn Env) -> Result<Json, OpsError> {
     Ok(api_json(&crate::status(root, env)?))
 }
 
+/// Read an agent's model catalog without starting a model run.
+pub async fn agent_models(
+    root: &Path,
+    env: &(dyn Env + Sync),
+    agent: &str,
+) -> Result<Json, OpsError> {
+    Ok(api_json(&crate::models::list(root, env, agent).await?))
+}
+
+pub async fn agent_mcp_servers(root: &Path, agent: &str) -> Result<Json, OpsError> {
+    Ok(api_json(&crate::mcp::registered(root, agent).await?))
+}
+
 /// `GET /v1/history`: the `limit` most recent runs, newest first.
 pub fn history(root: &Path, limit: usize) -> Result<Json, OpsError> {
     Ok(Json::Array(
@@ -170,8 +183,16 @@ pub fn close_room(root: &Path, selector: &str) -> Result<Json, OpsError> {
 }
 
 /// `POST /v1/rooms/{selector}/seats`.
-pub fn bind_seat(root: &Path, selector: &str, role: &str, agent: &str) -> Result<Json, OpsError> {
-    Ok(room_state(&crate::bind_room(root, selector, role, agent)?))
+pub fn bind_seat(
+    root: &Path,
+    selector: &str,
+    role: &str,
+    agent: &str,
+    model: Option<&str>,
+) -> Result<Json, OpsError> {
+    Ok(room_state(&crate::bind_room(
+        root, selector, role, agent, model,
+    )?))
 }
 
 /// `POST /v1/rooms/{selector}/freeze`.
@@ -261,8 +282,9 @@ pub async fn room_ask(
     prompt: &str,
     by: &str,
     room: Option<&str>,
+    model: Option<&str>,
 ) -> Result<Json, OpsError> {
-    let done = crate::room_ask(root, env, target, prompt, by, room).await?;
+    let done = crate::room_ask(root, env, target, prompt, by, room, model).await?;
     Ok(Json::object(exchange(&done)))
 }
 
@@ -275,8 +297,9 @@ pub async fn room_decide(
     question: &str,
     by: &str,
     room: Option<&str>,
+    model: Option<&str>,
 ) -> Result<Json, OpsError> {
-    let (done, decision) = crate::room_decide(root, env, target, question, by, room).await?;
+    let (done, decision) = crate::room_decide(root, env, target, question, by, room, model).await?;
     let mut pairs = exchange(&done);
     pairs.push((
         "decision",

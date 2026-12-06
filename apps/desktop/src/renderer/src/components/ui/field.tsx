@@ -2,15 +2,29 @@ import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTML
 
 import { cn } from '@/lib/utils'
 
-const control =
-  'w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-[13px] focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50'
+export const control =
+  'w-full rounded-md border border-border-strong bg-surface px-2.5 py-1.5 text-[13px] text-foreground transition-colors placeholder:text-faint hover:border-faint focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-accent/30 disabled:opacity-50 aria-invalid:border-failed'
 
-export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+export function Field({
+  label,
+  hint,
+  error,
+  children,
+}: {
+  label: string
+  hint?: ReactNode
+  error?: ReactNode
+  children: ReactNode
+}) {
   return (
-    <label className="flex flex-col gap-1">
-      <span className="font-medium">{label}</span>
+    <label className="flex min-w-0 flex-col gap-1.5">
+      <span className="text-[12px] font-medium">{label}</span>
       {children}
-      {hint && <span className="text-[12px] text-muted">{hint}</span>}
+      {error ? (
+        <span className="text-[12px] text-failed">{error}</span>
+      ) : (
+        hint && <span className="text-[12px] text-muted">{hint}</span>
+      )}
     </label>
   )
 }
@@ -20,9 +34,9 @@ export const Input = ({ className, ...props }: InputHTMLAttributes<HTMLInputElem
 )
 
 export const Textarea = ({ className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) => (
-  <textarea className={cn(control, 'min-h-24 resize-y', className)} {...props} />
+  <textarea className={cn(control, 'min-h-24 resize-y leading-relaxed', className)} {...props} />
 )
 
 export const Select = ({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) => (
-  <select className={cn(control, 'h-8', className)} {...props} />
+  <select className={cn(control, 'h-8 py-0', className)} {...props} />
 )

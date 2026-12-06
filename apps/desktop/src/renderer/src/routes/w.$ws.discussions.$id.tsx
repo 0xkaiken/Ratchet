@@ -1,7 +1,10 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
+import { LoaderCircle, TriangleAlert } from 'lucide-react'
 
-import { Empty, ErrorBox, Id, Loading, PageHeader, Section, StateBadge, Text } from '@/components/common'
+import { Empty, ErrorBox, Id, Loading, PageHeader, Section, StateBadge, inlineLink } from '@/components/common'
+import { Markdown } from '@/components/markdown'
 import { Button } from '@/components/ui/button'
+import { humanize } from '@/lib/labels'
 import { useDiscussion, useOperation } from '@/lib/queries'
 
 export const Route = createFileRoute('/w/$ws/discussions/$id')({ component: DiscussionScreen })
@@ -15,57 +18,90 @@ function DiscussionScreen() {
   if (discussion.isError) return <ErrorBox error={discussion.error} />
   const view = discussion.data
   const status = view.escalation ? 'escalated' : (view.progress?.status ?? 'unknown')
+  const stages = view.progress?.stages ?? []
   return (
-    <div className="flex max-w-5xl flex-col gap-6">
+    <div className="flex max-w-5xl flex-col gap-8">
       <PageHeader
+        crumbs={[{ label: 'Discussions', to: '/w/$ws/discussions', params: { ws } }]}
         title={view.topic ?? 'Discussion'}
         meta={
           <>
-            <Id id={id} />
-            <span className="font-mono">
-              {view.protocol?.name} v{view.protocol?.version}
-            </span>
             <StateBadge state={status} />
+            <Id id={id} />
+            {view.protocol && (
+              <span className="text-[12px]">
+                {view.protocol.name} v{view.protocol.version}
+              </span>
+            )}
+            {view.progress && (
+              <span className="text-[12px] tabular-nums">
+                {view.progress.completed_stages} of {view.progress.total_stages} stages
+              </span>
+            )}
             {view.room_id && (
-              <Link to="/w/$ws/rooms/$room" params={{ ws, room: view.room_id }} className="hover:underline">
-                its Room
+              <Link to="/w/$ws/rooms/$room" params={{ ws, room: view.room_id }} className={inlineLink}>
+                Open its Room
               </Link>
             )}
           </>
         }
         actions={
           status !== 'complete' && (
-            <Button disabled={resume.isPending} onClick={() => resume.mutate({ workspace: ws, resume: id })}>
+            <Button
+              variant="primary"
+              disabled={resume.isPending}
+              onClick={() => resume.mutate({ workspace: ws, resume: id })}
+            >
+              {resume.isPending && <LoaderCircle size={14} className="animate-spin" aria-hidden />}
               {resume.isPending ? 'Resuming…' : 'Resume'}
             </Button>
           )
         }
       />
-      <ErrorBox error={resume.error ?? (resume.data?.status === 'failed' ? resume.data.error : null)} />
+      <ErrorBox
+        error={
+          resume.error ??
+          (resume.data?.status === 'failed'
+            ? resume.data.error
+            : (resume.data?.result as { error: { code: string; message: string } | null } | null | undefined)?.error)
+        }
+      />
       {view.escalation && (
-        <div role="alert" className="rounded-md border border-attention p-3">
-          <p className="font-medium text-attention">
-            Stopped: <span className="font-mono">{view.escalation.stop_reason}</span>
-            {view.escalation.refusal_code && <span className="font-mono"> · {view.escalation.refusal_code}</span>}
-          </p>
-          <p className="mt-1">{view.escalation.next_action}</p>
+        <div role="alert" className="flex items-start gap-3 rounded-lg bg-attention/12 px-4 py-3">
+          <TriangleAlert size={18} className="mt-0.5 shrink-0 text-attention" aria-hidden />
+          <div className="min-w-0">
+            <p className="font-medium">
+              Stopped: {humanize(view.escalation.stop_reason).toLowerCase()}
+              {view.escalation.refusal_code && (
+                <span className="ml-2 font-mono text-[12px] text-muted">{view.escalation.refusal_code}</span>
+              )}
+            </p>
+            <p className="mt-0.5 text-muted">{view.escalation.next_action}</p>
+          </div>
         </div>
       )}
       {view.next_action && !view.escalation && <p className="text-muted">{view.next_action}</p>}
-      <Section title="Stages">
-        {view.progress?.stages.length ? (
+      <Section title="Stages" count={stages.length}>
+        {stages.length === 0 ? (
+          <Empty>No stage has run yet.</Empty>
+        ) : (
           <ol className="flex flex-col gap-2">
-            {view.progress.stages.map((stage) => (
-              <li key={`${stage.stage}:${stage.occurrence}`} className="rounded-md border border-border bg-surface p-3">
-                <div className="flex items-center gap-2">
-                  <span className="font-mono font-medium">{stage.stage}</span>
-                  <StateBadge state={stage.status} />
-                  {stage.reason && <span className="font-mono text-muted">{stage.reason}</span>}
-                </div>
-                <ul className="mt-1 flex flex-wrap gap-2">
+            {stages.map((stage) => (
+              <li
+                key={`${stage.stage}:${stage.occurrence}`}
+                className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border px-4 py-2.5"
+              >
+                <span className="font-medium" title={stage.stage}>
+                  {humanize(stage.stage)}
+                </span>
+                <StateBadge state={stage.status} />
+                {stage.reason && <span className="text-[12px] text-muted">{humanize(stage.reason)}</span>}
+                <ul className="ml-auto flex flex-wrap gap-x-4 gap-y-1">
                   {stage.requests.map((request) => (
-                    <li key={request.role} className="flex items-center gap-1">
-                      <span className="font-mono">@{request.role}</span>
+                    <li key={request.role} className="flex items-center gap-1.5 text-[12px]">
+                      <span className="text-muted" title={request.role}>
+                        {humanize(request.role)}
+                      </span>
                       <StateBadge state={request.state} />
                     </li>
                   ))}
@@ -73,23 +109,25 @@ function DiscussionScreen() {
               </li>
             ))}
           </ol>
-        ) : (
-          <Empty>No stage has run.</Empty>
         )}
       </Section>
-      <Section title="Outputs">
+      <Section title="What was said" count={view.outputs.length}>
         {view.outputs.length === 0 ? (
-          <Empty>No outputs yet.</Empty>
+          <Empty>No one has spoken yet.</Empty>
         ) : (
-          <ol className="flex flex-col gap-2" data-testid="discussion-outputs">
+          <ol className="flex flex-col divide-y divide-border" data-testid="discussion-outputs">
             {view.outputs.map((output) => (
-              <li key={output.message_id} className="rounded-md border border-border bg-surface p-3">
-                <div className="flex items-center gap-2 text-[12px] text-muted">
-                  <span className="font-mono text-foreground">{output.type}</span>
-                  <span>{output.sender}</span>
-                  <span className="font-mono">{output.stage}</span>
+              <li key={output.message_id} className="py-3.5 first:pt-0">
+                <div className="flex flex-wrap items-baseline gap-x-2.5">
+                  <span className="font-semibold">{output.sender}</span>
+                  <span className="text-[12px] text-muted" title={output.type}>
+                    {humanize(output.type)}
+                  </span>
+                  <span className="ml-auto text-[12px] text-muted" title={output.stage}>
+                    {humanize(output.stage)}
+                  </span>
                 </div>
-                <Text className="mt-1">{output.content}</Text>
+                <Markdown className="mt-1 max-w-[80ch]">{output.content}</Markdown>
               </li>
             ))}
           </ol>

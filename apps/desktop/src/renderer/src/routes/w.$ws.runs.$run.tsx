@@ -2,8 +2,10 @@ import { Link, createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 
 import { ArtifactBody } from '@/components/artifact'
-import { Empty, ErrorBox, Id, List, Loading, PageHeader, Section, StateBadge, Text, When } from '@/components/common'
+import { Detail, Empty, ErrorBox, Id, List, Loading, PageHeader, Section, StateBadge, Text, When, inlineLink } from '@/components/common'
+import { humanize } from '@/lib/labels'
 import { useRun } from '@/lib/queries'
+import { cn, shortId, size } from '@/lib/utils'
 
 export const Route = createFileRoute('/w/$ws/runs/$run')({ component: RunScreen })
 
@@ -14,73 +16,82 @@ function RunScreen() {
   if (detail.isPending) return <Loading />
   if (detail.isError) return <ErrorBox error={detail.error} />
   const { run, artifacts, events } = detail.data
+  const shown = open ?? artifacts[0]?.id ?? null
   return (
-    <div className="flex max-w-6xl flex-col gap-6">
+    <div className="flex max-w-6xl flex-col gap-8">
       <PageHeader
-        title={`${run.agent} · ${run.role}`}
+        crumbs={[{ label: 'Runs', to: '/w/$ws/runs', params: { ws } }]}
+        title={`${run.agent} as ${humanize(run.role).toLowerCase()}`}
         meta={
           <>
-            run <Id id={run.id} /> <StateBadge state={run.status} />
+            <StateBadge state={run.status} />
+            <Id id={run.id} />
             {run.task_id && (
-              <Link to="/w/$ws/tasks/$task" params={{ ws, task: run.task_id }} className="hover:underline">
-                task {run.task_id.slice(0, 8)}
+              <Link to="/w/$ws/tasks/$task" params={{ ws, task: run.task_id }} className={inlineLink}>
+                Task {shortId(run.task_id)}
               </Link>
             )}
           </>
         }
       />
-      <dl className="grid grid-cols-[140px_1fr] gap-x-3 gap-y-1">
-        <dt className="text-muted">model</dt>
-        <dd className="font-mono">{run.model ?? 'default'}</dd>
-        <dt className="text-muted">backend</dt>
-        <dd className="font-mono">{run.backend ?? '—'}</dd>
-        <dt className="text-muted">sizes</dt>
-        <dd className="font-mono">
-          in {run.input_size ?? '—'} · out {run.output_size ?? '—'}
-        </dd>
-        <dt className="text-muted">started · ended</dt>
-        <dd>
-          <When at={run.started_at} /> · <When at={run.ended_at} />
-        </dd>
+      <dl className="grid grid-cols-3 gap-x-6 gap-y-4 rounded-lg bg-subtle px-4 py-3.5 lg:grid-cols-6">
+        <Detail label="Model">
+          <span className="font-mono text-[12px]">{run.model ?? 'default'}</span>
+        </Detail>
+        <Detail label="Backend">{run.backend ? humanize(run.backend) : 'not recorded'}</Detail>
+        <Detail label="Sent">{size(run.input_size)}</Detail>
+        <Detail label="Received">{size(run.output_size)}</Detail>
+        <Detail label="Started">
+          <When at={run.started_at} className="text-[13px] text-foreground" />
+        </Detail>
+        <Detail label="Ended">
+          <When at={run.ended_at} className="text-[13px] text-foreground" />
+        </Detail>
       </dl>
-      <Section title="Artifacts">
+      <Section title="Artifacts" count={artifacts.length}>
         {artifacts.length === 0 ? (
-          <Empty>No artifacts.</Empty>
+          <Empty>This run stored no artifacts.</Empty>
         ) : (
-          <>
-            <List>
+          <div className="grid grid-cols-[240px_minmax(0,1fr)] items-start gap-5">
+            <ul className="flex flex-col gap-0.5">
               {artifacts.map((a) => (
                 <li key={a.id}>
                   <button
                     type="button"
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-background"
-                    onClick={() => setOpen(open === a.id ? null : a.id)}
+                    aria-current={shown === a.id}
+                    className={cn(
+                      'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-muted transition-colors hover:bg-subtle hover:text-foreground',
+                      shown === a.id && 'bg-subtle font-medium text-foreground',
+                    )}
+                    onClick={() => setOpen(a.id)}
                   >
-                    <span className="flex-1 font-mono">{a.kind}</span>
-                    <span className="font-mono text-muted">{a.id.slice(0, 8)}</span>
+                    <span className="min-w-0 flex-1 truncate" title={a.kind}>
+                      {humanize(a.kind)}
+                    </span>
+                    <span className="font-mono text-[12px] text-faint">{shortId(a.id)}</span>
                   </button>
                 </li>
               ))}
-            </List>
-            {open && <ArtifactBody artifact={artifacts.find((a) => a.id === open) ?? null} />}
-          </>
+            </ul>
+            <ArtifactBody artifact={artifacts.find((a) => a.id === shown) ?? null} />
+          </div>
         )}
       </Section>
-      <Section title="Events">
+      <Section title="Events" count={events.length}>
         {events.length === 0 ? (
-          <Empty>No events.</Empty>
+          <Empty>This run recorded no events.</Empty>
         ) : (
           <List>
             {events.map((event) => (
-              <li key={event.sequence} className="flex flex-col gap-0.5 px-3 py-1.5">
-                <div className="flex items-center gap-2 text-[12px] text-muted">
-                  <span className="font-mono">#{event.sequence}</span>
-                  <span className="font-mono text-foreground">{event.type}</span>
-                  <span className="ml-auto">
-                    <When at={event.created_at} />
+              <li key={event.sequence} className="flex flex-col gap-0.5 px-3.5 py-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="font-medium" title={event.type}>
+                    {humanize(event.type)}
                   </span>
+                  <span className="font-mono text-[12px] text-faint">#{event.sequence}</span>
+                  <When at={event.created_at} className="ml-auto" />
                 </div>
-                {event.content && <Text className="text-[12px]">{event.content}</Text>}
+                {event.content && <Text className="text-[12px] text-muted">{event.content}</Text>}
               </li>
             ))}
           </List>

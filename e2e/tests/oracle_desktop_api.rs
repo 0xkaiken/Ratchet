@@ -214,6 +214,55 @@ fn api_agent(name: &str, base_url: &str) -> String {
     )
 }
 
+#[test]
+fn desktop_room_surfaces_claude_quota_error_on_nonzero_exit() {
+    let Some(mut o) = Oracle::native("desktop_room_claude_quota_error", Slice::R8(6)) else {
+        return;
+    };
+    let script = o.scratch("claude-quota.json");
+    let result = json!({
+        "type": "result",
+        "subtype": "success",
+        "is_error": true,
+        "result": "You've hit your 5-hour limit — resets 2:20am (Europe/Istanbul). sk-abcdefghijklmnop"
+    });
+    std::fs::write(
+        &script,
+        json!({"stdout": [result.to_string()], "exit_code": 1}).to_string(),
+    )
+    .expect("write Claude quota fixture");
+    o.write(
+        "relay.yaml",
+        &format!(
+            "agents:\n  claude:\n    backend: harness\n    adapter: claude_code\n    model: opus\n    harness:\n      executable_path: {}\n      extra_args: ['--fake-script', {}]\nroles:\n  planner: claude\n",
+            yaml_path(&fake_harness_path()),
+            yaml_path(&script),
+        ),
+    );
+    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    o.set_env("RELAY_SERVER_TOKEN", TOKEN);
+    let server = o.serve(&[]);
+    assert_eq!(
+        post(&mut o, &server, "/v1/rooms", &json!({"name": "Design"})).0,
+        201
+    );
+    let operation = run_operation(
+        &mut o,
+        &server,
+        "room-ask",
+        &json!({"target": "@planner", "prompt": "Plan a test", "by": "utku"}),
+    );
+    assert_eq!(operation["status"], "failed", "{operation}");
+    let error = operation["error"]["message"]
+        .as_str()
+        .expect("error message");
+    assert!(error.contains("5-hour limit — resets 2:20am"), "{error}");
+    assert!(!error.contains("sk-abcdefghijklmnop"), "{error}");
+    assert_eq!(o.ledger().rows("runs")[0]["status"], "failed");
+    drop(server);
+    o.finish();
+}
+
 /// `ask`, the Room commands (create, list, ask, decide, why, seats,
 /// freeze refusal, resume, close) and an asynchronous discussion.
 #[test]
@@ -443,7 +492,7 @@ fn desktop_api_status_report() {
     assert_eq!(
         report["agents"],
         json!([
-            {"adapter": "openai_compatible", "auth": "configured", "backend": "api", "model_display": "oracle-model", "name": "gpt"},
+            {"adapter": "openai_compatible", "auth": "configured", "backend": "api", "model_display": "oracle-model", "configured_model": "oracle-model", "name": "gpt"},
             {"adapter": "codex_cli", "auth": "harness-owned auth", "backend": "harness", "model_display": "- · grant:read_only", "name": "hx"},
         ]),
         "{report}"

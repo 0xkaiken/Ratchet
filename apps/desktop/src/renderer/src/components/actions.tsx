@@ -2,20 +2,27 @@
 // through `useOperation` and show the settled operation; nothing is
 // optimistic, and every human identity is explicit.
 
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
-import { type FormEvent, type ReactNode, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { ChevronRight, LoaderCircle } from 'lucide-react'
+import { type FormEvent, type ReactNode, useRef, useState } from 'react'
 
-import { ErrorBox, StateBadge, Text } from '@/components/common'
+import type { AgentSetup } from '../../../shared/ipc'
+
+import { ErrorBox, StateBadge, inlineLink } from '@/components/common'
 import { IdentityField, useIdentity, validIdentity } from '@/components/identity'
+import { Markdown } from '@/components/markdown'
+import { ModelSelect } from '@/components/model-select'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Field, Input, Select, Textarea } from '@/components/ui/field'
+import { humanize } from '@/lib/labels'
 import { useAgents, useOperation } from '@/lib/queries'
+import { DEBATE_ROLES } from '@/lib/roles'
 import { relay, unwrap } from '@/lib/relay'
 import type { AskReport, BuildReport, Operation, Room } from '@/lib/types'
 
-const ROLES = [
+export const ROLES = [
   'researcher',
   'planner',
   'architect',
@@ -33,18 +40,22 @@ function Form({
   onSubmit,
   children,
   submit,
+  busyLabel = 'Running…',
   busy,
   disabled,
+  onCancel,
 }: {
   onSubmit: () => void
   children: ReactNode
   submit: string
+  busyLabel?: string
   busy: boolean
   disabled?: boolean
+  onCancel?: () => void
 }) {
   return (
     <form
-      className="flex flex-col gap-3"
+      className="flex flex-col gap-4"
       onSubmit={(event: FormEvent) => {
         event.preventDefault()
         onSubmit()
@@ -52,13 +63,39 @@ function Form({
     >
       {children}
       <div className="flex justify-end gap-2">
+        {onCancel && (
+          <Button variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
         <Button type="submit" variant="primary" disabled={busy || disabled}>
-          {busy ? 'Running…' : submit}
+          {busy && <LoaderCircle size={14} className="animate-spin" aria-hidden />}
+          {busy ? busyLabel : submit}
         </Button>
       </div>
     </form>
   )
 }
+
+/** Settings most runs leave alone, folded away until asked for. */
+function Options({ children }: { children: ReactNode }) {
+  return (
+    <details className="group">
+      <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm text-[12px] font-medium text-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent">
+        <ChevronRight size={13} className="transition-transform group-open:rotate-90" aria-hidden />
+        Options
+      </summary>
+      <div className="mt-3 grid grid-cols-2 gap-3">{children}</div>
+    </details>
+  )
+}
+
+/** Shown while agents work: the wait is long, and closing does not stop it. */
+const StillRunning = ({ children }: { children: string }) => (
+  <p className="text-[12px] text-muted" role="status">
+    {children} This can take several minutes. It keeps running if you close this, and shows under Activity.
+  </p>
+)
 
 /** A settled operation's failure, or nothing. */
 function OperationError({ op }: { op: Operation | undefined }) {
@@ -76,9 +113,16 @@ export function AskDialog({ ws, open, onClose }: { ws: string; open: boolean; on
   const report = ask.data?.status === 'succeeded' ? (ask.data.result as AskReport) : null
   const chosen = agent || agents.data?.[0]?.name || ''
   return (
-    <Dialog open={open} onClose={onClose} title="Ask an agent" className="w-[min(720px,calc(100vw-32px))]">
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Ask an agent"
+      description="One question to one agent. The answer comes back here and is recorded as a run."
+      className="w-[min(680px,calc(100vw-32px))]"
+    >
       <Form
         submit="Ask"
+        busyLabel="Waiting for the answer…"
         busy={ask.isPending}
         disabled={!chosen || !prompt.trim()}
         onSubmit={() =>
@@ -91,60 +135,98 @@ export function AskDialog({ ws, open, onClose }: { ws: string; open: boolean; on
           })
         }
       >
-        <div className="grid grid-cols-3 gap-3">
-          <Field label="Agent">
-            <Select value={chosen} onChange={(e) => setAgent(e.target.value)} name="agent">
-              {agents.data?.map((a) => (
-                <option key={a.name} value={a.name}>
-                  {a.name}
+        <Field label="Agent">
+          <Select
+            value={chosen}
+            onChange={(e) => {
+              setAgent(e.target.value)
+              setModel('')
+            }}
+            name="agent"
+          >
+            {agents.data?.map((a) => (
+              <option key={a.name} value={a.name}>
+                {a.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Question">
+          <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} name="prompt" />
+        </Field>
+        <Options>
+          <Field label="Role" hint="The role the agent answers in.">
+            <Select value={role} onChange={(e) => setRole(e.target.value)}>
+              {ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {humanize(r)}
                 </option>
               ))}
             </Select>
           </Field>
-          <Field label="Role">
-            <Select value={role} onChange={(e) => setRole(e.target.value)}>
-              {ROLES.map((r) => (
-                <option key={r}>{r}</option>
-              ))}
-            </Select>
+          <Field label="Model">
+            <ModelSelect
+              workspace={ws}
+              agent={chosen}
+              label="Model"
+              value={model}
+              onChange={setModel}
+              fallback={agents.data?.find((a) => a.name === chosen)?.configured_model}
+            />
           </Field>
-          <Field label="Model override">
-            <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="configured" />
-          </Field>
-        </div>
-        <Field label="Prompt">
-          <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} name="prompt" />
-        </Field>
+        </Options>
       </Form>
       <ErrorBox error={ask.error} />
       <OperationError op={ask.data} />
       {report && (
-        <section className="flex flex-col gap-2 rounded-md border border-border p-3" data-testid="ask-result">
-          <div className="flex items-center gap-2 text-muted">
-            {report.provider} · {report.model ?? 'default'} · <StateBadge state={report.run.status} />
+        <section className="flex flex-col gap-2 rounded-md bg-subtle p-3.5" data-testid="ask-result">
+          <div className="flex items-center gap-2 text-[12px] text-muted">
+            <span className="font-medium text-foreground">{report.provider}</span>
+            <span className="font-mono">{report.model ?? 'default model'}</span>
+            <StateBadge state={report.run.status} className="ml-auto" />
           </div>
-          {report.error ? <ErrorBox error={{ message: report.error }} /> : <Text>{report.output || '(empty response)'}</Text>}
+          {report.error ? (
+            <ErrorBox error={{ message: report.error }} />
+          ) : (
+            <Markdown>{report.output || '(empty response)'}</Markdown>
+          )}
         </section>
       )}
     </Dialog>
   )
 }
 
-export function BuildDialog({ ws, open, onClose }: { ws: string; open: boolean; onClose: () => void }) {
+export function BuildDialog({
+  ws,
+  open,
+  onClose,
+  initialPrompt = '',
+}: {
+  ws: string
+  open: boolean
+  onClose: () => void
+  initialPrompt?: string
+}) {
   const agents = useAgents(ws)
   const navigate = useNavigate()
-  const [prompt, setPrompt] = useState('')
+  const [prompt, setPrompt] = useState(initialPrompt)
+  const stillOpen = useRef(open)
+  stillOpen.current = open
   const [agent, setAgent] = useState('')
   const [model, setModel] = useState('')
   const build = useOperation('startBuild')
   const harness = agents.data?.filter((a) => a.backend === 'harness') ?? []
   return (
-    <Dialog open={open} onClose={onClose} title="Build" className="w-[min(720px,calc(100vw-32px))]">
-      <p className="text-muted">
-        Builds need a clean working tree: commit or stash first, or the build is refused before it starts.
-      </p>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Build"
+      description="An agent plans the change, implements it, then it is verified and reviewed. It stops for your approval."
+      className="w-[min(680px,calc(100vw-32px))]"
+    >
       <Form
         submit="Build"
+        busyLabel="Building…"
         busy={build.isPending}
         disabled={!prompt.trim()}
         onSubmit={() =>
@@ -153,7 +235,7 @@ export function BuildDialog({ ws, open, onClose }: { ws: string; open: boolean; 
             {
               onSuccess: (op) => {
                 const report = op.result as BuildReport | null
-                if (report) {
+                if (report && stillOpen.current) {
                   onClose()
                   void navigate({ to: '/w/$ws/tasks/$task', params: { ws, task: report.view.task.id } })
                 }
@@ -162,25 +244,51 @@ export function BuildDialog({ ws, open, onClose }: { ws: string; open: boolean; 
           )
         }
       >
-        <Field label="What to implement">
+        <Field
+          label="What to implement"
+          hint="Needs a clean working tree: commit or stash first, or the build is refused before it starts."
+        >
           <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} name="prompt" />
         </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Harness agent">
-            <Select value={agent} onChange={(e) => setAgent(e.target.value)} name="agent">
-              <option value="">auto-select</option>
-              {harness.map((a) => (
-                <option key={a.name} value={a.name}>
-                  {a.name}
-                </option>
-              ))}
-            </Select>
+        {agents.isSuccess && harness.length === 0 && (
+          <p className="rounded-md bg-attention/12 px-3.5 py-2.5">
+            No coding agent is set up in this workspace, so a build has nobody to run it.{' '}
+            <Link to="/w/$ws/agents" params={{ ws }} className={inlineLink} onClick={onClose}>
+              Add one
+            </Link>
+          </p>
+        )}
+        <Field label="Coding agent">
+          <Select
+            value={agent}
+            onChange={(e) => {
+              setAgent(e.target.value)
+              setModel('')
+            }}
+            name="agent"
+          >
+            <option value="">Choose for me</option>
+            {harness.map((a) => (
+              <option key={a.name} value={a.name}>
+                {a.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Options>
+          <Field label="Model" hint={agent ? undefined : 'Pick a coding agent to choose its model.'}>
+            <ModelSelect
+              workspace={ws}
+              agent={agent}
+              label="Model"
+              value={model}
+              onChange={setModel}
+              fallback={harness.find((a) => a.name === agent)?.configured_model}
+            />
           </Field>
-          <Field label="Model override">
-            <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="configured" />
-          </Field>
-        </div>
+        </Options>
       </Form>
+      {build.isPending && <StillRunning>The agent is working.</StillRunning>}
       <ErrorBox error={build.error} />
       <OperationError op={build.data} />
     </Dialog>
@@ -201,10 +309,17 @@ export function ContinueDialog({
   const [settle, setSettle] = useState(false)
   const run = useOperation('startContinue')
   return (
-    <Dialog open={open} onClose={onClose} title="Continue build">
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Continue build"
+      description="Picks the build up from its current state and runs it to the next stop."
+    >
       <Form
         submit="Continue"
+        busyLabel="Building…"
         busy={run.isPending}
+        onCancel={onClose}
         onSubmit={() =>
           run.mutate(
             { workspace: ws, taskId, settleInterrupted: settle },
@@ -212,13 +327,17 @@ export function ContinueDialog({
           )
         }
       >
-        <label className="flex items-start gap-2">
-          <input type="checkbox" checked={settle} onChange={(e) => setSettle(e.target.checked)} className="mt-1" />
+        <label className="flex items-start gap-2.5 rounded-md bg-subtle p-3">
+          <input
+            type="checkbox"
+            checked={settle}
+            onChange={(e) => setSettle(e.target.checked)}
+            className="mt-0.5 accent-(--primary)"
+          />
           <span>
-            Settle interrupted runs
-            <span className="block text-muted">
-              Marks build-owned runs left running by a crash as cancelled before resuming
-              (`--settle-interrupted`).
+            <span className="font-medium">Settle interrupted runs</span>
+            <span className="block text-[12px] text-muted">
+              Use after a crash: runs this build left running are marked cancelled before it resumes.
             </span>
           </span>
         </label>
@@ -233,6 +352,13 @@ export function NewRoomDialog({ ws, open, onClose }: { ws: string; open: boolean
   const navigate = useNavigate()
   const queries = useQueryClient()
   const [name, setName] = useState('')
+  // A Room takes its seats from the role bindings: with none, there is no Room to make.
+  const setup = useQuery({
+    queryKey: ['agent-setup', ws],
+    queryFn: () => unwrap<AgentSetup>(relay().agentSetup({ workspace: ws })),
+    enabled: open,
+  })
+  const noRoles = setup.isSuccess && Object.keys(setup.data.roles).length === 0
   const create = useMutation({
     mutationFn: () => unwrap<Room>(relay().createRoom({ workspace: ws, name })),
     onSuccess: (room) => {
@@ -242,9 +368,28 @@ export function NewRoomDialog({ ws, open, onClose }: { ws: string; open: boolean
     },
   })
   return (
-    <Dialog open={open} onClose={onClose} title="New Room">
-      <p className="text-muted">Seats come from the configured role bindings, as `relay room create` does.</p>
-      <Form submit="Create" busy={create.isPending} disabled={!name.trim()} onSubmit={() => create.mutate()}>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="New Room"
+      description="A lasting space with one seat per role. Its seats start from the roles on the Agents screen."
+    >
+      {noRoles && (
+        <p className="rounded-md bg-attention/12 px-3.5 py-2.5">
+          No role has an agent yet, so a Room would have no seats.{' '}
+          <Link to="/w/$ws/agents" params={{ ws }} className={inlineLink} onClick={onClose}>
+            Give a role to an agent
+          </Link>
+        </p>
+      )}
+      <Form
+        submit="Create"
+        busyLabel="Creating…"
+        busy={create.isPending}
+        disabled={!name.trim() || noRoles}
+        onCancel={onClose}
+        onSubmit={() => create.mutate()}
+      >
         <Field label="Name">
           <Input value={name} onChange={(e) => setName(e.target.value)} name="name" />
         </Field>
@@ -259,19 +404,48 @@ export function DiscussDialog({ ws, open, onClose }: { ws: string; open: boolean
   const [topic, setTopic] = useState('')
   const [protocol, setProtocol] = useState('')
   const discuss = useOperation('startDiscuss')
+  const stillOpen = useRef(open)
+  stillOpen.current = open
+  const setup = useQuery({
+    queryKey: ['agent-setup', ws],
+    queryFn: () => unwrap<AgentSetup>(relay().agentSetup({ workspace: ws })),
+    enabled: open,
+  })
+  // The built-in debate calls four roles; a protocol file names its own.
+  const missing = protocol.trim() || !setup.isSuccess ? [] : DEBATE_ROLES.filter((role) => !setup.data.roles[role])
+  // A discussion that could not run settles as a view that carries the reason.
+  const refusal =
+    discuss.data?.status === 'succeeded'
+      ? (discuss.data.result as { error: { code: string; message: string } | null } | null)?.error
+      : null
   return (
-    <Dialog open={open} onClose={onClose} title="Start a discussion">
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Start a discussion"
+      description="Agents debate one topic in rounds, within a fixed budget. It stops and tells you if the budget runs out."
+    >
+      {missing.length > 0 && (
+        <p className="rounded-md bg-attention/12 px-3.5 py-2.5">
+          The built-in debate needs an agent in each of its roles. Still empty: {missing.map(humanize).join(', ')}.{' '}
+          <Link to="/w/$ws/agents" params={{ ws }} className={inlineLink} onClick={onClose}>
+            Give these roles to agents
+          </Link>
+        </p>
+      )}
       <Form
         submit="Start"
+        busyLabel="Discussing…"
         busy={discuss.isPending}
-        disabled={!topic.trim()}
+        disabled={!topic.trim() || missing.length > 0}
+        onCancel={onClose}
         onSubmit={() =>
           discuss.mutate(
             { workspace: ws, topic, ...(protocol ? { protocol } : {}) },
             {
               onSuccess: (op) => {
                 const view = op.result as { execution_id: string | null } | null
-                if (view?.execution_id) {
+                if (view?.execution_id && stillOpen.current) {
                   onClose()
                   void navigate({ to: '/w/$ws/discussions/$id', params: { ws, id: view.execution_id } })
                 }
@@ -283,11 +457,19 @@ export function DiscussDialog({ ws, open, onClose }: { ws: string; open: boolean
         <Field label="Topic">
           <Textarea value={topic} onChange={(e) => setTopic(e.target.value)} name="topic" />
         </Field>
-        <Field label="Protocol" hint="Empty: the bundled debate. Otherwise a workspace-relative file, e.g. protocols/review.yaml.">
-          <Input value={protocol} onChange={(e) => setProtocol(e.target.value)} name="protocol" />
-        </Field>
+        <Options>
+          <div className="col-span-2">
+            <Field
+              label="Protocol file"
+              hint="Empty: the built-in three-round debate. Otherwise a file in this workspace, such as protocols/review.yaml."
+            >
+              <Input value={protocol} onChange={(e) => setProtocol(e.target.value)} name="protocol" />
+            </Field>
+          </div>
+        </Options>
       </Form>
-      <ErrorBox error={discuss.error} />
+      {discuss.isPending && <StillRunning>The agents are taking turns.</StillRunning>}
+      <ErrorBox error={discuss.error ?? refusal} />
       <OperationError op={discuss.data} />
     </Dialog>
   )
@@ -305,23 +487,32 @@ export function ApproveDialog({
   onClose: () => void
 }) {
   const queries = useQueryClient()
-  const [by, setBy, error] = useIdentity()
+  const [by, setBy, error, remember] = useIdentity()
   const approve = useMutation({
     mutationFn: () => unwrap(relay().approve({ workspace: ws, taskId: task.id, by })),
     onSuccess: () => {
+      remember()
       void queries.invalidateQueries({ queryKey: [ws] })
       onClose()
     },
   })
   return (
-    <Dialog open={open} onClose={onClose} title="Approve task">
-      <p>
-        Record the human approval that closes <strong>{task.title}</strong>{' '}
-        <span className="font-mono text-muted">{task.id}</span>.
-      </p>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Approve task"
+      description="Your approval is the last step. It is recorded under your name and marks the task done."
+    >
+      <div className="rounded-md bg-subtle px-3.5 py-3">
+        <p className="font-medium">{task.title}</p>
+        <p className="mt-0.5 font-mono text-[12px] break-all text-muted">{task.id}</p>
+      </div>
       <IdentityField value={by} onChange={setBy} error={error} />
+      <ErrorBox error={approve.error} />
       <div className="flex justify-end gap-2">
-        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
         <Button
           variant="primary"
           disabled={!validIdentity(by) || approve.isPending}
@@ -330,7 +521,6 @@ export function ApproveDialog({
           Approve as human:{by || '…'}
         </Button>
       </div>
-      <ErrorBox error={approve.error} />
     </Dialog>
   )
 }

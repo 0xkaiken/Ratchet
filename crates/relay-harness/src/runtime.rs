@@ -11,7 +11,7 @@
 //!
 //! Every failure leaves as a sanitized [`AgentError`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use relay_domain::agent::{
@@ -111,6 +111,16 @@ pub trait HarnessProfile: Send + Sync {
     ) -> Result<Vec<String>, AgentError>;
     /// Adapter-translated restriction flags for one grant kind.
     fn grant_arguments(&self, kind: ExecutionGrantKind) -> Result<Vec<String>, AgentError>;
+    fn grant_arguments_with_mcp(
+        &self,
+        _kind: ExecutionGrantKind,
+        _config: &Path,
+    ) -> Result<Vec<String>, AgentError> {
+        Err(error(
+            AgentErrorKind::UnsupportedCapability,
+            "This harness cannot use an explicit MCP configuration.",
+        ))
+    }
     fn classify_exit(&self, exit_code: Option<i32>) -> ExitSemantics {
         if exit_code == Some(0) {
             ExitSemantics::Ok
@@ -119,6 +129,10 @@ pub trait HarnessProfile: Send + Sync {
         }
     }
     fn parse_output(&self, stdout: &str, stderr: &str) -> Result<ParsedOutput, AgentError>;
+    /// A recognized error envelope can explain a nonzero exit.
+    fn reported_failure(&self, _stdout: &str) -> Option<AgentError> {
+        None
+    }
     /// Whether a parsed session reference may be persisted (profile opt-in
     /// is checked separately).
     fn reports_session_ref(&self) -> bool {
@@ -164,6 +178,7 @@ pub struct HarnessAgent<P> {
     settings: AgentSettings,
     options: Option<HarnessOptions>,
     workspace_root: PathBuf,
+    mcp: Option<crate::mcp::McpSelection>,
 }
 
 impl<P: HarnessProfile> HarnessAgent<P> {
@@ -178,7 +193,13 @@ impl<P: HarnessProfile> HarnessAgent<P> {
             settings,
             options,
             workspace_root,
+            mcp: None,
         }
+    }
+
+    pub fn with_mcp(mut self, selection: Option<crate::mcp::McpSelection>) -> Self {
+        self.mcp = selection;
+        self
     }
 
     /// Profile grant → adapter default, translated to flags and checked
@@ -245,7 +266,7 @@ impl<P: HarnessProfile> HarnessAgent<P> {
 
         // 1) grant: profile → adapter default, translated to flags
         // 2) a grant never exceeds the declared capabilities
-        let (_, grant_args) = self.grant()?;
+        let (grant, mut grant_args) = self.grant()?;
         let declared = self.profile.capabilities();
 
         // 3) discovery
@@ -268,21 +289,6 @@ impl<P: HarnessProfile> HarnessAgent<P> {
         if let Some(options) = &self.options {
             argv.extend(options.extra_args.iter().cloned());
         }
-        argv.extend(grant_args);
-        if let Some(reference) = &request.resume_session_ref {
-            if reference.is_empty() {
-                return Err(error(
-                    AgentErrorKind::UnsupportedCapability,
-                    format!(
-                        "{name}: invalid session reference {}",
-                        py::repr_str(reference)
-                    ),
-                ));
-            }
-            ensure(declared, HarnessCapability::SessionResume)?;
-            argv.extend(self.profile.resume_arguments(reference)?);
-        }
-
         std::fs::create_dir_all(&self.workspace_root).map_err(|_| {
             error(
                 AgentErrorKind::Launch,
@@ -296,6 +302,40 @@ impl<P: HarnessProfile> HarnessAgent<P> {
         );
         env.insert("PYTHONIOENCODING".to_owned(), "utf-8".to_owned());
         env.insert("PYTHONUTF8".to_owned(), "1".to_owned());
+
+        let mcp = match &self.mcp {
+            Some(selection) => {
+                selection
+                    .prepare(
+                        &info.executable,
+                        &self.workspace_root,
+                        &env,
+                        grant == ExecutionGrantKind::ReadOnly,
+                    )
+                    .await?
+            }
+            None => crate::mcp::McpInvocation::default(),
+        };
+        if let Some(config) = &mcp.claude_config {
+            grant_args = self
+                .profile
+                .grant_arguments_with_mcp(grant, config.path())?;
+        }
+        argv.extend(grant_args);
+        argv.extend(mcp.args.iter().cloned());
+        if let Some(reference) = &request.resume_session_ref {
+            if reference.is_empty() {
+                return Err(error(
+                    AgentErrorKind::UnsupportedCapability,
+                    format!(
+                        "{name}: invalid session reference {}",
+                        py::repr_str(reference)
+                    ),
+                ));
+            }
+            ensure(declared, HarnessCapability::SessionResume)?;
+            argv.extend(self.profile.resume_arguments(reference)?);
+        }
 
         // 5) execution
         let timeout_s = self.timeout_s();
@@ -338,6 +378,9 @@ impl<P: HarnessProfile> HarnessAgent<P> {
                         semantics.as_str()
                     ),
                 ));
+            }
+            if let Some(err) = self.profile.reported_failure(&outcome.stdout.text) {
+                return Err(err);
             }
             return Err(error(
                 AgentErrorKind::Output,

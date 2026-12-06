@@ -380,6 +380,7 @@ pub struct ToolRun {
 pub struct RoomMember {
     pub agent: String,
     pub role: String,
+    pub model: Option<String>,
 }
 
 string_enum! {

@@ -24,6 +24,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
+      WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+      WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
       CSC_LINK: ${{ secrets.CSC_LINK }}
       CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
       APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -51,7 +53,7 @@ jobs:
       - name: Signing mode
         shell: bash
         run: |
-          if [ -n "$CSC_LINK$AZURE_TRUSTED_SIGNING_ENDPOINT" ]; then
+          if [ -n "$CSC_LINK$WIN_CSC_LINK$AZURE_TRUSTED_SIGNING_ENDPOINT" ]; then
             echo "RELAY_SIGNED_BUILD=1" >> "$GITHUB_ENV"
             echo "Signed build."
           else
@@ -111,6 +113,7 @@ jobs:
           path: |
             apps/desktop/dist/*.exe
             apps/desktop/dist/*.dmg
+            apps/desktop/dist/*.zip
             apps/desktop/dist/*.AppImage
             apps/desktop/dist/*.deb
             apps/desktop/dist/latest*.yml

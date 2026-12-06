@@ -19,6 +19,25 @@ pub struct AgentRow {
     pub model_display: String,
     /// `configured`, `not configured` or `harness-owned auth`.
     pub auth: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub configured_model: Option<String>,
+}
+
+/// An agent's advertised model ID and display name.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct ModelOption {
+    pub id: String,
+    pub label: String,
+}
+
+/// A registered MCP server. Runtime configuration stays with the CLI.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct McpServerOption {
+    pub name: String,
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

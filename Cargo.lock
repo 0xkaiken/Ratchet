@@ -1259,7 +1259,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "relay-api"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "relay-domain",
  "serde",
@@ -1268,7 +1268,7 @@ dependencies = [
 
 [[package]]
 name = "relay-cli"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "anstream",
  "anstyle",
@@ -1283,7 +1283,7 @@ dependencies = [
 
 [[package]]
 name = "relay-config"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "regex",
  "relay-domain",
@@ -1295,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "relay-domain"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "caseless",
  "regex",
@@ -1309,7 +1309,7 @@ dependencies = [
 
 [[package]]
 name = "relay-e2e"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "regex",
  "rusqlite",
@@ -1322,7 +1322,7 @@ dependencies = [
 
 [[package]]
 name = "relay-engine"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "relay-config",
  "relay-domain",
@@ -1336,19 +1336,20 @@ dependencies = [
 
 [[package]]
 name = "relay-harness"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "regex",
  "relay-domain",
  "rustix",
  "serde_json",
+ "tempfile",
  "tokio",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "relay-ops"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "relay-api",
  "relay-config",
@@ -1366,7 +1367,7 @@ dependencies = [
 
 [[package]]
 name = "relay-providers"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "relay-domain",
  "reqwest",
@@ -1375,7 +1376,7 @@ dependencies = [
 
 [[package]]
 name = "relay-server"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "axum",
  "relay-api",
@@ -1386,7 +1387,7 @@ dependencies = [
 
 [[package]]
 name = "relay-store"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "relay-domain",
  "rusqlite",
@@ -2480,10 +2481,11 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2",
  "toml",
 ]
 

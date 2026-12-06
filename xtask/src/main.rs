@@ -8,12 +8,19 @@
 //!   from the reference (`--check` fails on drift).
 //! * `ts-types [--check]` — regenerate the desktop app's TypeScript wire
 //!   types from `relay-api` (`--check` fails on drift).
+//! * `release-check [<tag>] [--notes-out <path>]` — tag/version/CHANGELOG
+//!   parity gate for a release.
+//! * `dist-cli --target <triple> --bin <path> --out <dir>` — one CLI
+//!   release archive and its checksum.
+//! * `smoke-cli <archive>` — run an unpacked archive's `relay` outside the
+//!   checkout.
 
 mod arch;
 mod gen_migrations;
 mod oracle;
 mod parity;
 mod reference;
+mod release;
 mod ts_types;
 
 use std::path::{Path, PathBuf};
@@ -36,9 +43,12 @@ fn main() -> ExitCode {
         "parity" => parity::run(),
         "gen-migrations" => gen_migrations::run(rest),
         "ts-types" => ts_types::run(rest),
+        "release-check" => release::check(rest),
+        "dist-cli" => release::dist_cli(rest),
+        "smoke-cli" => release::smoke_cli(rest),
         _ => {
             eprintln!(
-                "usage: cargo xtask <arch | reference | oracle --target reference|rust [-- <test args>] | parity | gen-migrations [--check] | ts-types [--check]>"
+                "usage: cargo xtask <arch | reference | oracle --target reference|rust [-- <test args>] | parity | gen-migrations [--check] | ts-types [--check] | release-check [<tag>] [--notes-out <path>] | dist-cli --target <triple> --bin <path> --out <dir> | smoke-cli <archive>>"
             );
             return ExitCode::from(2);
         }

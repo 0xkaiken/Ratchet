@@ -82,10 +82,23 @@ pub fn resolve_executable(
 pub fn which(command: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&path_var).collect();
+    if cfg!(windows) && std::env::var_os("NoDefaultCurrentDirectoryInExePath").is_none() {
+        dirs.insert(0, PathBuf::from("."));
+    }
+    search_path(command, dirs)
+}
+
+/// Background discovery never searches a workspace or relative PATH entries.
+pub fn which_on_absolute_path(command: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH").unwrap_or_default();
+    search_path(
+        command,
+        std::env::split_paths(&path_var).filter(|dir| dir.is_absolute()),
+    )
+}
+
+fn search_path(command: &str, dirs: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     if cfg!(windows) {
-        if std::env::var_os("NoDefaultCurrentDirectoryInExePath").is_none() {
-            dirs.insert(0, PathBuf::from("."));
-        }
         let pathext = std::env::var("PATHEXT")
             .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC".to_owned());
         let exts: Vec<String> = pathext

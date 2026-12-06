@@ -1,18 +1,35 @@
 // App settings in `<userData>/settings.json`: the explicitly saved
-// identity, the theme and the recent workspaces. No secrets, ever.
+// identity, theme, Room model defaults and recent workspaces.
 
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 
-import type { Settings } from '../shared/ipc'
+import { type Settings, mcpServers, roomModelDefaults } from '../shared/ipc'
 
 const RECENT = 10
 
-const defaults = (): Settings => ({ identity: null, theme: 'system', recent: [] })
+/** One entry per folder, however its path was spelled (`C:/x` and `C:\x`). */
+const folderKey = (path: string): string =>
+  process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path)
+
+function uniqueRecent(recent: Settings['recent']): Settings['recent'] {
+  const seen = new Set<string>()
+  return recent.filter((entry) => {
+    const key = folderKey(entry.path)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+const defaults = (): Settings => ({ identity: null, theme: 'system', recent: [], roomModelDefaults: {}, mcpServers: {} })
 
 export class SettingsStore {
-  private readonly file: string
+  readonly file: string
   private value: Settings
+  /** Called after every change (the window chrome follows the theme). */
+  onChange: ((settings: Settings) => void) | null = null
 
   constructor(userData: string) {
     this.file = join(userData, 'settings.json')
@@ -22,7 +39,13 @@ export class SettingsStore {
   private load(): Settings {
     try {
       const parsed = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<Settings>
-      return { ...defaults(), ...parsed, recent: Array.isArray(parsed.recent) ? parsed.recent : [] }
+      return {
+        ...defaults(),
+        ...parsed,
+        recent: Array.isArray(parsed.recent) ? uniqueRecent(parsed.recent) : [],
+        roomModelDefaults: roomModelDefaults.safeParse(parsed.roomModelDefaults).data ?? {},
+        mcpServers: mcpServers.safeParse(parsed.mcpServers).data ?? {},
+      }
     } catch {
       return defaults()
     }
@@ -33,16 +56,24 @@ export class SettingsStore {
   }
 
   update(patch: Partial<Settings>): Settings {
-    this.value = { ...this.value, ...patch }
-    writeFileSync(this.file, `${JSON.stringify(this.value, null, 2)}\n`)
+    const next = { ...this.value, ...patch }
+    const temporary = `${this.file}.${randomUUID()}.tmp`
+    try {
+      writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { flag: 'wx', mode: 0o600 })
+      renameSync(temporary, this.file)
+    } finally {
+      rmSync(temporary, { force: true })
+    }
+    this.value = next
+    this.onChange?.(this.get())
     return this.get()
   }
 
   remember(path: string): void {
-    const recent = [
-      { path, openedAt: new Date().toISOString() },
-      ...this.value.recent.filter((entry) => entry.path !== path),
-    ].slice(0, RECENT)
+    const recent = uniqueRecent([
+      { path: resolve(path), openedAt: new Date().toISOString() },
+      ...this.value.recent,
+    ]).slice(0, RECENT)
     this.update({ recent })
   }
 }

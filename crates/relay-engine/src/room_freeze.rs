@@ -247,12 +247,7 @@ pub fn resolve_implementer(
     room: &Room,
 ) -> Result<(String, Option<String>), FreezeError> {
     let implementer = AgentRole::Implementer.as_str();
-    let Some(agent_name) = room
-        .members
-        .iter()
-        .find(|m| m.role == implementer)
-        .map(|m| m.agent.clone())
-    else {
+    let Some(seat) = room.members.iter().find(|m| m.role == implementer) else {
         return refuse(
             "no_implementer_seat",
             format!(
@@ -261,7 +256,8 @@ pub fn resolve_implementer(
             ),
         );
     };
-    let Some(agent) = config.agent(&agent_name) else {
+    let agent_name = &seat.agent;
+    let Some(agent) = config.agent(agent_name) else {
         return refuse(
             "unknown_implementer",
             format!(
@@ -289,7 +285,10 @@ pub fn resolve_implementer(
             ),
         );
     }
-    Ok((agent_name, agent.model.clone()))
+    Ok((
+        agent_name.clone(),
+        seat.model.clone().or_else(|| agent.model.clone()),
+    ))
 }
 
 /// Effective-grant preflight on the constructed implementer: the adapter's
@@ -500,7 +499,10 @@ pub fn freeze_room_plan(
     };
     already(store.conn())?;
     let (implementer, configured_model) = resolve_implementer(config, room)?;
-    let model = request.implementer_model.clone().or(configured_model);
+    let model = request
+        .implementer_model
+        .clone()
+        .or_else(|| configured_model.clone());
 
     let (task, superseded) = match request.supersedes {
         None => {
@@ -532,13 +534,18 @@ pub fn freeze_room_plan(
         // the write lock: a serialized competitor never yields two
         // successors, a duplicate freeze, or a stale-seat writeback.
         let locked = open_room(conn, &room.id)?;
-        let (locked_implementer, _) = resolve_implementer(config, &locked)?;
+        let (locked_implementer, locked_model) = resolve_implementer(config, &locked)?;
         require(
             locked_implementer == implementer,
             "implementer_seat_changed",
             &format!(
                 "@implementer was rebound from '{implementer}' to '{locked_implementer}' before the freeze took its write lock — re-run 'relay room freeze'"
             ),
+        )?;
+        require(
+            locked_model == configured_model,
+            "implementer_model_changed",
+            "the @implementer model changed before the freeze took its write lock — re-run 'relay room freeze'",
         )?;
         already(conn)?;
         if let Some(target) = &superseded {

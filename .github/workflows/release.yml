@@ -1,0 +1,428 @@
+name: Release
+
+# The release pipeline (plan §10, R9). A `vX.Y.Z` tag on a commit reachable
+# from main runs the gate, the full CI, the CLI archives, the desktop
+# installers and their smoke tests, then creates a draft GitHub release
+# with every file and SHA256SUMS. The owner reviews the draft and publishes
+# it; publishing is what makes the update feed (latest*.yml) live.
+#
+# Unsigned builds never publish (plan §11): without signing secrets every
+# artifact is named `-unsigned` and the publish job refuses. A manual run
+# is a dry run: everything except the lineage gate and the publish job.
+#
+# Every release step is a `cargo xtask` or npm script, so it also runs
+# locally: release-check, dist-cli, smoke-cli, `npm run dist`,
+# `npm run smoke:packaged`.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  gate:
+    name: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Full history: the lineage gate needs origin/main.
+      - name: Checkout (complete history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # A tagged commit that is not reachable from main never publishes.
+      - name: Release lineage (tagged commit is on main)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          main_tip="$(git rev-parse --verify refs/remotes/origin/main)"
+          tag_commit="$(git rev-parse "${GITHUB_SHA}^{commit}")"
+          if ! git merge-base --is-ancestor "$tag_commit" "$main_tip"; then
+            echo "::error::refusing release: $tag_commit is not reachable from origin/main ($main_tip)"
+            exit 1
+          fi
+          echo "lineage ok: $tag_commit is reachable from origin/main"
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      # Tag == Cargo.toml == package.json == package-lock.json, and a dated
+      # CHANGELOG section, which becomes the release notes. A manual run
+      # checks the workspace version as if it were tagged.
+      - name: Tag, version and CHANGELOG parity
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; else tag=""; fi
+          cargo xtask release-check $tag --notes-out "$RUNNER_TEMP/notes.md"
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/notes.md
+          if-no-files-found: error
+          retention-days: 30
+
+  ci:
+    name: ci
+    needs: gate
+    uses: ./.github/workflows/ci.yml
+
+  cli:
+    name: cli / ${{ matrix.target }}
+    needs: gate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, smoke: true }
+          # aws-lc-sys builds for Windows arm64 with clang-cl only.
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm, smoke: true }
+          - { target: x86_64-apple-darwin, os: macos-latest, smoke: false }
+          - { target: aarch64-apple-darwin, os: macos-latest, smoke: true }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, smoke: true }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, smoke: true }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CC_aarch64_pc_windows_msvc: clang-cl
+      CXX_aarch64_pc_windows_msvc: clang-cl
+      WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+      WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build relay
+        run: cargo build --release --locked -p relay-cli --target ${{ matrix.target }}
+
+      # Linux binaries are not signed; Windows and macOS ones are when the
+      # secrets exist. `signed` names the artifacts.
+      - name: Signing mode
+        id: signing
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) [ -n "$AZURE_TRUSTED_SIGNING_ENDPOINT$WIN_CSC_LINK" ] && signed=1 ;;
+            macOS) [ -n "$CSC_LINK" ] && [ -n "$APPLE_ID" ] && signed=1 ;;
+            Linux) signed=1 ;;
+          esac
+          if [ "${signed:-}" = 1 ]; then
+            echo "suffix=" >> "$GITHUB_OUTPUT"
+          else
+            echo "suffix=-unsigned" >> "$GITHUB_OUTPUT"
+            echo "::warning::No signing secrets: unsigned build, never publish it."
+          fi
+          exe=relay; [ "$RUNNER_OS" = Windows ] && exe=relay.exe
+          echo "bin=target/${{ matrix.target }}/release/$exe" >> "$GITHUB_OUTPUT"
+
+      - name: Sign relay.exe (Azure Trusted Signing)
+        if: runner.os == 'Windows' && env.AZURE_TRUSTED_SIGNING_ENDPOINT != ''
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_CODE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_CERT_PROFILE }}
+          files: ${{ github.workspace }}/${{ steps.signing.outputs.bin }}
+          file-digest: SHA256
+          timestamp-digest: SHA256
+
+      - name: Sign relay.exe (certificate)
+        if: runner.os == 'Windows' && env.AZURE_TRUSTED_SIGNING_ENDPOINT == '' && env.WIN_CSC_LINK != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'cert.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WIN_CSC_LINK))
+          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
+            /f $pfx /p $env:WIN_CSC_KEY_PASSWORD '${{ steps.signing.outputs.bin }}'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item $pfx
+
+      # Developer ID + hardened runtime, then notarized. A bare binary can't
+      # be stapled; Gatekeeper checks the notarization online.
+      - name: Sign and notarize relay (macOS)
+        if: runner.os == 'macOS' && env.CSC_LINK != '' && env.APPLE_ID != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          security create-keychain -p "" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "" "$keychain"
+          echo "$CSC_LINK" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "" "$keychain"
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          bin="${{ steps.signing.outputs.bin }}"
+          codesign --force --options runtime --timestamp --keychain "$keychain" \
+            --sign "Developer ID Application" "$bin"
+          ditto -c -k "$bin" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --wait \
+            --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID"
+
+      - name: Archive
+        shell: bash
+        run: cargo xtask dist-cli --target ${{ matrix.target }} --bin "${{ steps.signing.outputs.bin }}" --out dist
+
+      # The installed CLI: --version, init and status in an empty
+      # workspace outside the checkout.
+      - name: Smoke the archive
+        if: matrix.smoke
+        shell: bash
+        run: |
+          ext=tar.gz; [ "$RUNNER_OS" = Windows ] && ext=zip
+          cargo xtask smoke-cli dist/relay-v*-${{ matrix.target }}.$ext
+
+      - name: Upload archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cli-${{ matrix.target }}${{ steps.signing.outputs.suffix }}
+          path: dist/relay-v*
+          if-no-files-found: error
+          retention-days: 30
+
+      # The desktop jobs bundle this binary; electron-builder signs it
+      # again as part of the app.
+      - name: Upload binary for the desktop app
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sidecar-${{ matrix.target }}
+          path: ${{ steps.signing.outputs.bin }}
+          if-no-files-found: error
+          retention-days: 7
+
+  desktop:
+    name: desktop / ${{ matrix.name }}
+    needs: cli
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # NSIS installers per arch and for both, a portable exe per arch.
+          - name: windows
+            os: windows-latest
+            sidecars: x86_64-pc-windows-msvc:x64 aarch64-pc-windows-msvc:arm64
+            app: dist/win-unpacked/Relay.exe
+          # A universal app around a lipo'd universal sidecar.
+          - name: macos
+            os: macos-latest
+            sidecars: x86_64-apple-darwin:x64 aarch64-apple-darwin:arm64
+            app: dist/mac-universal/Relay.app/Contents/MacOS/Relay
+          - name: linux-x64
+            os: ubuntu-latest
+            sidecars: x86_64-unknown-linux-gnu:x64
+            app: dist/linux-unpacked/relay-desktop
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+            sidecars: aarch64-unknown-linux-gnu:arm64
+            app: dist/linux-arm64-unpacked/relay-desktop
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/desktop
+    env:
+      WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+      WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+      AZURE_CODE_SIGNING_ACCOUNT: ${{ secrets.AZURE_CODE_SIGNING_ACCOUNT }}
+      AZURE_CERT_PROFILE: ${{ secrets.AZURE_CERT_PROFILE }}
+      AZURE_PUBLISHER_NAME: ${{ secrets.AZURE_PUBLISHER_NAME }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download sidecars
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: sidecar-*
+          path: ${{ runner.temp }}/sidecars
+
+      # Linux is signed by nobody, so it always counts as signed. The
+      # updater runs only in RELAY_SIGNED_BUILD builds.
+      - name: Signing mode and sidecars
+        id: signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS" in
+            Windows) [ -n "$WIN_CSC_LINK$AZURE_TRUSTED_SIGNING_ENDPOINT" ] && signed=1 ;;
+            macOS) [ -n "$CSC_LINK" ] && [ -n "$APPLE_ID" ] && signed=1 ;;
+            Linux) signed=1 ;;
+          esac
+          if [ "${signed:-}" = 1 ]; then
+            echo "RELAY_SIGNED_BUILD=1" >> "$GITHUB_ENV"
+            echo "suffix=" >> "$GITHUB_OUTPUT"
+          else
+            echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
+            echo "suffix=-unsigned" >> "$GITHUB_OUTPUT"
+            echo "::warning::No signing secrets: unsigned build, never publish it."
+          fi
+          exe=relay; [ "$RUNNER_OS" = Windows ] && exe=relay.exe
+          if [ "$RUNNER_OS" = macOS ]; then
+            lipo -create -output "$RUNNER_TEMP/relay" \
+              "$RUNNER_TEMP/sidecars/sidecar-x86_64-apple-darwin/relay" \
+              "$RUNNER_TEMP/sidecars/sidecar-aarch64-apple-darwin/relay"
+            echo "RELAY_BIN=$RUNNER_TEMP/relay" >> "$GITHUB_ENV"
+          else
+            for pair in ${{ matrix.sidecars }}; do
+              target="${pair%%:*}"; arch="${pair##*:}"
+              echo "RELAY_BIN_${arch^^}=$RUNNER_TEMP/sidecars/sidecar-$target/$exe" >> "$GITHUB_ENV"
+            done
+          fi
+
+      # electron-builder's bundled fpm (for the .deb) is x86_64 only.
+      - name: System fpm (Linux arm64)
+        if: runner.os == 'Linux' && runner.arch == 'ARM64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ruby ruby-dev build-essential
+          sudo gem install --no-document fpm
+          echo "USE_SYSTEM_FPM=true" >> "$GITHUB_ENV"
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # stage-sidecar restores the execute bit artifacts drop. The combined
+      # portable exe duplicates the per-arch ones.
+      - name: Build installers
+        shell: bash
+        run: |
+          npm run dist
+          rm -f "dist/Relay-Portable-$(node -p "require('./package.json').version").exe"
+
+      - name: Packaged smoke test
+        shell: bash
+        run: |
+          app="$PWD/${{ matrix.app }}"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            RELAY_PACKAGED_APP="$app" xvfb-run --auto-servernum npm run smoke:packaged
+          else
+            RELAY_PACKAGED_APP="$app" npm run smoke:packaged
+          fi
+
+      - name: Upload installers
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: desktop-${{ matrix.name }}${{ steps.signing.outputs.suffix }}
+          path: |
+            apps/desktop/dist/*.exe
+            apps/desktop/dist/*.dmg
+            apps/desktop/dist/*.zip
+            apps/desktop/dist/*.AppImage
+            apps/desktop/dist/*.deb
+            apps/desktop/dist/*.blockmap
+            apps/desktop/dist/latest*.yml
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: draft GitHub release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [gate, ci, cli, desktop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: artifacts
+
+      - name: Refuse unsigned builds
+        shell: bash
+        run: |
+          unsigned="$(ls artifacts | grep -- '-unsigned$' || true)"
+          if [ -n "$unsigned" ]; then
+            echo "::error::unsigned artifacts never publish:"
+            echo "$unsigned"
+            exit 1
+          fi
+
+      - name: Collect files and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir release
+          find artifacts -mindepth 2 -maxdepth 2 -type f \
+            \( -path 'artifacts/cli-*' -o -path 'artifacts/desktop-*' \) \
+            ! -name '*.sha256' -exec cp {} release/ \;
+          (cd release && sha256sum * > SHA256SUMS)
+          cat release/SHA256SUMS
+
+      # Reruns converge: an existing draft gets its files replaced.
+      - name: Create or update the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG exists: replacing its files"
+          else
+            prerelease=""; case "$TAG" in *-*) prerelease="--prerelease" ;; esac
+            gh release create "$TAG" --draft --verify-tag $prerelease \
+              --title "Relay $TAG" --notes-file artifacts/release-notes/notes.md
+          fi
+          gh release upload "$TAG" release/* --clobber

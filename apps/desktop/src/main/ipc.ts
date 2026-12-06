@@ -16,6 +16,7 @@ import {
 } from '../shared/ipc'
 import { APP_METHODS, type AppMethod, RELAY_METHODS, appChannel, relayChannel } from '../shared/methods'
 import { request } from './client'
+import { ConfigRefusal, addAgent, readSetup, removeAgent, setAgentModel, setRole } from './config'
 import { isAppUrl } from './security'
 import type { SettingsStore } from './settings'
 import type { Workspaces } from './workspaces'
@@ -42,6 +43,30 @@ export function registerIpc(workspaces: Workspaces, settings: SettingsStore, dev
   const pickFolder = async (title: string): Promise<string | null> => {
     const picked = await dialog.showOpenDialog({ title, properties: ['openDirectory', 'createDirectory'] })
     return picked.canceled ? null : (picked.filePaths[0] ?? null)
+  }
+
+  /**
+   * Apply one edit to a workspace's relay.yaml, then ask its engine to read
+   * the file. A configuration the engine refuses is rolled back, so the
+   * file on disk is always one the engine accepts.
+   */
+  const editConfig = async (workspace: string, edit: (root: string) => () => void): Promise<ApiResult> => {
+    const root = workspaces.path(workspace)
+    const connection = workspaces.connection(workspace)
+    if (!root || !connection) return failure('sidecar_unavailable', 'the workspace engine is not ready')
+    let undo: () => void
+    try {
+      undo = edit(root)
+    } catch (err) {
+      if (err instanceof ConfigRefusal) return failure('config_refused', err.message)
+      throw err
+    }
+    const check = await request(connection, { method: 'GET', path: '/v1/status/report' })
+    if (!check.ok) {
+      undo()
+      return failure('config_refused', check.message)
+    }
+    return success(readSetup(root))
   }
 
   const handlers: { [M in AppMethod]: (input: z.output<(typeof appSchemas)[M]>) => Promise<ApiResult> } = {
@@ -77,8 +102,35 @@ export function registerIpc(workspaces: Workspaces, settings: SettingsStore, dev
       const patch: Parameters<SettingsStore['update']>[0] = {}
       if (input.identity !== undefined) patch.identity = input.identity
       if (input.theme !== undefined) patch.theme = input.theme
+      if (input.roomModels) {
+        const { workspace, models } = input.roomModels
+        patch.roomModelDefaults = { ...settings.get().roomModelDefaults, [workspace]: models }
+      }
+      if (input.mcpSelection) {
+        const { workspace, agent, servers } = input.mcpSelection
+        const current = settings.get().mcpServers
+        patch.mcpServers = {
+          ...current,
+          [workspace]: { ...current[workspace], [agent]: [...new Set(servers)].sort() },
+        }
+      }
       return success(settings.update(patch))
     },
+    agentSetup: async (input) => {
+      const root = workspaces.path(input.workspace)
+      if (!root) return failure('not_found', 'workspace is not open')
+      try {
+        return success(readSetup(root))
+      } catch (err) {
+        if (err instanceof ConfigRefusal) return failure('config_refused', err.message)
+        throw err
+      }
+    },
+    addAgent: async ({ workspace, ...agent }) => editConfig(workspace, (root) => addAgent(root, agent)),
+    removeAgent: async (input) => editConfig(input.workspace, (root) => removeAgent(root, input.name)),
+    setAgentModel: async (input) =>
+      editConfig(input.workspace, (root) => setAgentModel(root, input.name, input.model)),
+    setRole: async (input) => editConfig(input.workspace, (root) => setRole(root, input.role, input.agent)),
   }
 
   for (const method of APP_METHODS) {

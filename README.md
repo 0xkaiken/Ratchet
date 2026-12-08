@@ -1,159 +1,181 @@
 # Ratchet
 
-Ratchet is a local-first orchestration runtime for AI models, coding agents and
-the tools around them. It gives agents shared, durable state and coordinates
-bounded handoffs between them.
+Running coding agents across separate terminal tabs works until one contradicts what another decided an hour ago, or declares a patch finished when tests never ran.
 
-This repository holds the native build of Ratchet:
+Ratchet keeps models out of workflow state. It is a local-first orchestration runtime for AI models and coding agents that holds every task, message, and decision in one SQLite ledger inside your repository. Models write opinions, plans, reviews, and diffs. Ratchet runs the state machine, enforces turn budgets, checks your test command, and leaves every task open until a named human signs off.
 
-- **`ratchet` CLI:** one dependency-free executable (Rust) for Windows, macOS
-  and Linux.
-- **Ratchet Desktop:** an installable desktop app (Electron + React) that runs
-  the same `ratchet` binary as a local sidecar.
+This repository builds both products from one Rust core:
 
-Ratchet began as a native rewrite of the earlier Python implementation at
-[`utkuvibing/relay`](https://github.com/utkuvibing/relay) (pinned for
-historical reference in [`reference.toml`](reference.toml)).
+- **`ratchet` CLI.** One Rust binary with bundled SQLite for Windows, macOS, and Linux. No Python install or external database required.
+- **Ratchet Desktop.** An Electron and React app that spawns the same `ratchet` binary as a local sidecar per workspace.
+
+![Ratchet Desktop walkthrough of workspace overview, live Room exchange, decision provenance, and deliberate build approval](docs/assets/demo.gif)
+
+## How work moves through Ratchet
+
+Every initialized repository holds a `ratchet.yaml` config file and a `.ratchet/ratchet.sqlite3` ledger. Four workflows operate on that ledger in both the CLI and Ratchet Desktop.
+
+### Persistent Rooms
+
+A Room is a workspace channel with fixed role seats such as `@planner`, `@architect`, `@implementer`, and `@reviewer`. Each seat binds to an API model or a local coding agent and answers questions from context rebuilt out of canonical Room records. If a runner rejects session resume, Ratchet falls back once to a fresh run and logs the fallback in the ledger.
+
+Room seats run read-only. Inside a Room, an agent cannot edit files, run mutating shell commands, or invoke write MCP servers. When a thread settles on a choice, `@planner` records a structured decision that cites earlier messages. When a plan is ready, a human freezes that planner reply into a Room-bound task that enters implementation without re-running planning.
+
+![Ratchet Desktop Room screen with seated agents on the right rail and a Markdown answer with a Rust snippet](docs/assets/room.png)
+
+### Builds with verification and human sign-off
+
+`ratchet build` refuses to start on a dirty git working tree so every recorded diff belongs only to that build. From there, a task walks nine states in order: `created`, `context_ready`, `plan_ready`, `implementing`, `implemented`, `verifying`, `reviewing`, `approval_required`, and `done`.
+
+After the implementer edits code, Ratchet runs your configured verification command, stores the diff and exit status as ledger evidence, and hands the result to a reviewer that must reply in Ratchet's structured review JSON. Failed checks or review findings enter a bounded fix loop. Even after tests and review pass, the build parks at `approval_required`. Nothing closes a task except a human signing off by name.
+
+![Ratchet Desktop task detail with the nine-state rail parked at Approval and the ledger timeline](docs/assets/task-approval.png)
+
+### Bounded discussions
+
+`ratchet discuss` runs a declarative YAML protocol inside a dedicated Room. The bundled `debate` protocol seats `architect`, `critic`, `repository_expert`, and `moderator` through independent analysis, three rounds of critique and rebuttal, and a final synthesis.
+
+Budgets are hard caps. When a discussion hits `max_agent_turns` or `max_blocking_messages`, Ratchet stops and writes a durable escalation with the exact reason. It never raises limits behind your back. Inspect the partial outputs, raise the cap in `ratchet.yaml` if the thread needs more rounds, and resume from the ledger. Finishing a debate writes a synthesis, not a build approval.
+
+![Ratchet Desktop discussion screen with all eight stages of the debate protocol and each seat status](docs/assets/discussion.png)
+
+### Decision provenance with `why`
+
+Three weeks after a debate or a Room decision, nobody remembers which message convinced the planner. `ratchet why <decision_id>` opens `.ratchet/ratchet.sqlite3` read-only and rebuilds the chain from the ledger alone: the accepted statement, the rationale, the exact request and reply, cited messages, backing runs, and any decision it replaced. If an older ledger lacks a link, `why` prints the missing link instead of guessing.
+
+| Workspace overview | Decision provenance |
+| --- | --- |
+| ![Ratchet Desktop workspace overview with approval banner, active task rail, quick-start matrix, and recent tasks](docs/assets/overview.png) | ![Ratchet Desktop Why screen with the accepted decision, reply JSON, original request, and cited proposal](docs/assets/why.png) |
+
+## Quick start
+
+Initialize a repository and check what Ratchet detects:
+
+```bash
+cd my-project
+ratchet init                   # writes ratchet.yaml, .ratchet/profile.yaml, and the SQLite ledger
+ratchet status                 # agents, auth status, recent tasks, active Room
+export OPENAI_API_KEY=...      # API keys live in your environment or .env, never ratchet.yaml
+ratchet ask gpt "What does this repository do?"
+```
+
+Coding agents keep their own logins and run as managed child processes. Add Claude Code, Codex, or Antigravity to `ratchet.yaml` with `backend: runner`, bind roles, and point `verification` at your test command:
+
+```yaml
+agents:
+  claude:
+    backend: runner
+    adapter: claude_code
+  codex:
+    backend: runner
+    adapter: codex_cli
+    runner:
+      grant: workspace_write
+  gpt:
+    backend: api
+    adapter: openai
+    model: gpt-5.4
+
+roles:
+  planner: claude
+  implementer: codex
+  reviewer: gpt
+
+verification:
+  program: cargo
+  args: ["test"]
+  timeout_seconds: 120
+```
+
+Legacy configs that still use `backend: harness` or a `harness:` block continue to parse as aliases for `runner`.
+
+Once agents and roles are wired up, run builds, Rooms, debates, and provenance queries from the same workspace:
+
+```bash
+ratchet build "Add a --json flag to the export command"
+ratchet inspect <task_id>
+ratchet approve <task_id> --by alex
+
+ratchet room create "Rate-limit redesign"
+ratchet room ask @planner "Fixed window or sliding window per API key?" --by alex
+ratchet room decide @planner "Adopt a 60s Redis sliding window?" --by alex
+ratchet room graph "Rate-limit redesign"
+ratchet why <decision_id>
+
+ratchet discuss "Should session tokens move from Postgres to Redis?"
+```
+
+Ratchet Desktop runs the same operations from a window. Open a folder, add or bind agents on the Agents screen, choose per-seat models or per-agent MCP servers, and launch a build, ask, Room, or discussion without hand-editing YAML. The Agents screen edits `ratchet.yaml` in place without stripping your comments. If validation fails, it rolls the file back.
+
+## Architecture choices
+
+Ratchet started as a Python prototype at [`utkuvibing/relay`](https://github.com/utkuvibing/relay), pinned in [`reference.toml`](reference.toml) as a read-only behavior reference. Distributing Python with eight runtime dependencies made every `ratchet status` call wait on imports and ruled out clean signed desktop installers. Rewriting the core in Rust fixed both. Ledger schema v9 did not change, so existing ledgers open in either build.
+
+Three deliberate trade-offs shape the native build:
+
+- **One sidecar binary, no native Node addon.** Ratchet Desktop spawns `ratchet serve --sidecar`, sends a session token over stdin, and talks over authenticated loopback HTTP and WebSocket. A crashed coding agent cannot take the window down, and the CLI, headless server mode via `ratchet serve`, and Desktop all execute one code path. When stdin closes, the sidecar terminates its child runner process tree through a Windows Job Object or POSIX process group.
+- **Sandboxed renderer.** The Electron renderer runs with `contextIsolation: true`, `sandbox: true`, no Node access, and one frozen `window.ratchet` IPC bridge that the main process validates. It never sees the sidecar token or socket. Agent Markdown renders raw HTML as plain text and blocks remote links and images.
+- **Electron over Tauri.** Installers weigh roughly 90 to 120 MB, heavier than Tauri. We accepted that cost so Windows, macOS, and Linux all run one Chromium engine with no WebView2 or WebKitGTK drift.
 
 ## Install
 
-Download from the
-[latest release](https://github.com/0xkaiken/Ratchet/releases/latest):
+Download builds from the [latest GitHub release](https://github.com/0xkaiken/Ratchet/releases/latest) once published:
 
-- **Ratchet Desktop**: `Ratchet-Setup-<version>-<arch>.exe` (Windows x64 or arm64;
-  `Ratchet-Setup-<version>.exe` installs either),
-  `Ratchet-<version>-universal.dmg` (macOS), `Ratchet-<version>-<arch>.AppImage`
-  or `ratchet-desktop_<version>_<arch>.deb` (Linux). The `ratchet` CLI is inside
-  the app (`resources/bin`).
-- **CLI only**: `ratchet-v<version>-<target>.zip` (Windows) or `.tar.gz`
-  (macOS, Linux). Unpack it and put `ratchet` on your `PATH`. Every file is
-  listed in the release's `SHA256SUMS`:
+- **Ratchet Desktop.** Windows x64 and arm64 NSIS installers named `Ratchet-Setup-<version>.exe` plus portable executables, a macOS universal `.dmg`, and Linux AppImage or `.deb` packages. The `ratchet` CLI sits inside the app under `resources/bin`.
+- **CLI archive.** `ratchet-v<version>-<target>.zip` on Windows or `.tar.gz` on macOS and Linux. Unpack it and put `ratchet` on your `PATH`.
+
+Verify downloads against the release `SHA256SUMS` file:
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-## Quick start
+## Project status
 
-```bash
-cd my-project
-ratchet init                   # writes ratchet.yaml and .ratchet/, opens the ledger
-ratchet status                 # agents, auth, tasks
-export OPENAI_API_KEY=...      # keys come from the environment, never ratchet.yaml
-ratchet ask gpt "What does this repository do?"
-```
+Every runtime and desktop slice from R0 through R8 passes the black-box oracle E2E suite against the native Rust build. That covers the full CLI command set, build engine and review loop, conversation bus, declarative protocol runner, persistent Rooms, `why` provenance, loopback `/v1` API and WebSocket server, CLI server mode via `RATCHET_SERVER_URL`, sidecar lifecycle, and every Ratchet Desktop screen and installer target.
 
-Coding agents (Claude Code, Codex, Antigravity) are added to `ratchet.yaml`
-as runner agents and keep their own login (`backend: harness` / `harness:` is
-also accepted as a backward-compatibility alias):
-
-```yaml
-agents:
-  claude: {backend: runner, adapter: claude_code}
-roles:
-  planner: claude
-  implementer: claude
-```
-
-```bash
-ratchet build "Add a --json flag to the export command"
-ratchet inspect <task_id>                     # transitions, evidence, review findings
-ratchet approve <task_id> --by human:<you>    # the human approval that closes it
-ratchet room create design                    # a persistent Room with a seat per bound role
-ratchet room ask --by human:<you> @planner "How should we split this?"  # see `ratchet room --help`
-```
-
-Ratchet Desktop does the same from a window: open a folder, add agents on
-the Agents screen, then start a build, an ask, a Room or a discussion.
-
-## Status
-
-The native `ratchet` binary runs the full P0–P9 surface — `init`, `status`,
-`ask`, `build`, `continue`, `approve`, `task-create`, `message-send`,
-`history`, `inspect`, `discuss`, `inspect-discussion`, `why`, `serve` and
-every `ratchet room` command. Builds route stage signals through the
-conversation bus, and bounded discussions run a declarative protocol (the
-bundled three-round debate or a custom YAML) in a dedicated Room, stop at
-their budgets with a durable escalation, and resume from the ledger.
-Persistent Rooms hold stable role seats and a canonical feed. Their seats
-answer targeted asks with a reconstructed participant context and an honest
-session-resume fallback, and promote consequential decisions. A human freeze
-of a planner's Room plan binds a Room task that builds like any other, and
-`room graph` shows the canonical plan, decision and finding graph.
-`ratchet why` explains any decision from the ledger alone, naming every link
-an older ledger lacks. `ratchet serve` exposes the workspace as the
-authenticated loopback `/v1` API with a replayable event WebSocket, and with
-`RATCHET_SERVER_URL` set the CLI sends `status`, `task-create`,
-`message-send`, `approve`, `room graph` and `discuss` to a running server.
-`ratchet serve --sidecar` (token on stdin, one JSON ready line, exit and
-runner tree-kill on stdin EOF) is the process the Electron desktop app drives,
-and the server carries the rest of the operations (history, inspect, why,
-discussions, every Room command, and `202` background operations for `ask`,
-`build`, `continue`, `discuss`, Room asks and decisions). The Electron shell
-runs one sidecar per open workspace behind a validated `window.ratchet`
-bridge, enforces the security baseline, and cleans up every sidecar when the
-app exits. Its screens cover the CLI: Rooms (feed, seats, ask, decide,
-freeze, close, graph), discussions, the build timeline with Continue and a
-deliberate Approve, runs, `why`, agents and settings. `npm run dist` builds
-the installers (NSIS + portable on Windows, a universal `.dmg`, AppImage +
-`.deb`) with the release `ratchet` binary inside.
-
-R9 (release) is built and waits on the owner: `release.yml` turns a
-`vX.Y.Z` tag on `main` into a draft GitHub release (CLI archives for six
-targets, installers for Windows/macOS/Linux on x64 and arm64, checksums,
-the CHANGELOG section as notes) after the full CI, and refuses unsigned
-builds. See [`docs/RELEASING.md`](docs/RELEASING.md).
-
-| Slice | Scope |
-| --- | --- |
-| R0 ✅ | Workspace, CI, oracle suite skeleton |
-| R1 ✅ | Ledger schema v9, config, discovery; `init`, `status` |
-| R2 ✅ | Runner runtime, API adapter; `ask` |
-| R3 ✅ | Build engine: lifecycle, verification, review contract, fix loop; `build`, `continue`, `approve` |
-| R4 ✅ | Conversation bus, delivery, policy, in-build stage signals; `task-create`, `message-send`, `history`, `inspect` |
-| R5 ✅ | Protocol definitions and runner, stage policy, discussion view; `discuss`, `inspect-discussion` |
-| R6 ✅ | Rooms: lifecycle, seats, feed, participant context, decisions, freeze, Room-bound builds, graph; `ratchet room *`, `message-send --room` |
-| R7 ✅ | Decision provenance, `ratchet why`; `ratchet serve` REST + event WebSocket; CLI server mode |
-| R8 ✅ | Sidecar mode, endpoint additions, Ratchet Desktop (Electron + React): shell, screens, installers (signing pending accounts) |
-| R9 🚧 | Cut-over, first signed release: pipeline, version and docs done; signing accounts and the first tag are the owner's |
+The release workflow in [`.github/workflows/release.yml`](.github/workflows/release.yml) builds six CLI targets and cross-platform desktop installers, runs full CI and packaged smoke tests, and refuses to publish unsigned artifacts. Cutting the first signed public release tag still waits on the repository owner's Windows and macOS signing accounts. See [`docs/RELEASING.md`](docs/RELEASING.md) for the release checklist.
 
 ## Development
 
-Requires the Rust toolchain from `rust-toolchain.toml` (rustup installs it).
+Building the Rust workspace requires the toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml):
 
 ```bash
 cargo clippy --workspace --all-targets -- -D warnings
-cargo xtask arch                          # crate dependency directions
-cargo xtask oracle --target rust          # black-box E2E suite vs. the native build
-cargo xtask ts-types                      # regenerate the desktop app's TypeScript DTO types
+cargo xtask arch                  # verify crate dependency directions
+cargo xtask oracle --target rust  # black-box E2E oracle suite against the Rust binary
+cargo xtask ts-types              # regenerate desktop TypeScript DTOs from ratchet-api
+cargo xtask release-check         # verify version parity and CHANGELOG formatting
 ```
 
-Ratchet Desktop (`apps/desktop`, Electron + React) needs Node 24 and a
-`cargo build -p ratchet-cli -p ratchet-e2e --bins` (the app drives `target/debug/ratchet` as its
-sidecar unless `RATCHET_BIN` points elsewhere; the E2E suite also uses the
-fake runner):
+Running Ratchet Desktop locally requires Node 24 and debug builds of `ratchet` and `fake-runner`:
 
 ```bash
+cargo build -p ratchet-cli -p ratchet-e2e --bins
 cd apps/desktop
 npm ci
-npm run dev        # the app with hot reload
-npm run typecheck && npm run lint && npm test
-npm run e2e        # Playwright-for-Electron against the real sidecar
-npm run dist       # installers in dist/ (needs `cargo build --release -p ratchet-cli`)
+npm run dev        # Electron app with hot reload against target/debug/ratchet
+npm run typecheck
+npm run lint
+npm test
+npm run e2e        # Playwright for Electron against the real sidecar
 ```
 
-Releases: [`docs/RELEASING.md`](docs/RELEASING.md) (`cargo xtask
-release-check`, `dist-cli`, `smoke-cli` run every release step locally).
+To package installers locally into `apps/desktop/dist/`, build the release CLI first:
 
-## Documents
+```bash
+cargo build --release -p ratchet-cli
+cd apps/desktop
+npm run dist
+```
 
-- [`docs/plans/native-rewrite-plan.md`](docs/plans/native-rewrite-plan.md):
-  architecture, technology choices, oracle strategy, slices, distribution.
-- [`docs/SPEC.md`](docs/SPEC.md): the product specification. Appendix E
-  covers the native runtime and desktop distribution.
-- [`AGENTS.md`](AGENTS.md): working rules for coding agents in this repo.
-- [`CHANGELOG.md`](CHANGELOG.md): what each release changed.
-- [`docs/RELEASING.md`](docs/RELEASING.md): how a release is cut.
+## Further reading
+
+- [`docs/SPEC.md`](docs/SPEC.md) holds the product specification, state machine, evidence rules, Room semantics, and native desktop rules in Appendix E.
+- [`docs/plans/native-rewrite-plan.md`](docs/plans/native-rewrite-plan.md) covers crate layout, dependency directions, oracle testing, and packaging decisions.
+- [`docs/RELEASING.md`](docs/RELEASING.md) documents local and CI release steps.
+- [`CHANGELOG.md`](CHANGELOG.md) lists release changes.
+- [`AGENTS.md`](AGENTS.md) sets working and verification rules for coding agents in this repository.
 
 ## License
 

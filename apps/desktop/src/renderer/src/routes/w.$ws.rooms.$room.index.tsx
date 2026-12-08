@@ -1,14 +1,26 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { Check, Copy, GitFork, Hammer, LoaderCircle, MessagesSquare } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { Check, ChevronRight, Copy, GitFork, Hammer, LoaderCircle, MessagesSquare } from 'lucide-react'
+import { type CSSProperties, useEffect, useRef, useState } from 'react'
 
 import { ROLES } from '@/components/actions'
-import { Empty, ErrorBox, Id, Loading, PageHeader, Section, StateBadge, Text, When, inlineLink } from '@/components/common'
+import {
+  Empty,
+  ErrorBox,
+  Id,
+  Loading,
+  PageHeader,
+  RoleOrb,
+  StateBadge,
+  Text,
+  When,
+  inlineLink,
+  roleGlowColor,
+} from '@/components/common'
 import { IdentityField, useIdentity, validIdentity } from '@/components/identity'
 import { Markdown } from '@/components/markdown'
-import { useStart } from '@/components/start'
 import { ModelSelect } from '@/components/model-select'
+import { useStart } from '@/components/start'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Field, Input, Select } from '@/components/ui/field'
@@ -31,69 +43,58 @@ function RoomScreen() {
   const { room: data, feed } = room.data
   const open = data.status === 'open'
   return (
-    <div className="flex h-full min-h-[520px] flex-col gap-5">
-      <PageHeader
-        crumbs={[{ label: 'Rooms', to: '/w/$ws/rooms', params: { ws } }]}
-        title={data.name}
-        meta={
-          <>
-            <StateBadge state={data.status} />
-            <Id id={data.id} />
-            <span className="text-[12px]">
-              Created <When at={data.created_at} />
-            </span>
-          </>
-        }
-        actions={
-          <>
-            <Link to="/w/$ws/rooms/$room/graph" params={{ ws, room: id }} className={buttonVariants()}>
-              <GitFork size={14} aria-hidden /> Plans and decisions
-            </Link>
-            {open && (
-              <Button variant="danger" onClick={() => setClosing(true)}>
-                Close Room…
-              </Button>
-            )}
-          </>
-        }
-      />
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_264px] gap-8">
-        <div className="flex min-h-0 flex-col gap-3">
-          <Feed entries={feed} onFreeze={open ? setFreezeFrom : undefined} />
-          {open ? (
-            <Composer key={data.id} ws={ws} room={data} />
-          ) : (
-            <p className="rounded-md bg-subtle px-3.5 py-2.5 text-muted">
-              This Room is closed. Its feed stays readable, and nothing new can be asked.
-            </p>
-          )}
+    <div className="-mx-8 -my-7 grid h-[calc(100%+56px)] min-h-[540px] grid-cols-[minmax(0,1fr)_272px]">
+      {/* Open-canvas center conversation stage + edge-to-edge docked prismatic composer */}
+      <div className="flex min-h-0 min-w-0 flex-col bg-surface">
+        <div className="shrink-0 border-b border-border px-8 pt-6 pb-4">
+          <PageHeader
+            crumbs={[{ label: 'Rooms', to: '/w/$ws/rooms', params: { ws } }]}
+            title={data.name}
+            meta={
+              <>
+                <StateBadge state={data.status} />
+                <Id id={data.id} />
+                <span className="text-[12px]">
+                  Created <When at={data.created_at} />
+                </span>
+              </>
+            }
+            actions={
+              <>
+                <Link to="/w/$ws/rooms/$room/graph" params={{ ws, room: id }} className={buttonVariants({ size: 'sm' })}>
+                  <GitFork size={13} aria-hidden /> Plans and decisions
+                </Link>
+                {open && (
+                  <Button variant="danger" size="sm" onClick={() => setClosing(true)}>
+                    Close Room…
+                  </Button>
+                )}
+              </>
+            }
+          />
         </div>
-        <aside className="flex min-h-0 flex-col gap-6 overflow-y-auto">
-          <Seats key={data.id} ws={ws} room={data} />
-        </aside>
+
+        <Feed entries={feed} onFreeze={open ? setFreezeFrom : undefined} />
+
+        {open ? (
+          <Composer key={data.id} ws={ws} room={data} />
+        ) : (
+          <p className="border-t border-border bg-well px-8 py-3.5 text-muted">
+            This Room is closed. Its feed stays readable, and nothing new can be asked.
+          </p>
+        )}
       </div>
+
+      {/* Full-height docked Seats rail: flush hairline-ruled woven strips, zero rounded card boxes */}
+      <aside className="flex min-h-0 flex-col overflow-y-auto border-l border-border bg-background/80">
+        <Seats key={data.id} ws={ws} room={data} />
+      </aside>
+
       {freezeFrom && (
         <FreezeDialog ws={ws} room={data} fromMessage={freezeFrom} onClose={() => setFreezeFrom(null)} />
       )}
       <CloseDialog ws={ws} room={data} open={closing} onClose={() => setClosing(false)} />
     </div>
-  )
-}
-
-/** A sender's initial; people are set apart from agents and the system. */
-function Monogram({ name }: { name: string }) {
-  const human = name.startsWith('human:')
-  const bare = name.includes(':') ? name.slice(name.indexOf(':') + 1) : name
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        'flex size-7 shrink-0 items-center justify-center rounded-md text-[12px] font-semibold uppercase',
-        human ? 'bg-primary text-primary-foreground' : 'bg-subtle text-muted',
-      )}
-    >
-      {bare.charAt(0) || '?'}
-    </span>
   )
 }
 
@@ -105,7 +106,7 @@ function CopyText({ text }: { text: string }) {
       type="button"
       aria-label="Copy message"
       title="Copy the original text"
-      className="rounded-sm p-0.5 text-faint opacity-0 transition-opacity group-hover/message:opacity-100 hover:text-foreground focus-visible:opacity-100"
+      className="rounded-sm p-1 text-faint opacity-0 transition-[opacity,color] duration-140 group-hover/message:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent"
       onClick={() => {
         void navigator.clipboard.writeText(text).then(() => {
           setCopied(true)
@@ -123,7 +124,10 @@ function Reference({ value }: { value: string }) {
   const cut = value.indexOf(':')
   const label = cut > 0 ? `${humanize(value.slice(0, cut))} ${shortId(value.slice(cut + 1))}` : value
   return (
-    <span title={value} className="rounded-sm bg-subtle px-1.5 py-0.5 font-mono text-[11px] text-muted">
+    <span
+      title={value}
+      className="rounded-[4px] border border-border bg-well px-1.5 py-0.5 font-mono text-[11px] text-muted tabular-nums"
+    >
       {label}
     </span>
   )
@@ -138,44 +142,74 @@ function Feed({ entries, onFreeze }: { entries: FeedEntry[]; onFreeze?: (message
   }, [entries.length])
   if (entries.length === 0) {
     return (
-      <div className="flex-1">
-        <Empty icon={MessagesSquare} title="Nothing here yet">
-          Ask a seat below. Questions, answers and decisions all land in this feed, in order.
-        </Empty>
+      <div className="flex min-h-0 flex-1 items-center justify-center px-8 py-8">
+        <div className="w-full max-w-md">
+          <Empty icon={MessagesSquare} title="Nothing here yet">
+            Ask a seat below. Questions, answers and decisions all land in this feed, in order.
+          </Empty>
+        </div>
       </div>
     )
   }
   return (
-    <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border">
-      <ol className="flex flex-col px-3.5 py-2" data-testid="room-feed">
+    <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-8 py-5">
+      <ol className="mx-auto flex max-w-4xl flex-col gap-4" data-testid="room-feed">
         {entries.map((entry) => {
           const messageId = entry.entry_id.startsWith('message:') ? entry.entry_id.slice('message:'.length) : null
           if (entry.origin === 'event') {
             return (
               <li
                 key={entry.entry_id}
-                className="flex items-center gap-3 py-1 text-[12px] text-muted"
+                className="flex items-center gap-3 py-0.5 text-[11.5px] text-faint"
                 title={`#${entry.sequence} ${entry.kind}${entry.references.length ? `\n${entry.references.join('\n')}` : ''}`}
               >
-                <span className="flex w-7 shrink-0 justify-center" aria-hidden>
-                  <span className="h-px w-3 bg-border-strong" />
-                </span>
-                <span className="shrink-0 font-medium">{feedKindLabel(entry.kind)}</span>
-                <span className="min-w-0 flex-1 truncate">
-                  {entry.text.toLowerCase() === feedKindLabel(entry.kind).toLowerCase() ? '' : entry.text}
-                </span>
+                <span className="h-px flex-1 bg-border" aria-hidden />
+                <span className="shrink-0 font-medium text-muted">{feedKindLabel(entry.kind)}</span>
+                {entry.text.toLowerCase() !== feedKindLabel(entry.kind).toLowerCase() && (
+                  <span className="max-w-[44ch] truncate text-faint">{entry.text}</span>
+                )}
                 <When at={entry.at} />
+                <span className="h-px flex-1 bg-border" aria-hidden />
+              </li>
+            )
+          }
+          const isHuman = entry.sender?.startsWith('human:') ?? false
+          if (isHuman) {
+            return (
+              <li
+                key={entry.entry_id}
+                className="group/message ml-auto flex max-w-[82%] flex-col gap-1.5 border-r-2 border-foreground/45 bg-elevated/70 px-4 py-3"
+              >
+                <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                  <RoleOrb name={entry.sender ?? 'human:user'} size="sm" />
+                  <span className="font-semibold text-foreground">{entry.sender}</span>
+                  {entry.recipient && <span className="text-muted">to {entry.recipient}</span>}
+                  <span
+                    className="rounded-[4px] border border-border bg-well px-1.5 py-px text-[11px] text-muted"
+                    title={`#${entry.sequence} ${entry.kind}`}
+                  >
+                    {feedKindLabel(entry.kind)}
+                  </span>
+                  <span className="ml-auto flex items-center gap-1 pl-2">
+                    <CopyText text={entry.text} />
+                    <When at={entry.at} />
+                  </span>
+                </div>
+                <Text className="leading-relaxed text-foreground/95">{entry.text}</Text>
               </li>
             )
           }
           return (
-            <li key={entry.entry_id} className="group/message flex gap-3 py-2.5">
-              <Monogram name={entry.sender ?? 'system'} />
+            <li key={entry.entry_id} className="group/message flex gap-3.5 py-1.5">
+              <RoleOrb name={entry.sender ?? 'system'} />
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="font-semibold">{entry.sender ?? 'system'}</span>
-                  {entry.recipient && <span className="text-muted">to {entry.recipient}</span>}
-                  <span className="text-[12px] text-muted" title={`#${entry.sequence} ${entry.kind}`}>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="font-semibold text-foreground">{entry.sender ?? 'system'}</span>
+                  {entry.recipient && <span className="text-[12px] text-muted">to {entry.recipient}</span>}
+                  <span
+                    className="rounded-[4px] border border-border bg-well px-1.5 py-px text-[11px] text-muted"
+                    title={`#${entry.sequence} ${entry.kind}`}
+                  >
                     {feedKindLabel(entry.kind)}
                   </span>
                   <span className="ml-auto flex items-center gap-1.5">
@@ -183,13 +217,9 @@ function Feed({ entries, onFreeze }: { entries: FeedEntry[]; onFreeze?: (message
                     <When at={entry.at} />
                   </span>
                 </div>
-                {entry.sender?.startsWith('human:') ? (
-                  <Text className="mt-0.5 leading-relaxed">{entry.text}</Text>
-                ) : (
-                  <Markdown className="mt-0.5">{entry.text}</Markdown>
-                )}
+                <Markdown className="mt-2 max-w-[74ch]">{entry.text}</Markdown>
                 {(entry.references.length > 0 || (messageId && onFreeze && entry.kind === 'clarification_response')) && (
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
                     {entry.references.map((ref) => (
                       <Reference key={ref} value={ref} />
                     ))}
@@ -249,19 +279,31 @@ function Seats({ ws, room }: { ws: string; room: Room }) {
     },
   })
   return (
-    <Section title="Seats" count={room.members.length}>
+    <section className="flex min-w-0 flex-col">
+      <div className="flex h-10 items-center justify-between border-b border-border px-4">
+        <h2 className="flex items-center gap-2 text-[12px] font-medium text-muted">
+          Seats
+          <span className="font-mono text-[11px] text-faint tabular-nums">{room.members.length}</span>
+        </h2>
+      </div>
       {room.members.length === 0 ? (
-        <Empty>No seats. Bind a role to an agent below.</Empty>
+        <div className="p-4">
+          <Empty>No seats. Bind a role to an agent below.</Empty>
+        </div>
       ) : (
-        <ul className="flex flex-col gap-1.5">
+        <ul className="divide-y divide-border border-b border-border">
           {room.members.map((seat) => (
-            <li key={seat.role} className="flex items-center gap-2.5">
-              <Monogram name={seat.role} />
-              <span className="min-w-0">
-                <span className="block truncate font-medium" title={seat.role}>
+            <li
+              key={seat.role}
+              style={{ '--strip-glow': roleGlowColor(seat.role) } as CSSProperties}
+              className="plane-strip flex items-center gap-3 px-4 py-3.5"
+            >
+              <RoleOrb name={seat.role} size="lg" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold tracking-[-0.01em] text-foreground" title={seat.role}>
                   {humanize(seat.role)}
                 </span>
-                <span className="block truncate text-[12px] text-muted" title={seat.model}>
+                <span className="mt-0.5 block truncate font-mono text-[11.5px] text-muted" title={seat.model}>
                   {seat.model ? `${seat.agent} · ${seat.model}` : seat.agent}
                 </span>
               </span>
@@ -270,12 +312,13 @@ function Seats({ ws, room }: { ws: string; room: Room }) {
         </ul>
       )}
       {room.status === 'open' && (
-        <details className="group mt-1">
-          <summary className="w-fit cursor-pointer list-none rounded-sm text-[12px] font-medium text-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent">
+        <details className="group border-b border-border px-4 py-3.5">
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-sm text-[12px] font-medium text-muted transition-colors duration-140 hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent">
+            <ChevronRight size={13} className="transition-transform duration-150 group-open:rotate-90" aria-hidden />
             Change who sits where
           </summary>
           <form
-            className="mt-2.5 flex flex-col gap-2"
+            className="mt-3 flex flex-col gap-2.5"
             onSubmit={(event) => {
               event.preventDefault()
               bind.mutate()
@@ -313,8 +356,10 @@ function Seats({ ws, room }: { ws: string; room: Room }) {
           </form>
         </details>
       )}
-      <ErrorBox error={bind.error} />
-    </Section>
+      <div className="px-4 pt-3">
+        <ErrorBox error={bind.error} />
+      </div>
+    </section>
   )
 }
 
@@ -323,7 +368,7 @@ const MODES = [
   { value: 'decide', label: 'Decision' },
 ] as const
 
-/** Ask a seat, or ask the planner for a canonical decision. */
+/** Edge-to-edge docked bottom composer console crowned by a prismatic spectrum seam. */
 function Composer({ ws, room }: { ws: string; room: Room }) {
   const [mode, setMode] = useState<'ask' | 'decide'>('ask')
   const [target, setTarget] = useState('')
@@ -344,28 +389,32 @@ function Composer({ ws, room }: { ws: string; room: Room }) {
       ? (decide.data.result as { decision: { id: string; statement: string } | null }).decision
       : undefined
   return (
-    <div className="flex flex-col gap-2">
-      <ErrorBox error={last.error} />
-      {last.data?.status === 'failed' && <ErrorBox error={last.data.error} />}
-      {decision === null && (
-        <ErrorBox
-          error={{
-            code: 'no_decision',
-            message: 'The reply did not carry a valid decision, so nothing was recorded.',
-          }}
-        />
-      )}
-      {decision && (
-        <Link
-          to="/w/$ws/decisions/$id"
-          params={{ ws, id: decision.id }}
-          className="rounded-md bg-done/12 px-3.5 py-2 text-done hover:underline"
-        >
-          Decision recorded: {decision.statement}
-        </Link>
+    <div className="composer-seam shrink-0">
+      {(last.error || last.data?.status === 'failed' || decision === null || decision) && (
+        <div className="flex flex-col gap-2 border-b border-border px-8 py-2.5">
+          <ErrorBox error={last.error} />
+          {last.data?.status === 'failed' && <ErrorBox error={last.data.error} />}
+          {decision === null && (
+            <ErrorBox
+              error={{
+                code: 'no_decision',
+                message: 'The reply did not carry a valid decision, so nothing was recorded.',
+              }}
+            />
+          )}
+          {decision && (
+            <Link
+              to="/w/$ws/decisions/$id"
+              params={{ ws, id: decision.id }}
+              className="border-l-2 border-done bg-done/10 px-3.5 py-2 text-done hover:underline"
+            >
+              Decision recorded: {decision.statement}
+            </Link>
+          )}
+        </div>
       )}
       <form
-        className="rounded-lg border border-border-strong transition-colors focus-within:border-accent"
+        className="mx-auto max-w-4xl"
         onSubmit={(event) => {
           event.preventDefault()
           if (!seat || running || !text.trim() || !validIdentity(by)) return
@@ -382,14 +431,19 @@ function Composer({ ws, room }: { ws: string; room: Room }) {
           else decide.mutate({ ...base, question: text }, { onSuccess: clear })
         }}
       >
-        <div className="flex flex-wrap items-center gap-2.5 border-b border-border px-2.5 py-1.5">
-          <Segmented label="Kind of request" value={mode} onChange={(value) => {
-            setMode(value)
-            setMessageModel('')
-          }} options={MODES} />
+        <div className="flex flex-wrap items-center gap-2.5 border-b border-border/80 px-8 py-2">
+          <Segmented
+            label="Kind of request"
+            value={mode}
+            onChange={(value) => {
+              setMode(value)
+              setMessageModel('')
+            }}
+            options={MODES}
+          />
           {mode === 'ask' ? (
             <>
-              <span className="text-[12px] text-muted">to</span>
+              <span className="text-[12px] text-faint">to</span>
               <Select
                 value={seat?.role ?? ''}
                 onChange={(e) => {
@@ -398,7 +452,7 @@ function Composer({ ws, room }: { ws: string; room: Room }) {
                 }}
                 name="seat"
                 aria-label="Seat"
-                className="h-7 w-48"
+                className="h-7 w-44 text-[12.5px]"
                 disabled={running || !seat}
               >
                 {!seat && <option value="">No seats</option>}
@@ -414,7 +468,7 @@ function Composer({ ws, room }: { ws: string; room: Room }) {
               The planner seat answers, and its answer is recorded as a decision.
             </span>
           )}
-          <label className="ml-auto flex w-60 max-w-full items-baseline gap-2 text-[12px] text-muted [&>div]:flex-1">
+          <label className="ml-auto flex w-56 max-w-full items-center gap-2 text-[12px] text-faint [&>div]:flex-1">
             Model
             <ModelSelect
               workspace={ws}
@@ -425,20 +479,29 @@ function Composer({ ws, room }: { ws: string; room: Room }) {
               fallback={seat?.model ?? defaults.saved ?? defaults.configured}
               configured={defaults.configured}
               disabled={running || !seat}
+              className="h-7 text-[12.5px]"
             />
           </label>
         </div>
-        {planning && <p className="px-3.5 pt-2.5 text-[12px] font-medium text-muted">Plan with the Planner</p>}
+        {planning && (
+          <p className="px-8 pt-2.5 text-[11.5px] font-medium text-faint">Plan with the Planner</p>
+        )}
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
           name="question"
           aria-label={mode === 'ask' ? 'Question' : 'Question to decide'}
-          placeholder={planning ? 'Describe what you want to do and any constraints.' : mode === 'ask' ? 'Ask this seat a question' : 'What needs deciding?'}
+          placeholder={
+            planning
+              ? 'Describe what you want to do and any constraints.'
+              : mode === 'ask'
+                ? 'Ask this seat a question'
+                : 'What needs deciding?'
+          }
           rows={3}
-          className="block w-full resize-none bg-transparent px-3.5 py-2.5 leading-relaxed outline-none placeholder:text-faint"
+          className="block w-full resize-none bg-transparent px-8 py-2.5 leading-relaxed text-foreground outline-none placeholder:text-faint"
         />
-        <div className="flex items-center justify-between gap-3 px-2.5 pb-2.5">
+        <div className="flex items-center justify-between gap-3 px-8 pb-3">
           <IdentityField inline value={by} onChange={setBy} error={identityError} />
           <Button type="submit" variant="primary" size="sm" disabled={running || !seat || !text.trim() || !validIdentity(by)}>
             {running && <LoaderCircle size={14} className="animate-spin" aria-hidden />}
@@ -446,20 +509,22 @@ function Composer({ ws, room }: { ws: string; room: Room }) {
           </Button>
         </div>
       </form>
-      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-muted">
-        <span>
-          Seats read this workspace and answer. Here they cannot change files, run commands or use MCP servers.
-        </span>
-        <button
-          type="button"
-          disabled={!ready || !text.trim()}
-          title="Starts a build with this text. Builds can change files and use the MCP servers you picked in Settings."
-          onClick={() => start('build', text)}
-          className={cn(inlineLink, 'inline-flex items-center gap-1 disabled:pointer-events-none disabled:opacity-45')}
-        >
-          <Hammer size={12} aria-hidden /> Build this instead
-        </button>
-      </p>
+      <div className="border-t border-border/70 bg-background/55 px-8 py-2">
+        <p className="mx-auto flex max-w-4xl flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-faint">
+          <span>
+            Seats read this workspace and answer. Here they cannot change files, run commands or use MCP servers.
+          </span>
+          <button
+            type="button"
+            disabled={!ready || !text.trim()}
+            title="Starts a build with this text. Builds can change files and use the MCP servers you picked in Settings."
+            onClick={() => start('build', text)}
+            className={cn(inlineLink, 'inline-flex items-center gap-1 disabled:pointer-events-none disabled:opacity-45')}
+          >
+            <Hammer size={12} aria-hidden /> Build this instead
+          </button>
+        </p>
+      </div>
     </div>
   )
 }
@@ -503,7 +568,7 @@ function FreezeDialog({
       title="Freeze plan"
       description="Adopts this reply as the plan of a new task in this Room. The task then builds like any other."
     >
-      <p className="rounded-md bg-subtle px-3.5 py-2.5 text-muted">
+      <p className="border-y border-border bg-well/70 px-3.5 py-2.5 text-muted">
         Reply <span className="font-mono text-[12px] text-foreground">{shortId(fromMessage)}</span>
       </p>
       <Field label="Task title" hint="Empty: the first line of the plan.">
@@ -515,7 +580,7 @@ function FreezeDialog({
       <IdentityField value={by} onChange={setBy} error={error} />
       <ErrorBox error={freeze.error} />
       {freeze.data ? (
-        <div className="flex items-center justify-between gap-3 rounded-md bg-done/12 px-3.5 py-2.5">
+        <div className="flex items-center justify-between gap-3 border-l-2 border-done bg-done/10 px-3.5 py-2.5">
           <span className="text-done">Frozen. The task is ready to continue.</span>
           <Link
             to="/w/$ws/tasks/$task"
@@ -527,7 +592,7 @@ function FreezeDialog({
           </Link>
         </div>
       ) : (
-        <div className="flex justify-end gap-2">
+        <div className="flex justify-end gap-2 border-t border-border pt-4">
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
@@ -561,7 +626,7 @@ function CloseDialog({ ws, room, open, onClose }: { ws: string; room: Room; open
         <Input value={typed} onChange={(e) => setTyped(e.target.value)} />
       </Field>
       <ErrorBox error={close.error} />
-      <div className="flex justify-end gap-2">
+      <div className="flex justify-end gap-2 border-t border-border pt-4">
         <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>

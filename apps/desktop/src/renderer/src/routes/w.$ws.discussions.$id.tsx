@@ -1,7 +1,7 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { LoaderCircle, TriangleAlert } from 'lucide-react'
 
-import { Empty, ErrorBox, Id, Loading, PageHeader, Section, StateBadge, inlineLink } from '@/components/common'
+import { Empty, ErrorBox, Id, Loading, PageHeader, RoleOrb, Section, StateBadge, inlineLink } from '@/components/common'
 import { Markdown } from '@/components/markdown'
 import { Button } from '@/components/ui/button'
 import { humanize } from '@/lib/labels'
@@ -29,7 +29,7 @@ function DiscussionScreen() {
             <StateBadge state={status} />
             <Id id={id} />
             {view.protocol && (
-              <span className="text-[12px]">
+              <span className="rounded-md border border-border bg-well px-2 py-0.5 font-mono text-[11.5px] text-muted">
                 {view.protocol.name} v{view.protocol.version}
               </span>
             )}
@@ -67,38 +67,42 @@ function DiscussionScreen() {
         }
       />
       {view.escalation && (
-        <div role="alert" className="flex items-start gap-3 rounded-lg bg-attention/12 px-4 py-3">
-          <TriangleAlert size={18} className="mt-0.5 shrink-0 text-attention" aria-hidden />
+        <div
+          role="alert"
+          className="flex items-start gap-3 border-l-2 border-attention bg-attention/[0.08] px-4 py-3.5"
+        >
+          <TriangleAlert size={17} className="mt-0.5 shrink-0 text-attention" aria-hidden />
           <div className="min-w-0">
-            <p className="font-medium">
+            <p className="font-medium text-foreground">
               Stopped: {humanize(view.escalation.stop_reason).toLowerCase()}
               {view.escalation.refusal_code && (
                 <span className="ml-2 font-mono text-[12px] text-muted">{view.escalation.refusal_code}</span>
               )}
             </p>
-            <p className="mt-0.5 text-muted">{view.escalation.next_action}</p>
+            <p className="mt-0.5 text-pretty text-muted">{view.escalation.next_action}</p>
           </div>
         </div>
       )}
-      {view.next_action && !view.escalation && <p className="text-muted">{view.next_action}</p>}
+      {view.next_action && !view.escalation && <p className="text-pretty text-muted">{view.next_action}</p>}
       <Section title="Stages" count={stages.length}>
         {stages.length === 0 ? (
           <Empty>No stage has run yet.</Empty>
         ) : (
-          <ol className="flex flex-col gap-2">
+          <ol className="divide-y divide-border border-y border-border">
             {stages.map((stage) => (
               <li
                 key={`${stage.stage}:${stage.occurrence}`}
-                className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border px-4 py-2.5"
+                className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3"
               >
-                <span className="font-medium" title={stage.stage}>
+                <span className="font-medium text-foreground" title={stage.stage}>
                   {humanize(stage.stage)}
                 </span>
                 <StateBadge state={stage.status} />
                 {stage.reason && <span className="text-[12px] text-muted">{humanize(stage.reason)}</span>}
-                <ul className="ml-auto flex flex-wrap gap-x-4 gap-y-1">
+                <ul className="ml-auto flex flex-wrap gap-x-4 gap-y-1.5">
                   {stage.requests.map((request) => (
                     <li key={request.role} className="flex items-center gap-1.5 text-[12px]">
+                      <RoleOrb name={request.role} size="sm" />
                       <span className="text-muted" title={request.role}>
                         {humanize(request.role)}
                       </span>
@@ -115,19 +119,22 @@ function DiscussionScreen() {
         {view.outputs.length === 0 ? (
           <Empty>No one has spoken yet.</Empty>
         ) : (
-          <ol className="flex flex-col divide-y divide-border" data-testid="discussion-outputs">
+          <ol className="flex flex-col divide-y divide-border border-y border-border" data-testid="discussion-outputs">
             {view.outputs.map((output) => (
-              <li key={output.message_id} className="py-3.5 first:pt-0">
-                <div className="flex flex-wrap items-baseline gap-x-2.5">
-                  <span className="font-semibold">{output.sender}</span>
-                  <span className="text-[12px] text-muted" title={output.type}>
-                    {humanize(output.type)}
-                  </span>
-                  <span className="ml-auto text-[12px] text-muted" title={output.stage}>
-                    {humanize(output.stage)}
-                  </span>
+              <li key={output.message_id} className="flex gap-3 py-4">
+                <RoleOrb name={output.sender} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-2.5">
+                    <span className="font-semibold text-foreground">{output.sender}</span>
+                    <span className="rounded-full border border-border bg-elevated px-2 py-px text-[11px] text-muted" title={output.type}>
+                      {humanize(output.type)}
+                    </span>
+                    <span className="ml-auto text-[12px] text-faint" title={output.stage}>
+                      {humanize(output.stage)}
+                    </span>
+                  </div>
+                  <Markdown className="mt-1.5 max-w-[78ch]">{output.content}</Markdown>
                 </div>
-                <Markdown className="mt-1 max-w-[80ch]">{output.content}</Markdown>
               </li>
             ))}
           </ol>

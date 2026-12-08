@@ -4,7 +4,7 @@ import { Check } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 
 import { identity as identitySchema } from '../../../shared/ipc'
-import { ErrorBox, PageHeader } from '@/components/common'
+import { ErrorBox, PageHeader, RoleOrb } from '@/components/common'
 import { McpSettings } from '@/components/mcp-settings'
 import { ModelSelect } from '@/components/model-select'
 import { Button } from '@/components/ui/button'
@@ -68,71 +68,89 @@ function SettingsForm({ ws }: { ws: string }) {
     },
   })
   return (
-    <div className="flex max-w-2xl flex-col gap-6">
-      <PageHeader title="Settings" />
+    <div className="flex max-w-3xl flex-col gap-8">
+      <PageHeader title="Settings" meta="Preferences for this computer and defaults for the current workspace." />
       <form
-        className="flex flex-col"
+        className="flex flex-col gap-8"
         onSubmit={(event) => {
           event.preventDefault()
           save.mutate()
         }}
       >
-        <Group title="This app" body="On this computer, in every workspace." />
-        <Row
-          title="Your name"
-          body="Fills in the “Recorded as” field when you approve, freeze a plan or ask in a Room. You still see it before anything is recorded. Leave it empty to type it every time."
-        >
-          <span
-            className={cn(
-              'flex h-8 w-56 items-center rounded-md border border-border-strong bg-surface transition-colors focus-within:border-accent focus-within:outline-2 focus-within:outline-accent/30 hover:border-faint',
-              !valid && 'border-failed',
-            )}
-          >
-            <span className="pl-2.5 font-mono text-[12px] text-muted">human:</span>
-            <input
-              value={identity}
-              onChange={(e) => setIdentity(e.target.value)}
-              placeholder="not set"
-              aria-label="Your name"
-              aria-invalid={!valid}
-              className="h-full min-w-0 flex-1 bg-transparent pr-2.5 font-mono text-[12px] outline-none placeholder:text-faint"
-            />
-          </span>
-          {!valid && <p className="mt-1.5 text-[12px] text-failed">One word: no spaces or colons.</p>}
-        </Row>
-        <Row title="Appearance" body="Light, dark, or whatever your system is set to.">
-          <Segmented label="Theme" value={theme} onChange={setTheme} options={THEMES} />
-        </Row>
-        <Group
-          title="This workspace"
-          body={`Saved for ${workspaceName ?? 'this workspace'} only. Other workspaces keep their own.`}
-        />
-        <section className="flex flex-col gap-3 border-b border-border py-5" aria-labelledby="room-model-defaults">
-          <div>
-            <h3 className="font-medium" id="room-model-defaults">Default Room models</h3>
-            <p className="mt-0.5 text-muted">
-              Used for Room messages in this workspace when the seat has no model.
-            </p>
+        <div className="flex flex-col">
+          <Group title="This app" body="On this computer, in every workspace." />
+          <div className="divide-y divide-border border-y border-border">
+            <Row
+              title="Your name"
+              body="Fills in the “Recorded as” field when you approve, freeze a plan or ask in a Room. You still see it before anything is recorded. Leave it empty to type it every time."
+            >
+              <span
+                className={cn(
+                  'flex h-8.5 w-60 items-center rounded-[5px] border border-border-strong bg-well transition-[background-color,border-color] duration-140 focus-within:border-accent focus-within:bg-surface focus-within:outline-2 focus-within:outline-accent/25 hover:border-faint/75',
+                  !valid && 'border-failed',
+                )}
+              >
+                <span className="pl-3 font-mono text-[12px] text-faint">human:</span>
+                <input
+                  value={identity}
+                  onChange={(e) => setIdentity(e.target.value)}
+                  placeholder="not set"
+                  aria-label="Your name"
+                  aria-invalid={!valid}
+                  className="h-full min-w-0 flex-1 bg-transparent pr-3 font-mono text-[12px] text-foreground outline-none placeholder:text-faint"
+                />
+              </span>
+              {!valid && <p className="mt-1.5 text-[12px] text-failed">One word: no spaces or colons.</p>}
+            </Row>
+            <Row title="Appearance" body="Light, dark, or whatever your system is set to.">
+              <Segmented label="Theme" value={theme} onChange={setTheme} options={THEMES} />
+            </Row>
           </div>
-          <ErrorBox error={agents.error} />
-          {agents.data?.length === 0 && <p className="text-muted">Add an agent to the workspace to set its default model.</p>}
-          {agents.data?.map((agent) => (
-            <label key={agent.name} className="grid grid-cols-[minmax(0,1fr)_14rem] items-center gap-3">
-              <span className="truncate">{agent.name}</span>
-              <ModelSelect
-                workspace={ws}
-                agent={agent.name}
-                label={`Default model for ${agent.name}`}
-                fallback={agent.configured_model}
-                configured={agent.configured_model}
-                disabled={!settings.data || save.isPending}
-                value={Object.hasOwn(modelEdits, agent.name) ? modelEdits[agent.name] ?? '' : modelValue(agent.name)}
-                onChange={(value) => setModelEdits({ ...modelEdits, [agent.name]: value })}
-              />
-            </label>
-          ))}
-        </section>
-        <div className="flex items-center gap-3 pt-5">
+        </div>
+
+        <div className="flex flex-col">
+          <Group
+            title="This workspace"
+            body={`Saved for ${workspaceName ?? 'this workspace'} only. Other workspaces keep their own.`}
+          />
+          <section
+            className="flex flex-col gap-4 border-y border-border py-5"
+            aria-labelledby="room-model-defaults"
+          >
+            <div>
+              <h3 className="text-[13.5px] font-medium text-foreground" id="room-model-defaults">Default Room models</h3>
+              <p className="mt-0.5 text-pretty text-[12.5px] text-muted">
+                Used for Room messages in this workspace when the seat has no model.
+              </p>
+            </div>
+            <ErrorBox error={agents.error} />
+            {agents.data?.length === 0 && (
+              <p className="text-muted">Add an agent to the workspace to set its default model.</p>
+            )}
+            <div className="divide-y divide-border/70">
+              {agents.data?.map((agent) => (
+                <label key={agent.name} className="grid grid-cols-[minmax(0,1fr)_15rem] items-center gap-4 py-2.5 first:pt-0 last:pb-0">
+                  <span className="inline-flex min-w-0 items-center gap-2.5">
+                    <RoleOrb name={agent.name} size="sm" />
+                    <span className="truncate font-medium text-foreground">{agent.name}</span>
+                  </span>
+                  <ModelSelect
+                    workspace={ws}
+                    agent={agent.name}
+                    label={`Default model for ${agent.name}`}
+                    fallback={agent.configured_model}
+                    configured={agent.configured_model}
+                    disabled={!settings.data || save.isPending}
+                    value={Object.hasOwn(modelEdits, agent.name) ? modelEdits[agent.name] ?? '' : modelValue(agent.name)}
+                    onChange={(value) => setModelEdits({ ...modelEdits, [agent.name]: value })}
+                  />
+                </label>
+              ))}
+            </div>
+          </section>
+        </div>
+
+        <div className="flex items-center gap-3">
           <Button type="submit" variant="primary" disabled={!valid || !dirty || save.isPending}>
             Save changes
           </Button>
@@ -152,9 +170,9 @@ function SettingsForm({ ws }: { ws: string }) {
 /** A heading over the settings that share a scope. */
 function Group({ title, body }: { title: string; body: string }) {
   return (
-    <div className="mt-7 border-b border-border pb-2.5 first:mt-0">
-      <h2 className="text-[15px] font-semibold tracking-tight">{title}</h2>
-      <p className="text-muted">{body}</p>
+    <div className="pb-3">
+      <h2 className="text-[14px] font-semibold tracking-[-0.015em] text-foreground">{title}</h2>
+      <p className="mt-0.5 text-pretty text-[12.5px] text-muted">{body}</p>
     </div>
   )
 }
@@ -162,10 +180,10 @@ function Group({ title, body }: { title: string; body: string }) {
 /** A setting: what it is on the left, its control on the right. */
 function Row({ title, body, children }: { title: string; body: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-8 border-b border-border py-5">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-8 py-5">
       <div>
-        <p className="font-medium">{title}</p>
-        <p className="mt-0.5 max-w-[52ch] text-muted">{body}</p>
+        <p className="font-medium text-foreground">{title}</p>
+        <p className="mt-1 max-w-[48ch] text-pretty text-[12.5px] text-muted">{body}</p>
       </div>
       <div>{children}</div>
     </div>

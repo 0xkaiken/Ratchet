@@ -3,7 +3,7 @@ import { useId } from 'react'
 import { Select } from '@/components/ui/field'
 import { useAgentModels } from '@/lib/queries'
 
-export function ModelSelect({ workspace, agent, label, value, onChange, fallback, configured, disabled, emptyLabel }: {
+export function ModelSelect({ workspace, agent, label, value, onChange, fallback, configured, disabled, emptyLabel, className }: {
   workspace: string
   agent: string
   label: string
@@ -14,6 +14,7 @@ export function ModelSelect({ workspace, agent, label, value, onChange, fallback
   disabled?: boolean
   /** The empty choice, where there is nothing for it to fall back to. */
   emptyLabel?: string
+  className?: string
 }) {
   const hintId = useId()
   const catalog = useAgentModels(workspace, agent)
@@ -33,6 +34,7 @@ export function ModelSelect({ workspace, agent, label, value, onChange, fallback
         value={value}
         onChange={(event) => onChange(event.target.value)}
         disabled={disabled || !agent}
+        className={className}
       >
         <option value="">{fallbackLabel ? `Default: ${fallbackLabel}` : (emptyLabel ?? 'Agent default')}</option>
         {[...options].map(([id, name]) => <option key={id} value={id}>{name}</option>)}

@@ -1,51 +1,90 @@
-/* Design tokens: docs/plans/r8.3-desktop-design.md §5. */
+/* Design system: Architectural Obsidian Instrument (dark) + Drafting Paper (light).
+ * Zero-card full-bleed hairline planes, sharp technical corners, carbon-woven hover bands,
+ * cosmic twilight horizon, plasma identity orbs, and a docked prismatic composer seam. */
 @import 'tailwindcss';
 
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  /* Window chrome (title bar, sidebar) and the content panel on top of it. */
-  --background: #f4f4f6;
-  --surface: #fcfcfd;
-  --subtle: #eeeef1;
-  --border: #e3e3e8;
-  --border-strong: #cfcfd7;
-  --foreground: #17171a;
-  --muted: #62626d;
-  --faint: #9a9aa6;
-  /* Primary actions are ink, so color stays reserved for state. */
-  --primary: #17171a;
-  --primary-foreground: #fcfcfd;
-  --accent: #2c5bd8;
-  --state-progress: #2c5bd8;
-  --state-done: #1d7548;
-  --state-attention: #9a5b08;
-  --state-failed: #bd2f29;
-  --shadow-overlay: 0 16px 48px -12px rgb(23 23 26 / 0.22), 0 2px 6px rgb(23 23 26 / 0.06);
+  color-scheme: light;
+  --background: #eceff5;
+  --surface: #f8f9fc;
+  --elevated: #ffffff;
+  --well: #f1f3f8;
+  --subtle: #e7eaf2;
+  --border: rgb(16 20 36 / 0.1);
+  --border-strong: rgb(16 20 36 / 0.18);
+  --specular: rgb(255 255 255 / 0.96);
+  --weave: rgb(16 24 48 / 0.045);
+  --foreground: #0f121a;
+  --muted: #50576c;
+  --faint: #7b839a;
+  --primary: #0f121a;
+  --primary-foreground: #f8f9fc;
+  --accent: #2c5be8;
+  --state-progress: #2c5be8;
+  --state-done: #117d4b;
+  --state-attention: #a65f08;
+  --state-failed: #c93238;
+  /* Edge-anchored warm-amber active beam. */
+  --nav-active-bg: linear-gradient(90deg, rgb(196 128 32 / 0.14) 0%, rgb(196 128 32 / 0.02) 85%, transparent 100%);
+  --nav-active-bar: #b86c0e;
+  /* Cosmic twilight horizon mist. */
+  --nebula-a: rgb(68 92 214 / 0.24);
+  --nebula-b: rgb(124 77 219 / 0.17);
+  --nebula-c: rgb(42 138 206 / 0.15);
+  --star-dot: rgb(47 72 168 / 0.3);
+  --crosshair: rgb(16 20 36 / 0.28);
+  --shadow-float:
+    0 20px 56px -14px rgb(16 20 36 / 0.22),
+    0 4px 14px -4px rgb(16 20 36 / 0.1),
+    inset 0 1px 0 var(--specular);
+  --shadow-drawer: -24px 0 64px -16px rgb(16 20 36 / 0.22);
 }
 
 .dark {
-  --background: #0e0e10;
-  --surface: #151518;
-  --subtle: #1d1d21;
-  --border: #27272d;
-  --border-strong: #36363e;
-  --foreground: #ececef;
-  --muted: #9d9da9;
-  --faint: #6b6b77;
-  --primary: #ececef;
-  --primary-foreground: #0e0e10;
-  --accent: #82a6ff;
-  --state-progress: #82a6ff;
-  --state-done: #5cc68d;
-  --state-attention: #e4b155;
-  --state-failed: #f47a72;
-  --shadow-overlay: 0 16px 48px -12px rgb(0 0 0 / 0.7), 0 2px 6px rgb(0 0 0 / 0.4);
+  color-scheme: dark;
+  /* Pitch void rail (#020305) | deep ink stage (#07090e) | lifted inspector (#0c0f16) | recessed wells (#04060a). */
+  --background: #020305;
+  --surface: #07090e;
+  --elevated: #0c0f16;
+  --well: #04060a;
+  --subtle: #141925;
+  --border: rgb(255 255 255 / 0.085);
+  --border-strong: rgb(195 208 255 / 0.17);
+  --specular: rgb(255 255 255 / 0.08);
+  --weave: rgb(208 219 255 / 0.048);
+  --foreground: #eceef5;
+  --muted: #939ab0;
+  --faint: #5f667c;
+  --primary: #eef0f7;
+  --primary-foreground: #05070b;
+  --accent: #7ea8ff;
+  --state-progress: #7aa4ff;
+  --state-done: #3ee08f;
+  --state-attention: #eab55a;
+  --state-failed: #f47272;
+  /* Warm hearth active beam sweeping right from the left edge. */
+  --nav-active-bg: linear-gradient(90deg, rgb(234 176 82 / 0.15) 0%, rgb(234 176 82 / 0.035) 75%, transparent 100%);
+  --nav-active-bar: #eab55a;
+  /* Rich cosmic twilight nebula across the top rail & picker horizon. */
+  --nebula-a: rgb(74 58 176 / 0.72);
+  --nebula-b: rgb(118 56 178 / 0.46);
+  --nebula-c: rgb(38 86 176 / 0.5);
+  --star-dot: rgb(228 235 255 / 0.62);
+  --crosshair: rgb(228 235 255 / 0.34);
+  --shadow-float:
+    0 28px 72px -14px rgb(0 0 0 / 0.92),
+    0 6px 20px -4px rgb(0 0 0 / 0.68),
+    inset 0 1px 0 rgb(255 255 255 / 0.09);
+  --shadow-drawer: -28px 0 72px -12px rgb(0 0 0 / 0.88);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-surface: var(--surface);
+  --color-elevated: var(--elevated);
+  --color-well: var(--well);
   --color-subtle: var(--subtle);
   --color-border: var(--border);
   --color-border-strong: var(--border-strong);
@@ -61,10 +100,11 @@
   --color-failed: var(--state-failed);
   --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
-  /* One radius scale: controls 8, panels and overlays 12, badges pill. */
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  /* Sharp architectural technical radii (zero bubbly rounded-2xl SaaS cards). */
+  --radius-sm: 3px;
+  --radius-md: 5px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
 }
 
 html,
@@ -75,7 +115,7 @@ body,
 
 body {
   margin: 0;
-  background: var(--background);
+  background: var(--surface);
   color: var(--foreground);
   font-family: var(--font-sans);
   font-size: 13px;
@@ -86,10 +126,10 @@ body {
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
-/* The title bar is the window's drag handle; controls inside it opt out. */
+/* Frameless window drag handles. */
 .app-drag {
   -webkit-app-region: drag;
 }
@@ -97,54 +137,259 @@ body {
   -webkit-app-region: no-drag;
 }
 
-/* Room for the OS window controls when the title bar overlays the app. */
-.titlebar {
-  padding-left: calc(env(titlebar-area-x, 0px) + 12px);
+/* Reserve Windows caption overlay on the right edge of the top bar. */
+.titlebar-right {
   padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px);
 }
 
-/* Thin scrollbars that sit on the surface instead of a system-gray track. */
+/* ============================================================================
+ * COSMIC TWILIGHT HORIZON & STARLIGHT
+ * ============================================================================ */
+
+.rail-nebula {
+  background-color: var(--background);
+  background-image:
+    radial-gradient(125% 110% at 18% -12%, var(--nebula-c) 0%, transparent 62%),
+    radial-gradient(110% 105% at 78% -18%, var(--nebula-b) 0%, transparent 64%),
+    radial-gradient(140% 95% at 48% 12%, var(--nebula-a) 0%, transparent 72%);
+}
+
+.starfield {
+  background-image:
+    radial-gradient(1px 1px at 14% 24%, var(--star-dot) 100%, transparent),
+    radial-gradient(1.2px 1.2px at 31% 62%, var(--star-dot) 100%, transparent),
+    radial-gradient(1px 1px at 49% 18%, var(--star-dot) 100%, transparent),
+    radial-gradient(1.4px 1.4px at 66% 48%, var(--star-dot) 100%, transparent),
+    radial-gradient(1px 1px at 84% 28%, var(--star-dot) 100%, transparent),
+    radial-gradient(1px 1px at 91% 71%, var(--star-dot) 100%, transparent),
+    radial-gradient(1.2px 1.2px at 22% 82%, var(--star-dot) 100%, transparent),
+    radial-gradient(1px 1px at 58% 76%, var(--star-dot) 100%, transparent),
+    radial-gradient(1px 1px at 74% 16%, var(--star-dot) 100%, transparent),
+    radial-gradient(1.1px 1.1px at 9% 46%, var(--star-dot) 100%, transparent);
+  mask-image: linear-gradient(180deg, black 0%, rgb(0 0 0 / 0.72) 55%, transparent 100%);
+}
+
+.picker-nebula {
+  background-color: var(--surface);
+  background-image:
+    radial-gradient(780px 290px at 50% -50px, var(--nebula-a) 0%, transparent 72%),
+    radial-gradient(540px 230px at 34% -30px, var(--nebula-c) 0%, transparent 70%),
+    radial-gradient(520px 230px at 68% -30px, var(--nebula-b) 0%, transparent 70%);
+}
+
+.drawer-horizon {
+  background-image:
+    radial-gradient(380px 120px at 18% -24px, var(--nebula-a) 0%, transparent 72%),
+    radial-gradient(300px 100px at 82% -28px, var(--nebula-b) 0%, transparent 74%);
+}
+
+/* ============================================================================
+ * ZERO-CARD ARCHITECTURAL STRIPS, WOVEN PLANES & CROSSHAIR REGISTRATION
+ * ============================================================================ */
+
+/* Flush hairline-bounded architectural strip (Agents, Seats, Overview Matrix cells, Picker rows).
+ * Zero outer rounded card box: uses diagonal carbon weave, left-edge luminous accent bar,
+ * and subtle ambient radial glow bleeding softly from the left. */
+.plane-strip {
+  position: relative;
+  background-color: transparent;
+  background-image:
+    radial-gradient(
+      260px 140px at 8% 50%,
+      color-mix(in srgb, var(--strip-glow, transparent) 12%, transparent) 0%,
+      transparent 75%
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      var(--weave) 0px,
+      var(--weave) 1px,
+      transparent 1px,
+      transparent 6px
+    );
+  transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.plane-strip::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background-color: var(--strip-glow, transparent);
+  opacity: 0.45;
+  transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.plane-strip:hover {
+  background-color: color-mix(in srgb, var(--strip-glow, var(--foreground)) 4.5%, var(--elevated));
+}
+.plane-strip:hover::before {
+  opacity: 1;
+}
+
+/* Flush edge-to-edge sidebar active beam (no pill box). */
+.nav-item-active {
+  background: var(--nav-active-bg);
+  color: var(--foreground);
+  font-weight: 500;
+}
+.nav-item-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background-color: var(--nav-active-bar);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--nav-active-bar) 75%, transparent);
+}
+
+/* Precision drafting `+` registration crosshair at grid intersections. */
+.crosshair {
+  width: 11px;
+  height: 11px;
+}
+.crosshair::before,
+.crosshair::after {
+  content: '';
+  position: absolute;
+  background: var(--crosshair);
+}
+.crosshair::before {
+  left: 5px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+.crosshair::after {
+  top: 5px;
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+/* ============================================================================
+ * FULL-WIDTH DOCKED PRISMATIC COMPOSER SEAM (Zero floating rectangle box)
+ * ============================================================================ */
+
+.composer-seam {
+  position: relative;
+  background-color: var(--well);
+  border-top: 1px solid var(--border-strong);
+}
+/* Full-width razor-thin chromatic spectrum line running straight across the top seam. */
+.composer-seam::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    #2d7cff 14%,
+    #7e5bef 38%,
+    #e0568a 64%,
+    #f2b544 86%,
+    transparent 100%
+  );
+  opacity: 0.42;
+  pointer-events: none;
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.composer-seam:focus-within::before {
+  opacity: 1;
+}
+/* Soft ambient reflection immediately beneath the spectrum seam when focused. */
+.composer-seam::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 12%;
+  right: 12%;
+  height: 20px;
+  background: linear-gradient(90deg, #2d7cff, #7e5bef, #e0568a, #f2b544);
+  filter: blur(18px);
+  opacity: 0.06;
+  pointer-events: none;
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.composer-seam:focus-within::after {
+  opacity: 0.18;
+}
+
+/* Luminous glass-rimmed plasma orb (pure circle contrasting with sharp architectural planes). */
+.relay-orb {
+  position: relative;
+  box-shadow:
+    inset 0 1.5px 2px rgb(255 255 255 / 0.54),
+    inset 0 -2px 4px rgb(0 0 0 / 0.42),
+    0 2px 12px -2px color-mix(in srgb, var(--orb-glow, transparent) 58%, transparent);
+}
+
+/* Native select chevron refined for dark obsidian & light paper surfaces. */
+select.relay-select {
+  appearance: none;
+  padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237b839a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 13px 13px;
+}
+
+/* Thin quiet scrollbars. */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
 
-dialog.overlay {
-  box-shadow: var(--shadow-overlay);
+/* ============================================================================
+ * FULL-HEIGHT DOCKED RIGHT-EDGE INSPECTOR DRAWER (Replaces ordinary modal boxes)
+ * ============================================================================ */
+
+dialog.drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  height: 100dvh;
+  max-height: 100dvh;
+  max-width: none;
+  border-radius: 0;
+  box-shadow: var(--shadow-drawer);
   opacity: 1;
-  transform: translateY(0) scale(1);
-  /* Entry only: on close the content unmounts at once. */
+  transform: translateX(0);
   transition:
-    opacity 120ms ease-out,
-    transform 120ms ease-out;
+    opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-dialog.overlay::backdrop {
-  background: rgb(10 10 14 / 0.45);
+dialog.drawer::backdrop {
+  background: rgb(2 3 8 / 0.64);
+  backdrop-filter: blur(4px);
 }
 @starting-style {
-  dialog.overlay[open] {
+  dialog.drawer[open] {
     opacity: 0;
-    transform: translateY(6px) scale(0.985);
+    transform: translateX(28px);
   }
 }
 
 [popover].menu {
-  box-shadow: var(--shadow-overlay);
+  box-shadow: var(--shadow-float);
 }
 
 @keyframes skeleton {
   0%,
   100% {
-    opacity: 1;
+    opacity: 0.88;
   }
   50% {
-    opacity: 0.45;
+    opacity: 0.36;
   }
 }
 .skeleton {
   border-radius: var(--radius-sm);
   background: var(--subtle);
-  animation: skeleton 1.4s ease-in-out infinite;
+  animation: skeleton 1.5s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -154,9 +399,13 @@ dialog.overlay::backdrop {
   }
 }
 
-/* Agent replies rendered as Markdown: the app's type scale, not a document's. */
+/* ============================================================================
+ * MARKDOWN PROSE (Editorial open text + recessed code wells)
+ * ============================================================================ */
+
 .markdown {
-  line-height: 1.6;
+  line-height: 1.64;
+  text-wrap: pretty;
 }
 .markdown > :first-child {
   margin-top: 0;
@@ -170,22 +419,23 @@ dialog.overlay::backdrop {
 .markdown pre,
 .markdown blockquote,
 .markdown table {
-  margin: 0.5em 0;
+  margin: 0.55em 0;
 }
 .markdown h1,
 .markdown h2,
 .markdown h3,
 .markdown h4 {
-  margin: 1em 0 0.35em;
+  margin: 1.1em 0 0.38em;
   font-weight: 600;
   line-height: 1.35;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
 }
 .markdown h1 {
   font-size: 16px;
 }
 .markdown h2 {
-  font-size: 15px;
+  font-size: 14.5px;
 }
 .markdown h3,
 .markdown h4 {
@@ -205,31 +455,33 @@ dialog.overlay::backdrop {
   list-style: decimal;
 }
 .markdown li {
-  margin: 0.15em 0;
+  margin: 0.2em 0;
 }
 .markdown li > ul,
 .markdown li > ol {
-  margin: 0.15em 0;
+  margin: 0.18em 0;
 }
 .markdown li::marker {
   color: var(--faint);
 }
 .markdown code {
-  border-radius: 4px;
-  background: var(--subtle);
-  padding: 0.1em 0.35em;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--well);
+  padding: 0.08em 0.38em;
   font-family: var(--font-mono);
   font-size: 12px;
 }
 .markdown pre {
   overflow-x: auto;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--background);
-  padding: 10px 12px;
-  line-height: 1.55;
+  border: 1px solid var(--border-strong);
+  background: var(--well);
+  padding: 12px 15px;
+  line-height: 1.6;
 }
 .markdown pre code {
+  border: none;
   background: none;
   padding: 0;
 }
@@ -239,7 +491,7 @@ dialog.overlay::backdrop {
   color: var(--muted);
 }
 .markdown hr {
-  margin: 1em 0;
+  margin: 1.15em 0;
   border-color: var(--border);
 }
 .markdown table {
@@ -249,11 +501,11 @@ dialog.overlay::backdrop {
 .markdown th,
 .markdown td {
   border: 1px solid var(--border);
-  padding: 4px 10px;
+  padding: 6px 11px;
   text-align: left;
 }
 .markdown th {
-  background: var(--subtle);
+  background: var(--well);
   font-weight: 600;
 }
 .markdown input[type='checkbox'] {

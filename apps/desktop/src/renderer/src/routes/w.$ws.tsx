@@ -7,7 +7,6 @@ import {
   ChevronsUpDown,
   CircleCheckBig,
   CircleUserRound,
-  FolderClosed,
   FolderOpen,
   History,
   LayoutDashboard,
@@ -20,7 +19,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { type CSSProperties, useMemo, useState } from 'react'
 
 import {
   type Settings,
@@ -30,9 +29,9 @@ import {
   identity as identitySchema,
 } from '../../../shared/ipc'
 import { AskDialog, BuildDialog, DiscussDialog, NewRoomDialog } from '@/components/actions'
-import { Detail, Empty, ErrorBox, StateBadge, inlineLink } from '@/components/common'
+import { Detail, Empty, ErrorBox, StateBadge, WorkspaceMonogram, inlineLink } from '@/components/common'
 import { START, StartContext, type StartKind } from '@/components/start'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from '@/components/ui/menu'
 import { operationLabel } from '@/lib/labels'
@@ -44,7 +43,7 @@ export const Route = createFileRoute('/w/$ws')({ component: WorkspaceLayout })
 
 const STATE_DOT: Record<SidecarState, string> = {
   starting: 'bg-progress',
-  ready: 'bg-done',
+  ready: 'bg-done shadow-[0_0_8px_color-mix(in_srgb,var(--state-done)_80%,transparent)]',
   restarting: 'bg-attention',
   stopped: 'bg-faint',
   failed: 'bg-failed',
@@ -83,7 +82,7 @@ const FOOTER: NavItem[] = [
 ]
 
 const navLink =
-  'flex h-8 items-center gap-2.5 rounded-md px-2.5 text-muted hover:bg-foreground/5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent'
+  'relative flex h-8.5 items-center gap-2.5 px-4 text-muted transition-[background-color,color] duration-140 hover:bg-foreground/[0.045] hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent'
 
 type DialogName = StartKind | 'engine' | 'activity' | 'profile' | null
 
@@ -124,11 +123,11 @@ function WorkspaceLayout() {
       params={{ ws } as never}
       activeOptions={{ exact: exact ?? false }}
       className={navLink}
-      activeProps={{ className: 'bg-foreground/7 font-medium text-foreground' }}
+      activeProps={{ className: 'nav-item-active' }}
     >
-      <Icon size={15} aria-hidden /> {label}
+      <Icon size={14} aria-hidden /> {label}
       {label === 'Approvals' && approvals > 0 && (
-        <span className="ml-auto rounded-full bg-attention/16 px-1.5 text-[11px] font-semibold text-attention tabular-nums">
+        <span className="ml-auto rounded-[4px] border border-attention/35 bg-attention/15 px-1.5 py-px font-mono text-[11px] font-semibold text-attention tabular-nums">
           {approvals}
         </span>
       )}
@@ -137,96 +136,126 @@ function WorkspaceLayout() {
 
   return (
     <StartContext value={start}>
-      <div className="grid h-full grid-cols-[232px_minmax(0,1fr)] grid-rows-[40px_minmax(0,1fr)]">
-        <header className="titlebar app-drag col-span-2 flex items-center gap-2">
-          <div className="app-no-drag">
-            <WorkspaceSwitcher current={ws} workspaces={workspaces.data ?? []} name={workspace?.name} />
-          </div>
-          <div className="app-no-drag ml-auto flex items-center gap-1">
-            <button
-              type="button"
-              data-testid="profile"
-              onClick={() => setDialog('profile')}
-              title="The name your approvals and Room messages are recorded under"
-              className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'max-w-48')}
-            >
-              <CircleUserRound size={14} className="shrink-0" aria-hidden />
-              <span className="truncate">{identity ? `human:${identity}` : 'Set your name'}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="operations"
-              onClick={() => setDialog('activity')}
-              className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), running > 0 && 'text-progress')}
-            >
-              {running > 0 ? (
-                <LoaderCircle size={14} className="animate-spin" aria-hidden />
-              ) : (
-                <Activity size={14} aria-hidden />
-              )}
-              {running > 0 ? `${running} running` : 'Activity'}
-            </button>
-          </div>
-        </header>
-
-        <nav aria-label="Workspace" className="flex min-h-0 flex-col gap-4 overflow-y-auto px-2.5 pt-1 pb-2.5">
-          <Menu
-            label="Start something new"
-            trigger={{
-              disabled: !ready,
-              className: cn(buttonVariants({ variant: 'primary' }), 'w-full justify-start gap-2 px-2.5'),
-              children: (
-                <>
-                  <Plus size={15} aria-hidden /> New
-                </>
-              ),
-            }}
-            className="w-[340px]"
-          >
-            {(closeMenu) =>
-              START.map((item) => (
-                <MenuItem
-                  key={item.kind}
-                  icon={item.icon}
-                  title={item.title}
-                  hint={item.hint}
-                  onSelect={() => {
-                    closeMenu()
-                    setDialog(item.kind)
-                  }}
-                />
-              ))
-            }
-          </Menu>
-          {NAV.map((group, index) => (
-            <div key={group.label ?? index} className="flex flex-col gap-0.5">
-              {group.label && <p className="px-2.5 pb-1 text-[12px] text-faint">{group.label}</p>}
-              {group.items.map(link)}
+      <div className="grid h-dvh grid-cols-[244px_minmax(0,1fr)] overflow-hidden bg-surface">
+        {/* Full-bleed edge-to-edge obsidian rail: twilight crown, flush command bands, docked footer */}
+        <aside className="flex min-h-0 flex-col border-r border-border bg-background">
+          <div className="rail-nebula relative shrink-0 border-b border-border">
+            <div aria-hidden className="starfield pointer-events-none absolute inset-0" />
+            <div className="app-drag relative z-10 flex h-11 items-center px-3.5">
+              <div className="app-no-drag min-w-0 flex-1">
+                <WorkspaceSwitcher current={ws} workspaces={workspaces.data ?? []} name={workspace?.name} />
+              </div>
             </div>
-          ))}
-          <div className="mt-auto flex flex-col gap-0.5">
-            {FOOTER.map(link)}
-            <div className="mt-1.5 border-t border-border pt-1.5">
+            <div className="relative z-10 border-t border-border/75">
+              <Menu
+                label="Start something new"
+                trigger={{
+                  disabled: !ready,
+                  className:
+                    'plane-strip group flex h-10 w-full items-center gap-2.5 px-4 text-[13px] font-medium text-foreground select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-45',
+                  children: (
+                    <>
+                      <Plus size={14} className="text-foreground" aria-hidden />
+                      <span>New</span>
+                      <span
+                        aria-hidden
+                        className="ml-auto font-mono text-[10.5px] tracking-wider text-faint transition-colors duration-140 group-hover:text-muted"
+                      >
+                        +
+                      </span>
+                    </>
+                  ),
+                }}
+                className="w-[344px]"
+              >
+                {(closeMenu) =>
+                  START.map((item) => (
+                    <MenuItem
+                      key={item.kind}
+                      icon={item.icon}
+                      title={item.title}
+                      hint={item.hint}
+                      onSelect={() => {
+                        closeMenu()
+                        setDialog(item.kind)
+                      }}
+                    />
+                  ))
+                }
+              </Menu>
+            </div>
+          </div>
+
+          <nav aria-label="Workspace" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pt-3">
+            {NAV.map((group, index) => (
+              <div key={group.label ?? index} className="flex flex-col">
+                {group.label && (
+                  <p className="px-4 pb-1.5 text-[11px] font-medium text-faint">{group.label}</p>
+                )}
+                {group.items.map(link)}
+              </div>
+            ))}
+            <div className="mt-auto flex flex-col pt-3">
+              {FOOTER.map(link)}
               <button
                 type="button"
                 data-testid="sidecar-state"
                 data-state={state}
                 onClick={() => setDialog('engine')}
-                className={cn(navLink, 'w-full')}
+                style={{ '--strip-glow': state === 'ready' ? '#22c55e' : '#7ea8ff' } as CSSProperties}
+                className="plane-strip mt-2 flex h-10 w-full items-center gap-2.5 border-t border-border px-4 text-[12px] text-muted hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
                 title="The workspace engine: the relay process this window talks to"
               >
-                <span className="flex size-[15px] items-center justify-center" aria-hidden>
+                <span className="flex size-3.5 items-center justify-center" aria-hidden>
                   <span className={cn('size-2 rounded-full', STATE_DOT[state])} />
                 </span>
-                Engine {state}
+                <span className="truncate font-mono text-[11.5px]">Engine {state}</span>
               </button>
             </div>
-          </div>
-        </nav>
+          </nav>
+        </aside>
 
-        <main className="min-w-0 overflow-auto rounded-tl-lg border-t border-l border-border bg-surface px-8 py-7">
-          {ready ? <Outlet /> : <NotReady state={state} onDetails={() => setDialog('engine')} />}
-        </main>
+        {/* Full-bleed right studio stage with frameless hairline top bar */}
+        <div className="flex min-h-0 min-w-0 flex-col bg-surface">
+          <header className="app-drag titlebar-right flex h-10 shrink-0 items-center justify-end gap-1 border-b border-border px-5">
+            <div className="app-no-drag flex items-center gap-1">
+              <button
+                type="button"
+                data-testid="profile"
+                onClick={() => setDialog('profile')}
+                title="The name your approvals and Room messages are recorded under"
+                className={cn(
+                  'inline-flex h-7 max-w-48 items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] text-muted transition-[background-color,color] duration-140 hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent',
+                  identity && 'font-mono text-foreground/90',
+                )}
+              >
+                <CircleUserRound size={13} className="shrink-0 text-faint" aria-hidden />
+                <span className="truncate">{identity ? `human:${identity}` : 'Set your name'}</span>
+              </button>
+              <span className="h-3.5 w-px bg-border" aria-hidden />
+              <button
+                type="button"
+                data-testid="operations"
+                onClick={() => setDialog('activity')}
+                className={cn(
+                  'inline-flex h-7 items-center gap-1.5 rounded-[4px] px-2.5 text-[12px] text-muted transition-[background-color,color] duration-140 hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent',
+                  running > 0 && 'text-progress',
+                )}
+              >
+                {running > 0 ? (
+                  <LoaderCircle size={13} className="animate-spin" aria-hidden />
+                ) : (
+                  <Activity size={13} className="text-faint" aria-hidden />
+                )}
+                <span className="tabular-nums">{running > 0 ? `${running} running` : 'Activity'}</span>
+              </button>
+            </div>
+          </header>
+
+          <main className="min-h-0 flex-1 overflow-auto px-8 py-7">
+            {ready ? <Outlet /> : <NotReady state={state} onDetails={() => setDialog('engine')} />}
+          </main>
+        </div>
 
         <AskDialog ws={ws} open={dialog === 'ask'} onClose={close} />
         <BuildDialog
@@ -268,14 +297,15 @@ function WorkspaceSwitcher({
   return (
     <Menu
       label="Workspaces"
-      className="w-72"
+      className="w-76"
       trigger={{
-        className: cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'max-w-64 gap-2 text-foreground'),
+        className:
+          'inline-flex h-8 max-w-full items-center gap-2 rounded-[4px] px-1.5 text-[14px] text-foreground transition-colors duration-140 hover:bg-foreground/[0.08] focus-visible:outline-2 focus-visible:outline-accent',
         children: (
           <>
-            <FolderClosed size={14} className="shrink-0 text-muted" aria-hidden />
-            <span className="truncate font-semibold">{name ?? 'Workspace'}</span>
-            <ChevronsUpDown size={13} className="shrink-0 text-faint" aria-hidden />
+            <WorkspaceMonogram name={name ?? 'WS'} className="size-5.5 text-[9.5px]" />
+            <span className="truncate font-semibold tracking-[-0.02em]">{name ?? 'Workspace'}</span>
+            <ChevronsUpDown size={13} className="shrink-0 text-muted" aria-hidden />
           </>
         ),
       }}
@@ -289,7 +319,7 @@ function WorkspaceSwitcher({
               title={workspace.name}
               hint={workspace.path}
               trailing={
-                workspace.key === current ? <Check size={14} className="mt-0.5 shrink-0 text-muted" aria-hidden /> : null
+                workspace.key === current ? <Check size={14} className="mt-0.5 shrink-0 text-accent" aria-hidden /> : null
               }
               onSelect={() => {
                 close()
@@ -363,10 +393,10 @@ function EngineDialog({ ws, open, onClose }: { ws: string; open: boolean; onClos
       onClose={onClose}
       title="Workspace engine"
       description="The relay process this window talks to. Each open workspace runs its own."
-      className="w-[min(720px,calc(100vw-32px))]"
+      className="w-[min(640px,92vw)]"
     >
       {data && (
-        <dl className="grid grid-cols-5 gap-4 rounded-md bg-subtle px-3.5 py-3">
+        <dl className="grid grid-cols-5 gap-4 border-y border-border bg-well/70 px-4 py-3.5">
           <Detail label="State">
             <StateBadge state={data.state} />
           </Detail>
@@ -387,13 +417,13 @@ function EngineDialog({ ws, open, onClose }: { ws: string; open: boolean; onClos
         </dl>
       )}
       <div className="flex flex-col gap-1.5">
-        <p className="text-[12px] font-medium">Last output</p>
-        <pre className="max-h-64 overflow-auto rounded-md border border-border bg-background p-3 font-mono text-[12px] leading-relaxed">
+        <p className="text-[12px] font-medium text-foreground/90">Last output</p>
+        <pre className="max-h-72 overflow-auto rounded-[5px] border border-border bg-well p-3.5 font-mono text-[12px] leading-relaxed text-muted">
           {data?.log.length ? data.log.join('\n') : 'No output yet.'}
         </pre>
       </div>
       <ErrorBox error={restart.error ?? info.error} />
-      <div className="flex justify-end">
+      <div className="flex justify-end border-t border-border pt-4">
         <Button disabled={restart.isPending} onClick={() => restart.mutate()}>
           {restart.isPending ? 'Restarting…' : 'Restart engine'}
         </Button>
@@ -422,7 +452,7 @@ function ProfileDialog({ saved, onClose }: { saved: string | null; onClose: () =
       description="Recorded with everything you approve, freeze or ask in a Room. Saved on this computer, for every workspace."
     >
       <form
-        className="flex flex-col gap-4"
+        className="flex flex-col gap-5"
         onSubmit={(event) => {
           event.preventDefault()
           if (valid) save.mutate()
@@ -431,11 +461,11 @@ function ProfileDialog({ saved, onClose }: { saved: string | null; onClose: () =
         <div className="flex flex-col gap-1.5">
           <span
             className={cn(
-              'flex h-8 items-center rounded-md border border-border-strong bg-surface transition-colors focus-within:border-accent focus-within:outline-2 focus-within:outline-accent/30 hover:border-faint',
+              'flex h-8.5 items-center rounded-[5px] border border-border-strong bg-well transition-[background-color,border-color] duration-140 focus-within:border-accent focus-within:bg-surface focus-within:outline-2 focus-within:outline-accent/25 hover:border-faint/75',
               !valid && 'border-failed',
             )}
           >
-            <span className="pl-2.5 font-mono text-[12px] text-muted">human:</span>
+            <span className="pl-3 font-mono text-[12px] text-faint">human:</span>
             <input
               value={name}
               onChange={(event) => setName(event.target.value)}
@@ -444,7 +474,7 @@ function ProfileDialog({ saved, onClose }: { saved: string | null; onClose: () =
               aria-invalid={!valid}
               name="profile-name"
               autoFocus
-              className="h-full min-w-0 flex-1 bg-transparent pr-2.5 font-mono text-[12px] outline-none placeholder:text-faint"
+              className="h-full min-w-0 flex-1 bg-transparent pr-3 font-mono text-[12px] text-foreground outline-none placeholder:text-faint"
             />
           </span>
           <span className={cn('text-[12px]', valid ? 'text-muted' : 'text-failed')}>
@@ -454,7 +484,7 @@ function ProfileDialog({ saved, onClose }: { saved: string | null; onClose: () =
           </span>
         </div>
         <ErrorBox error={save.error} />
-        <div className="flex justify-end gap-2">
+        <div className="flex justify-end gap-2 border-t border-border pt-4">
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
@@ -480,10 +510,10 @@ function ActivityDialog({ ws, open, onClose }: { ws: string; open: boolean; onCl
       {listed.length === 0 ? (
         <Empty>Nothing has been started yet.</Empty>
       ) : (
-        <ul className="divide-y divide-border overflow-hidden rounded-md border border-border">
+        <ul className="divide-y divide-border border-y border-border">
           {listed.map((op) => (
-            <li key={op.operation_id} className="flex min-h-10 items-center gap-3 px-3 py-1.5">
-              <span className="font-medium" title={op.kind}>
+            <li key={op.operation_id} className="flex min-h-11 items-center gap-3 py-2.5">
+              <span className="font-medium text-foreground" title={op.kind}>
                 {operationLabel(op.kind)}
               </span>
               <StateBadge state={op.status} />

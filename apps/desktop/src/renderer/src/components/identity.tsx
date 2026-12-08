@@ -48,11 +48,11 @@ export function IdentityField({
   const input = (
     <span
       className={cn(
-        'flex h-8 items-center rounded-md border border-border-strong bg-surface transition-colors focus-within:border-accent focus-within:outline-2 focus-within:outline-accent/30 hover:border-faint',
+        'flex h-8 items-center rounded-[5px] border border-border-strong bg-well transition-[background-color,border-color] duration-140 focus-within:border-accent focus-within:bg-surface focus-within:outline-2 focus-within:outline-accent/25 hover:border-faint/75',
         error && 'border-failed',
       )}
     >
-      <span className="pl-2.5 font-mono text-[12px] text-muted">human:</span>
+      <span className="pl-2.5 font-mono text-[12px] text-faint">human:</span>
       <input
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -60,14 +60,14 @@ export function IdentityField({
         aria-invalid={error !== null}
         aria-label={inline ? 'Recorded as' : undefined}
         name="identity"
-        className="h-full min-w-0 flex-1 bg-transparent pr-2.5 font-mono text-[12px] outline-none placeholder:text-faint"
+        className="h-full min-w-0 flex-1 bg-transparent pr-2.5 font-mono text-[12px] text-foreground outline-none placeholder:text-faint"
       />
     </span>
   )
   if (inline) {
     return (
       <span className="flex min-w-0 items-center gap-2" title={error ?? 'The name this is recorded under'}>
-        <span className="shrink-0 text-[12px] text-muted">Recorded as</span>
+        <span className="shrink-0 text-[12px] text-faint">Recorded as</span>
         <span className="w-44">{input}</span>
       </span>
     )

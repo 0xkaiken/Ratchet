@@ -27,28 +27,30 @@ function RoomGraphScreen() {
         {plans.length === 0 ? (
           <Empty>No plan has been frozen in this Room.</Empty>
         ) : (
-          plans.map((chain) => (
-            <div key={chain.task_id} className="rounded-lg border border-border px-4 py-3">
-              <Link to="/w/$ws/tasks/$task" params={{ ws, task: chain.task_id }} className={inlineLink}>
-                Task {shortId(chain.task_id)}
-              </Link>
-              <ol className="mt-2.5 flex flex-col gap-2 border-l border-border-strong pl-4">
-                {chain.nodes.map((node) => (
-                  <li key={node.plan.id} className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                    <StateBadge state={node.edge} tone="neutral" />
-                    <span>Plan</span>
-                    <Id id={node.plan.id} />
-                    {node.frozen_by && <span className="text-muted">frozen by {node.frozen_by}</span>}
-                    {node.supersedes_plan_artifact_id && (
-                      <span className="text-muted" title={node.supersedes_plan_artifact_id}>
-                        replaces {shortId(node.supersedes_plan_artifact_id)}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ol>
-            </div>
-          ))
+          <div className="divide-y divide-border border-y border-border">
+            {plans.map((chain) => (
+              <div key={chain.task_id} className="py-4">
+                <Link to="/w/$ws/tasks/$task" params={{ ws, task: chain.task_id }} className={inlineLink}>
+                  Task {shortId(chain.task_id)}
+                </Link>
+                <ol className="mt-3 flex flex-col gap-2.5 border-l border-border-strong pl-4">
+                  {chain.nodes.map((node) => (
+                    <li key={node.plan.id} className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <StateBadge state={node.edge} tone="neutral" />
+                      <span className="text-foreground">Plan</span>
+                      <Id id={node.plan.id} />
+                      {node.frozen_by && <span className="text-muted">frozen by {node.frozen_by}</span>}
+                      {node.supersedes_plan_artifact_id && (
+                        <span className="text-muted" title={node.supersedes_plan_artifact_id}>
+                          replaces {shortId(node.supersedes_plan_artifact_id)}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ))}
+          </div>
         )}
       </Section>
       <Section title="Decisions" count={decisions.length}>
@@ -57,7 +59,7 @@ function RoomGraphScreen() {
         ) : (
           <List>
             {decisions.map(({ decision, superseded_by }) => (
-              <li key={decision.id} className="px-4 py-3">
+              <li key={decision.id} className="px-4 py-3.5">
                 <div className="flex items-center gap-2.5">
                   <StateBadge state={decision.status} />
                   {superseded_by && (
@@ -73,7 +75,7 @@ function RoomGraphScreen() {
                     Why this decision
                   </Link>
                 </div>
-                <Text className="mt-1.5 leading-relaxed">{decision.statement}</Text>
+                <Text className="mt-2 leading-relaxed text-foreground">{decision.statement}</Text>
               </li>
             ))}
           </List>
@@ -85,10 +87,10 @@ function RoomGraphScreen() {
         ) : (
           <List>
             {findings.map(({ finding, review_run }) => (
-              <li key={finding.id} className="px-4 py-3">
+              <li key={finding.id} className="px-4 py-3.5">
                 <div className="flex items-center gap-2.5">
                   <StateBadge state={finding.severity} tone="attention" />
-                  <span className="min-w-0 truncate font-medium">{finding.title}</span>
+                  <span className="min-w-0 truncate font-medium text-foreground">{finding.title}</span>
                   <Link
                     to="/w/$ws/runs/$run"
                     params={{ ws, run: review_run.id }}
@@ -97,10 +99,10 @@ function RoomGraphScreen() {
                     Review run {shortId(review_run.id)}
                   </Link>
                 </div>
-                <Text className="mt-1.5 leading-relaxed text-muted">{finding.description}</Text>
+                <Text className="mt-2 leading-relaxed text-muted">{finding.description}</Text>
                 {finding.requested_change && (
-                  <p className="mt-1.5">
-                    <span className="text-muted">Requested change: </span>
+                  <p className="mt-2 rounded-lg border border-border bg-well px-3 py-2 text-[12.5px]">
+                    <span className="font-medium text-muted">Requested change: </span>
                     {finding.requested_change}
                   </p>
                 )}

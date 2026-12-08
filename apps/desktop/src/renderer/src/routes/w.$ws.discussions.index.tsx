@@ -15,7 +15,7 @@ function Discussions() {
   if (discussions.isPending) return <Loading />
   if (discussions.isError) return <ErrorBox error={discussions.error} />
   return (
-    <div className="flex max-w-5xl flex-col gap-5">
+    <div className="flex max-w-5xl flex-col gap-6">
       <PageHeader
         title="Discussions"
         meta="Agents debate one topic in rounds, within a fixed budget. The most recent are listed."
@@ -34,9 +34,15 @@ function Discussions() {
           {discussions.data.map((view) => (
             <li key={view.execution_id}>
               <Link to="/w/$ws/discussions/$id" params={{ ws, id: view.execution_id ?? '' }} className={rowLink}>
-                <span className="min-w-0 flex-1 truncate font-medium">{view.topic}</span>
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-well text-muted">
+                  <MessagesSquare size={13} aria-hidden />
+                </span>
+                <span className="min-w-0 flex-1 truncate font-medium text-foreground">{view.topic}</span>
                 {view.protocol && (
-                  <span className="text-[12px] text-muted" title={`${view.protocol.name} v${view.protocol.version}`}>
+                  <span
+                    className="rounded-md border border-border bg-well px-2 py-0.5 font-mono text-[11.5px] text-muted"
+                    title={`${view.protocol.name} v${view.protocol.version}`}
+                  >
                     {view.protocol.name}
                   </span>
                 )}

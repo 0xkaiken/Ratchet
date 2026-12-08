@@ -4,19 +4,22 @@ import type { ButtonHTMLAttributes } from 'react'
 import { cn } from '@/lib/utils'
 
 export const buttonVariants = cva(
-  'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md text-[13px] font-medium whitespace-nowrap transition-[background-color,border-color,color,transform] duration-100 select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45',
+  'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-[5px] text-[13px] font-medium whitespace-nowrap transition-[background-color,border-color,color,transform] duration-140 ease-out select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-[0.985] disabled:pointer-events-none disabled:opacity-45',
   {
     variants: {
       variant: {
-        primary: 'bg-primary text-primary-foreground hover:bg-primary/88',
-        secondary: 'border border-border-strong bg-surface text-foreground hover:bg-subtle',
-        ghost: 'text-muted hover:bg-subtle hover:text-foreground',
-        danger: 'border border-failed/40 bg-surface text-failed hover:bg-failed/10',
+        primary:
+          'bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.24)] hover:bg-primary/88',
+        secondary:
+          'border border-border-strong bg-elevated text-foreground hover:border-faint/80 hover:bg-subtle',
+        ghost: 'text-muted hover:bg-foreground/[0.06] hover:text-foreground',
+        danger:
+          'border border-failed/40 bg-failed/[0.07] text-failed hover:border-failed/65 hover:bg-failed/[0.14]',
       },
       size: {
-        sm: 'h-7 px-2.5',
-        md: 'h-8 px-3',
-        icon: 'size-7',
+        sm: 'h-7 px-2.5 text-[12.5px]',
+        md: 'h-8.5 px-3.5',
+        icon: 'size-7.5',
       },
     },
     defaultVariants: { variant: 'secondary', size: 'md' },

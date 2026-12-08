@@ -1,6 +1,4 @@
-// A menu on the native Popover API: the browser handles the top layer,
-// light dismiss and Escape, and CSS anchor positioning places it under its
-// trigger. No library, so nothing injects a <style> element (CSP).
+// A sharp architectural command slate menu on the native Popover API.
 
 import type { LucideIcon } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useId, useRef } from 'react'
@@ -54,7 +52,7 @@ export function Menu({
           } as CSSProperties
         }
         className={cn(
-          'menu fixed inset-auto m-0 mt-1.5 min-w-56 rounded-lg border border-border bg-surface p-1 text-foreground',
+          'menu fixed inset-auto m-0 mt-1 min-w-60 overflow-hidden rounded-[6px] border border-border-strong bg-elevated p-0 text-foreground',
           className,
         )}
       >
@@ -85,12 +83,14 @@ export function MenuItem({
       role="menuitem"
       disabled={disabled}
       onClick={onSelect}
-      className="flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-subtle focus-visible:bg-subtle focus-visible:outline-none disabled:opacity-45"
+      className="group flex w-full items-start gap-3 border-b border-border/60 px-3.5 py-2.5 text-left transition-[background-color,color] duration-140 last:border-b-0 hover:bg-subtle focus-visible:bg-subtle focus-visible:outline-none disabled:opacity-45"
     >
-      {Icon && <Icon size={15} className="mt-0.5 shrink-0 text-muted" aria-hidden />}
+      {Icon && (
+        <Icon size={14} className="mt-0.5 shrink-0 text-muted transition-colors duration-140 group-hover:text-foreground" aria-hidden />
+      )}
       <span className="min-w-0 flex-1">
-        <span className="block font-medium">{title}</span>
-        {hint && <span className="block text-[12px] text-muted">{hint}</span>}
+        <span className="block font-medium text-foreground">{title}</span>
+        {hint && <span className="mt-0.5 block truncate text-[12px] text-muted">{hint}</span>}
       </span>
       {trailing}
     </button>
@@ -98,7 +98,7 @@ export function MenuItem({
 }
 
 export const MenuLabel = ({ children }: { children: ReactNode }) => (
-  <p className="px-2.5 pt-2 pb-1 text-[12px] text-muted">{children}</p>
+  <p className="border-b border-border bg-well px-3.5 py-1.5 text-[11px] font-medium text-faint">{children}</p>
 )
 
-export const MenuSeparator = () => <hr className="mx-1 my-1 border-border" />
+export const MenuSeparator = () => <hr className="m-0 border-border-strong" />

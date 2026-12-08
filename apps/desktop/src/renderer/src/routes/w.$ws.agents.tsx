@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { Bot, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { Bot, ChevronRight, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { type CSSProperties, useState } from 'react'
 
 import type { AgentSetup } from '../../../shared/ipc'
-import { Empty, ErrorBox, List, Loading, PageHeader, Section, StateBadge } from '@/components/common'
+import { Empty, ErrorBox, List, Loading, PageHeader, RoleOrb, Section, StateBadge, roleGlowColor } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Field, Input, Select } from '@/components/ui/field'
@@ -90,9 +90,16 @@ function Agents() {
               {agents.data.map((agent) => {
                 const roles = rolesOf(agent.name)
                 return (
-                  <tr key={agent.name} className="border-t border-border">
-                    <Td className="font-medium">{agent.name}</Td>
-                    <Td title={agent.backend}>{BACKEND[agent.backend] ?? humanize(agent.backend)}</Td>
+                  <tr key={agent.name} className="border-t border-border transition-colors duration-140 hover:bg-subtle/60">
+                    <Td className="font-medium">
+                      <span className="inline-flex items-center gap-2.5">
+                        <RoleOrb name={agent.name} size="sm" />
+                        <span>{agent.name}</span>
+                      </span>
+                    </Td>
+                    <Td title={agent.backend} className="text-muted">
+                      {BACKEND[agent.backend] ?? humanize(agent.backend)}
+                    </Td>
                     <Td className="font-mono text-[12px] text-muted">{agent.adapter}</Td>
                     <Td className="font-mono text-[12px] text-muted">{agent.model_display}</Td>
                     <Td className="text-muted">
@@ -139,15 +146,20 @@ function Agents() {
       >
         <ErrorBox error={setup.error} />
         {setup.data && (
-          <List>
+          <ul className="divide-y divide-border border-y border-border">
             {setup.data.harnesses.map((harness) => (
-              <li key={harness.adapter} className="flex min-h-14 items-center gap-4 px-3.5 py-2">
+              <li
+                key={harness.adapter}
+                style={{ '--strip-glow': roleGlowColor(harness.command) } as CSSProperties}
+                className="plane-strip flex min-h-16 items-center gap-4 px-4 py-3.5"
+              >
+                <RoleOrb name={harness.command} size="lg" />
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium">{harness.label}</p>
-                  <p className="text-[12px] text-muted">
+                  <p className="font-medium text-foreground">{harness.label}</p>
+                  <p className="mt-0.5 text-pretty text-[12px] text-muted">
                     {harness.installed ? (
                       <>
-                        Found as <span className="font-mono">{harness.command}</span>. It signs in with its own
+                        Found as <span className="font-mono text-foreground/85">{harness.command}</span>. It signs in with its own
                         account.
                       </>
                     ) : (
@@ -159,7 +171,9 @@ function Agents() {
                   </p>
                 </div>
                 {harness.configuredAs.length > 0 && (
-                  <span className="text-[12px] text-muted">In this workspace as {harness.configuredAs.join(', ')}</span>
+                  <span className="rounded-[4px] border border-border bg-well px-2 py-0.5 font-mono text-[11.5px] text-muted">
+                    In this workspace as {harness.configuredAs.join(', ')}
+                  </span>
                 )}
                 {harness.installed ? (
                   <Button size="sm" onClick={() => setAdding(harness)}>
@@ -170,7 +184,7 @@ function Agents() {
                 )}
               </li>
             ))}
-          </List>
+          </ul>
         )}
       </Section>
 
@@ -191,9 +205,10 @@ function Roles({ ws, setup, names }: { ws: string; setup: AgentSetup; names: str
     unwrap<AgentSetup>(relay().setRole({ workspace: ws, role: input.role as never, agent: input.agent })),
   )
   const row = (role: string, body?: string) => (
-    <li key={role} className="flex min-h-13 items-center gap-4 px-3.5 py-2">
+    <li key={role} className="flex min-h-14 items-center gap-3.5 px-2 py-2.5">
+      <RoleOrb name={role} size="sm" />
       <div className="min-w-0 flex-1">
-        <p className="font-medium" title={role}>
+        <p className="font-medium text-foreground" title={role}>
           {humanize(role)}
         </p>
         {body && <p className="text-[12px] text-muted">{body}</p>}
@@ -217,19 +232,20 @@ function Roles({ ws, setup, names }: { ws: string; setup: AgentSetup; names: str
   const debateEmpty = DEBATE_ROLES.filter((role) => !setup.roles[role])
   return (
     <Section title="Roles">
-      <p className="-mt-1 text-muted">Which agent answers in each role. New Rooms take their seats from here.</p>
+      <p className="-mt-1 text-pretty text-muted">Which agent answers in each role. New Rooms take their seats from here.</p>
       <List>{MAIN_ROLES.map(({ role, body }) => row(role, body))}</List>
       <div className="mt-3">
-        <h3 className="font-medium">For discussions</h3>
-        <p className="text-muted">
+        <h3 className="font-medium text-foreground">For discussions</h3>
+        <p className="mt-0.5 text-pretty text-[12.5px] text-muted">
           {debateEmpty.length === 0
             ? 'The built-in debate calls these four roles. All of them have an agent.'
             : 'The built-in debate calls these four roles. A discussion starts once each has an agent; one agent can hold several.'}
         </p>
       </div>
       <List>{DEBATE_ROLES.map((role) => row(role, role === 'moderator' ? 'Writes the summary at the end.' : undefined))}</List>
-      <details className="group" open={OTHER_ROLES.some((role) => setup.roles[role])}>
-        <summary className="w-fit cursor-pointer list-none rounded-sm text-[12px] font-medium text-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent">
+      <details className="group mt-1" open={OTHER_ROLES.some((role) => setup.roles[role])}>
+        <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-sm text-[12px] font-medium text-muted transition-colors duration-140 hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent">
+          <ChevronRight size={13} className="transition-transform duration-150 group-open:rotate-90" aria-hidden />
           More roles
         </summary>
         <List className="mt-2.5">{OTHER_ROLES.map((role) => row(role))}</List>
@@ -306,7 +322,7 @@ function AddAgentDialog({
         </Field>
         {harness.canEdit ? (
           <div className="flex flex-col gap-1.5">
-            <span className="text-[12px] font-medium">Access</span>
+            <span className="text-[12px] font-medium text-foreground/90">Access</span>
             <Segmented label="Access" value={grant} onChange={setGrant} options={ACCESS} />
             <span className="text-[12px] text-muted">
               {grant === 'workspace_write'
@@ -315,13 +331,13 @@ function AddAgentDialog({
             </span>
           </div>
         ) : (
-          <p className="rounded-md bg-subtle px-3.5 py-2.5 text-muted">
+          <p className="border-l-2 border-border-strong bg-well/60 px-3.5 py-2.5 text-pretty text-muted">
             {harness.label} can read the workspace and answer. It cannot be given write access yet, so it cannot run
             builds.
           </p>
         )}
         <ErrorBox error={add.error} />
-        <div className="flex justify-end gap-2">
+        <div className="flex justify-end gap-2 border-t border-border pt-4">
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>

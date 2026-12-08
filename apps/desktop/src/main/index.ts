@@ -64,10 +64,10 @@ async function serveRenderer(request: Request): Promise<Response> {
   })
 }
 
-/** The window chrome colors: `--background` and `--foreground` of styles.css. */
+/** The window chrome colors: top-right stage bar (`--surface`) and `--foreground`. */
 const CHROME = {
-  light: { color: '#f4f4f6', symbolColor: '#17171a' },
-  dark: { color: '#0e0e10', symbolColor: '#ececef' },
+  light: { color: '#f8f9fc', symbolColor: '#10131c' },
+  dark: { color: '#07090e', symbolColor: '#eceef5' },
 } as const
 const TITLE_BAR_HEIGHT = 40
 /** Windows draws its caption buttons over the app's own title bar. */

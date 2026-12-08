@@ -40,24 +40,32 @@ function WhyScreen() {
       />
       <ol className="flex flex-col" data-testid="provenance">
         <Step label="The decision">
-          <Text className="text-[15px] leading-relaxed font-medium">{decision.statement}</Text>
-          {decision.rationale && <Text className="mt-1 leading-relaxed text-muted">{decision.rationale}</Text>}
-          <p className="mt-1.5 text-[12px] text-muted">
-            Proposed by {decision.proposed_by ?? 'not recorded'}, accepted by {decision.accepted_by ?? 'not recorded'}
-          </p>
+          <div className="border-l-2 border-accent bg-well/55 px-4 py-3">
+            <Text className="text-[15px] leading-relaxed font-medium text-foreground">{decision.statement}</Text>
+            {decision.rationale && <Text className="mt-1.5 leading-relaxed text-muted">{decision.rationale}</Text>}
+            <p className="mt-2 text-[12px] text-faint">
+              Proposed by {decision.proposed_by ?? 'not recorded'}, accepted by {decision.accepted_by ?? 'not recorded'}
+            </p>
+          </div>
         </Step>
         <Step label="came from this reply" id={exchange?.reply_message_id}>
           {exchange?.reply_text ? (
-            <Text className="rounded-md bg-subtle px-3.5 py-2.5 font-mono text-[12px] leading-relaxed">
+            <Text className="border-y border-border bg-well px-4 py-3 font-mono text-[12px] leading-relaxed text-foreground/92">
               {exchange.reply_text}
             </Text>
           ) : (
             <Gap name="The reply is not recorded in this ledger" />
           )}
         </Step>
-        <Step label="to this request" id={exchange?.proposal_message_id} last={!supersession.predecessor_id && !supersession.successor_id}>
+        <Step
+          label="to this request"
+          id={exchange?.proposal_message_id}
+          last={!supersession.predecessor_id && !supersession.successor_id}
+        >
           {exchange?.proposal_text ? (
-            <Text className="leading-relaxed">{exchange.proposal_text}</Text>
+            <Text className="border-l-2 border-border-strong bg-elevated/45 px-4 py-3 leading-relaxed text-foreground">
+              {exchange.proposal_text}
+            </Text>
           ) : (
             <Gap name="The request is not recorded in this ledger" />
           )}
@@ -80,10 +88,10 @@ function WhyScreen() {
         )}
       </ol>
       <Section title="What it rests on">
-        <dl className="flex flex-col gap-3">
+        <dl className="flex flex-col divide-y divide-border border-y border-border">
           {Object.entries(graph.nodes).map(([kind, nodes]) => (
-            <div key={kind} className="grid grid-cols-[120px_minmax(0,1fr)] gap-x-4">
-              <dt className="text-muted" title={kind}>
+            <div key={kind} className="grid grid-cols-[136px_minmax(0,1fr)] gap-x-4 py-3">
+              <dt className="text-[12.5px] font-medium text-muted" title={kind}>
                 {humanize(kind)}
               </dt>
               <dd className="flex min-w-0 flex-col gap-1">
@@ -92,8 +100,8 @@ function WhyScreen() {
                 ) : (
                   nodes.map((node) => (
                     <span key={node.provenance_ref} className="flex min-w-0 items-baseline gap-2.5">
-                      <span className="min-w-0 truncate">{node.summary}</span>
-                      <span className="shrink-0 font-mono text-[11px] text-faint" title={node.provenance_ref}>
+                      <span className="min-w-0 truncate text-foreground">{node.summary}</span>
+                      <span className="shrink-0 font-mono text-[11px] text-faint tabular-nums" title={node.provenance_ref}>
                         {node.provenance_ref.length > 28 ? `${node.provenance_ref.slice(0, 28)}…` : node.provenance_ref}
                       </span>
                     </span>
@@ -106,7 +114,7 @@ function WhyScreen() {
       </Section>
       {allGaps.length > 0 && (
         <Section title="Not recorded in this ledger" count={allGaps.length}>
-          <p className="text-muted">
+          <p className="text-pretty text-muted">
             Older ledgers did not store every link. These are missing here, so they are named instead of guessed.
           </p>
           <ul className="flex flex-wrap gap-1.5">
@@ -137,9 +145,9 @@ function Step({
   return (
     <li className="relative flex gap-4 pb-6 last:pb-0">
       {!last && <span className="absolute top-5 bottom-0 left-[5px] w-px bg-border-strong" aria-hidden />}
-      <span className="mt-1.5 size-[11px] shrink-0 rounded-full border-2 border-foreground bg-surface" aria-hidden />
+      <span className="mt-1.5 size-[11px] shrink-0 rounded-full border-2 border-accent bg-surface" aria-hidden />
       <div className="min-w-0 flex-1">
-        <p className="mb-1 flex items-center gap-2 text-[12px] text-muted">
+        <p className="mb-1.5 flex items-center gap-2 text-[12px] text-muted">
           {label}
           {id && <Id id={id} />}
         </p>
@@ -150,7 +158,7 @@ function Step({
 }
 
 const Gap = ({ name }: { name: string }) => (
-  <span className="inline-flex rounded-full border border-dashed border-attention/60 px-2 py-0.5 text-[12px] text-attention">
+  <span className="inline-flex rounded-full border border-dashed border-attention/55 bg-attention/[0.06] px-2.5 py-0.5 text-[12px] text-attention">
     {name}
   </span>
 )

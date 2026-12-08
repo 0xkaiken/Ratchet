@@ -78,9 +78,11 @@ function TaskScreen() {
         }
       />
 
-      <div className="flex flex-col gap-4 rounded-lg border border-border px-4 py-4">
+      <div className="flex flex-col gap-4 border-y border-border bg-well/45 px-5 py-4.5">
         <StateRail state={task.state} transitions={transitions} />
-        <NextStep ws={ws} ledger={ledger.data} />
+        <div className="border-t border-border pt-3">
+          <NextStep ws={ws} ledger={ledger.data} />
+        </div>
       </div>
 
       <div className="flex flex-col gap-4">
@@ -92,14 +94,16 @@ function TaskScreen() {
               params={{ ws, task: id }}
               search={{ tab: name }}
               className={cn(
-                '-mb-px flex items-center gap-1.5 border-b-2 pb-2 transition-colors',
+                '-mb-px flex items-center gap-1.5 border-b-2 pb-2.5 transition-colors duration-140',
                 tab === name
                   ? 'border-foreground font-medium text-foreground'
                   : 'border-transparent text-muted hover:text-foreground',
               )}
             >
               {TAB_LABEL[name]}
-              <span className="text-[12px] text-faint tabular-nums">{counts[name]}</span>
+              <span className="font-mono text-[11px] text-faint tabular-nums">
+                {counts[name]}
+              </span>
             </Link>
           ))}
         </nav>
@@ -124,7 +128,7 @@ function NextStep({ ws, ledger }: { ws: string; ledger: TaskLedger }) {
   if (task.state === 'approval_required') {
     return (
       <p>
-        <span className="font-medium">Waiting for your approval.</span>{' '}
+        <span className="font-medium text-foreground">Waiting for your approval.</span>{' '}
         <span className="text-muted">Verification and review are recorded. </span>
         <Link to="/w/$ws/tasks/$task" params={{ ws, task: task.id }} search={{ tab: 'artifacts' }} className={inlineLink}>
           Review the work
@@ -137,8 +141,8 @@ function NextStep({ ws, ledger }: { ws: string; ledger: TaskLedger }) {
     <ul className="flex flex-col gap-1.5">
       {edges.map((edge) => (
         <li key={edge.to} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="text-muted">Next:</span>
-          <span className="font-medium" title={edge.to}>
+          <span className="text-faint">Next:</span>
+          <span className="font-medium text-foreground" title={edge.to}>
             {stateLabel(edge.to)}
           </span>
           {edge.missing.length === 0 ? (
@@ -150,7 +154,7 @@ function NextStep({ ws, ledger }: { ws: string; ledger: TaskLedger }) {
                 <span
                   key={kind}
                   title={kind}
-                  className="rounded-full bg-attention/14 px-2 py-0.5 text-[12px] font-medium text-attention"
+                  className="rounded-full border border-attention/30 bg-attention/12 px-2 py-0.5 text-[11.5px] font-medium text-attention"
                 >
                   {humanize(kind)}
                 </span>
@@ -178,10 +182,10 @@ function Timeline({ ledger, ws }: { ledger: TaskLedger; ws: string }) {
       at: t.at,
       key: `t${t.sequence}:${t.to}`,
       icon: t.to === 'done' ? CircleCheckBig : ArrowRight,
-      tone: 'bg-progress/12 text-progress',
+      tone: 'border-progress/25 bg-progress/10 text-progress',
       node: (
         <span title={`${t.from} to ${t.to}`}>
-          Moved to <span className="font-medium">{stateLabel(t.to)}</span>
+          Moved to <span className="font-medium text-foreground">{stateLabel(t.to)}</span>
         </span>
       ),
     })),
@@ -189,11 +193,11 @@ function Timeline({ ledger, ws }: { ledger: TaskLedger; ws: string }) {
       at: e.created_at,
       key: e.id,
       icon: ShieldCheck,
-      tone: 'bg-done/12 text-done',
+      tone: 'border-done/25 bg-done/10 text-done',
       node: (
         <>
           <span title={e.kind}>
-            Evidence: <span className="font-medium">{humanize(e.kind)}</span>
+            Evidence: <span className="font-medium text-foreground">{humanize(e.kind)}</span>
           </span>
           <span className="text-muted">by {e.produced_by}</span>
           {e.run_id && <RunLink ws={ws} id={e.run_id} />}
@@ -204,11 +208,11 @@ function Timeline({ ledger, ws }: { ledger: TaskLedger; ws: string }) {
       at: a.created_at,
       key: a.id,
       icon: FileText,
-      tone: 'bg-subtle text-muted',
+      tone: 'border-border bg-well text-muted',
       node: (
         <>
           <span title={a.kind}>
-            Artifact: <span className="font-medium">{humanize(a.kind)}</span>
+            Artifact: <span className="font-medium text-foreground">{humanize(a.kind)}</span>
           </span>
           <Id id={a.id} />
           {a.run_id && <RunLink ws={ws} id={a.run_id} />}
@@ -220,14 +224,14 @@ function Timeline({ ledger, ws }: { ledger: TaskLedger; ws: string }) {
   return (
     <ol className="flex flex-col">
       {rows.map((row, index) => (
-        <li key={row.key} className="relative flex items-center gap-3 py-1.5">
+        <li key={row.key} className="relative flex items-center gap-3.5 py-2">
           {index < rows.length - 1 && (
-            <span className="absolute top-8 bottom-[-6px] left-3 w-px bg-border" aria-hidden />
+            <span className="absolute top-8 bottom-[-8px] left-3 w-px bg-border" aria-hidden />
           )}
-          <span className={cn('z-0 flex size-6 shrink-0 items-center justify-center rounded-full', row.tone)}>
-            <row.icon size={13} aria-hidden />
+          <span className={cn('z-0 flex size-6 shrink-0 items-center justify-center rounded-full border', row.tone)}>
+            <row.icon size={12} aria-hidden />
           </span>
-          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5">{row.node}</span>
+          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5 text-muted">{row.node}</span>
           <When at={row.at} />
         </li>
       ))}
@@ -251,8 +255,8 @@ function Artifacts({ artifacts }: { artifacts: Artifact[] }) {
     )
   }
   return (
-    <div className="grid grid-cols-[240px_minmax(0,1fr)] items-start gap-5">
-      <ul className="flex flex-col gap-0.5">
+    <div className="grid grid-cols-[248px_minmax(0,1fr)] items-start gap-5">
+      <ul className="flex flex-col gap-1">
         {artifacts.map((a) => (
           <li key={a.id}>
             <button
@@ -260,14 +264,14 @@ function Artifacts({ artifacts }: { artifacts: Artifact[] }) {
               onClick={() => setOpen(a.id)}
               aria-current={open === a.id}
               className={cn(
-                'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-muted transition-colors hover:bg-subtle hover:text-foreground',
-                open === a.id && 'bg-subtle font-medium text-foreground',
+                'relative flex w-full items-center gap-2 px-3 py-2 text-left text-muted transition-[background-color,color] duration-140 hover:bg-foreground/[0.04] hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
+                open === a.id && 'nav-item-active',
               )}
             >
               <span className="min-w-0 flex-1 truncate" title={a.kind}>
                 {humanize(a.kind)}
               </span>
-              <span className="font-mono text-[12px] text-faint">{shortId(a.id)}</span>
+              <span className="font-mono text-[11.5px] text-faint tabular-nums">{shortId(a.id)}</span>
             </button>
           </li>
         ))}
@@ -288,8 +292,8 @@ function EvidenceList({ ledger, ws }: { ledger: TaskLedger; ws: string }) {
   return (
     <List>
       {ledger.evidence.map((e) => (
-        <li key={e.id} className="flex min-h-11 items-center gap-3 px-3.5 py-2">
-          <span className="font-medium" title={e.kind}>
+        <li key={e.id} className="flex min-h-11 items-center gap-3 px-4 py-2">
+          <span className="font-medium text-foreground" title={e.kind}>
             {humanize(e.kind)}
           </span>
           <span className="text-muted">by {e.produced_by}</span>
@@ -312,8 +316,8 @@ function Approvals({ ledger }: { ledger: TaskLedger }) {
   return (
     <List>
       {ledger.approvals.map((a) => (
-        <li key={a.id} className="flex min-h-11 items-center gap-3 px-3.5 py-2">
-          <span className="font-medium" title={a.action}>
+        <li key={a.id} className="flex min-h-11 items-center gap-3 px-4 py-2">
+          <span className="font-medium text-foreground" title={a.action}>
             {humanize(a.action)}
           </span>
           <StateBadge state={a.status} />

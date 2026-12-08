@@ -3,7 +3,7 @@ import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTML
 import { cn } from '@/lib/utils'
 
 export const control =
-  'w-full rounded-md border border-border-strong bg-surface px-2.5 py-1.5 text-[13px] text-foreground transition-colors placeholder:text-faint hover:border-faint focus-visible:border-accent focus-visible:outline-2 focus-visible:outline-accent/30 disabled:opacity-50 aria-invalid:border-failed'
+  'w-full rounded-[5px] border border-border-strong bg-well px-3 py-1.5 text-[13px] text-foreground transition-[background-color,border-color,color] duration-140 placeholder:text-faint hover:border-faint/75 focus-visible:border-accent focus-visible:bg-surface focus-visible:outline-2 focus-visible:outline-accent/25 disabled:opacity-50 aria-invalid:border-failed'
 
 export function Field({
   label,
@@ -18,19 +18,19 @@ export function Field({
 }) {
   return (
     <label className="flex min-w-0 flex-col gap-1.5">
-      <span className="text-[12px] font-medium">{label}</span>
+      <span className="text-[12px] font-medium text-foreground/90">{label}</span>
       {children}
       {error ? (
         <span className="text-[12px] text-failed">{error}</span>
       ) : (
-        hint && <span className="text-[12px] text-muted">{hint}</span>
+        hint && <span className="text-pretty text-[12px] text-muted">{hint}</span>
       )}
     </label>
   )
 }
 
 export const Input = ({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) => (
-  <input className={cn(control, 'h-8', className)} {...props} />
+  <input className={cn(control, 'h-8.5', className)} {...props} />
 )
 
 export const Textarea = ({ className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) => (
@@ -38,5 +38,5 @@ export const Textarea = ({ className, ...props }: TextareaHTMLAttributes<HTMLTex
 )
 
 export const Select = ({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) => (
-  <select className={cn(control, 'h-8 py-0', className)} {...props} />
+  <select className={cn(control, 'relay-select h-8.5 py-0', className)} {...props} />
 )

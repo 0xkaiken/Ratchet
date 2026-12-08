@@ -1,4 +1,4 @@
-// The dialogs that start work (design §4, §6). Long-running ones go
+// The inspector drawers that start work (design §4, §6). Long-running ones go
 // through `useOperation` and show the settled operation; nothing is
 // optimistic, and every human identity is explicit.
 
@@ -9,7 +9,7 @@ import { type FormEvent, type ReactNode, useRef, useState } from 'react'
 
 import type { AgentSetup } from '../../../shared/ipc'
 
-import { ErrorBox, StateBadge, inlineLink } from '@/components/common'
+import { ErrorBox, RoleOrb, StateBadge, inlineLink } from '@/components/common'
 import { IdentityField, useIdentity, validIdentity } from '@/components/identity'
 import { Markdown } from '@/components/markdown'
 import { ModelSelect } from '@/components/model-select'
@@ -55,14 +55,14 @@ function Form({
 }) {
   return (
     <form
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-5"
       onSubmit={(event: FormEvent) => {
         event.preventDefault()
         onSubmit()
       }}
     >
       {children}
-      <div className="flex justify-end gap-2">
+      <div className="flex justify-end gap-2 border-t border-border pt-4">
         {onCancel && (
           <Button variant="ghost" onClick={onCancel}>
             Cancel
@@ -77,22 +77,22 @@ function Form({
   )
 }
 
-/** Settings most runs leave alone, folded away until asked for. */
+/** Settings most runs leave alone, folded under a crisp hairline rule. */
 function Options({ children }: { children: ReactNode }) {
   return (
-    <details className="group">
-      <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm text-[12px] font-medium text-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent">
-        <ChevronRight size={13} className="transition-transform group-open:rotate-90" aria-hidden />
+    <details className="group border-y border-border py-3">
+      <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-sm text-[12px] font-medium text-muted transition-colors duration-140 hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent">
+        <ChevronRight size={13} className="transition-transform duration-150 group-open:rotate-90" aria-hidden />
         Options
       </summary>
-      <div className="mt-3 grid grid-cols-2 gap-3">{children}</div>
+      <div className="mt-3.5 grid grid-cols-2 gap-3.5">{children}</div>
     </details>
   )
 }
 
 /** Shown while agents work: the wait is long, and closing does not stop it. */
 const StillRunning = ({ children }: { children: string }) => (
-  <p className="text-[12px] text-muted" role="status">
+  <p className="border-l-2 border-progress bg-progress/[0.07] px-3.5 py-2.5 text-[12px] text-muted" role="status">
     {children} This can take several minutes. It keeps running if you close this, and shows under Activity.
   </p>
 )
@@ -118,7 +118,7 @@ export function AskDialog({ ws, open, onClose }: { ws: string; open: boolean; on
       onClose={onClose}
       title="Ask an agent"
       description="One question to one agent. The answer comes back here and is recorded as a run."
-      className="w-[min(680px,calc(100vw-32px))]"
+      className="w-[min(620px,92vw)]"
     >
       <Form
         submit="Ask"
@@ -179,10 +179,11 @@ export function AskDialog({ ws, open, onClose }: { ws: string; open: boolean; on
       <ErrorBox error={ask.error} />
       <OperationError op={ask.data} />
       {report && (
-        <section className="flex flex-col gap-2 rounded-md bg-subtle p-3.5" data-testid="ask-result">
-          <div className="flex items-center gap-2 text-[12px] text-muted">
+        <section className="flex flex-col gap-3 border-t border-border pt-4" data-testid="ask-result">
+          <div className="flex items-center gap-2.5 text-[12px] text-muted">
+            <RoleOrb name={report.provider} size="sm" />
             <span className="font-medium text-foreground">{report.provider}</span>
-            <span className="font-mono">{report.model ?? 'default model'}</span>
+            <span className="font-mono text-faint">{report.model ?? 'default model'}</span>
             <StateBadge state={report.run.status} className="ml-auto" />
           </div>
           {report.error ? (
@@ -222,7 +223,7 @@ export function BuildDialog({
       onClose={onClose}
       title="Build"
       description="An agent plans the change, implements it, then it is verified and reviewed. It stops for your approval."
-      className="w-[min(680px,calc(100vw-32px))]"
+      className="w-[min(600px,92vw)]"
     >
       <Form
         submit="Build"
@@ -248,10 +249,10 @@ export function BuildDialog({
           label="What to implement"
           hint="Needs a clean working tree: commit or stash first, or the build is refused before it starts."
         >
-          <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} name="prompt" />
+          <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} name="prompt" rows={5} />
         </Field>
         {agents.isSuccess && harness.length === 0 && (
-          <p className="rounded-md bg-attention/12 px-3.5 py-2.5">
+          <p className="border-l-2 border-attention bg-attention/[0.08] px-3.5 py-2.5 text-pretty">
             No coding agent is set up in this workspace, so a build has nobody to run it.{' '}
             <Link to="/w/$ws/agents" params={{ ws }} className={inlineLink} onClick={onClose}>
               Add one
@@ -327,7 +328,7 @@ export function ContinueDialog({
           )
         }
       >
-        <label className="flex items-start gap-2.5 rounded-md bg-subtle p-3">
+        <label className="flex items-start gap-2.5 border-y border-border bg-well/60 px-3.5 py-3">
           <input
             type="checkbox"
             checked={settle}
@@ -336,7 +337,7 @@ export function ContinueDialog({
           />
           <span>
             <span className="font-medium">Settle interrupted runs</span>
-            <span className="block text-[12px] text-muted">
+            <span className="mt-0.5 block text-pretty text-[12px] text-muted">
               Use after a crash: runs this build left running are marked cancelled before it resumes.
             </span>
           </span>
@@ -375,7 +376,7 @@ export function NewRoomDialog({ ws, open, onClose }: { ws: string; open: boolean
       description="A lasting space with one seat per role. Its seats start from the roles on the Agents screen."
     >
       {noRoles && (
-        <p className="rounded-md bg-attention/12 px-3.5 py-2.5">
+        <p className="border-l-2 border-attention bg-attention/[0.08] px-3.5 py-2.5 text-pretty">
           No role has an agent yet, so a Room would have no seats.{' '}
           <Link to="/w/$ws/agents" params={{ ws }} className={inlineLink} onClick={onClose}>
             Give a role to an agent
@@ -426,7 +427,7 @@ export function DiscussDialog({ ws, open, onClose }: { ws: string; open: boolean
       description="Agents debate one topic in rounds, within a fixed budget. It stops and tells you if the budget runs out."
     >
       {missing.length > 0 && (
-        <p className="rounded-md bg-attention/12 px-3.5 py-2.5">
+        <p className="border-l-2 border-attention bg-attention/[0.08] px-3.5 py-2.5 text-pretty">
           The built-in debate needs an agent in each of its roles. Still empty: {missing.map(humanize).join(', ')}.{' '}
           <Link to="/w/$ws/agents" params={{ ws }} className={inlineLink} onClick={onClose}>
             Give these roles to agents
@@ -503,13 +504,13 @@ export function ApproveDialog({
       title="Approve task"
       description="Your approval is the last step. It is recorded under your name and marks the task done."
     >
-      <div className="rounded-md bg-subtle px-3.5 py-3">
-        <p className="font-medium">{task.title}</p>
+      <div className="border-y border-border bg-well/70 px-3.5 py-3">
+        <p className="font-medium text-foreground">{task.title}</p>
         <p className="mt-0.5 font-mono text-[12px] break-all text-muted">{task.id}</p>
       </div>
       <IdentityField value={by} onChange={setBy} error={error} />
       <ErrorBox error={approve.error} />
-      <div className="flex justify-end gap-2">
+      <div className="flex justify-end gap-2 border-t border-border pt-4">
         <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>

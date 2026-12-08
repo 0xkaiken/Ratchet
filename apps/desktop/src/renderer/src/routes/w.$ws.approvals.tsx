@@ -20,7 +20,7 @@ function ApprovalInbox() {
     .filter((t) => t.state === 'approval_required')
     .sort((a, b) => a.updated_at.localeCompare(b.updated_at))
   return (
-    <div className="flex max-w-5xl flex-col gap-5">
+    <div className="flex max-w-5xl flex-col gap-6">
       <PageHeader
         title="Approvals"
         meta="Builds that passed verification and review and now need your sign-off. Oldest first."
@@ -32,10 +32,14 @@ function ApprovalInbox() {
       ) : (
         <List>
           {waiting.map((task) => (
-            <li key={task.id} className="flex min-h-13 items-center gap-4 px-3.5 py-2">
+            <li key={task.id} className="flex min-h-14 items-center gap-4 px-4 py-3">
+              <span
+                aria-hidden
+                className="size-2 shrink-0 rounded-full bg-attention shadow-[0_0_7px_color-mix(in_srgb,var(--state-attention)_65%,transparent)]"
+              />
               <div className="min-w-0 flex-1">
-                <p className="truncate font-medium">{task.title}</p>
-                <p className="text-[12px] text-muted">
+                <p className="truncate font-medium text-foreground">{task.title}</p>
+                <p className="mt-0.5 text-[12px] text-muted">
                   Waiting since <When at={task.updated_at} />
                 </p>
               </div>

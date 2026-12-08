@@ -1,6 +1,6 @@
 import { cn } from '@/lib/utils'
 
-/** A small set of exclusive choices, shown side by side. */
+/** A small set of exclusive choices, rendered as a crisp technical toggle bar. */
 export function Segmented<T extends string>({
   value,
   onChange,
@@ -13,7 +13,11 @@ export function Segmented<T extends string>({
   label: string
 }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex w-fit gap-0.5 rounded-md bg-subtle p-0.5">
+    <div
+      role="group"
+      aria-label={label}
+      className="inline-flex w-fit divide-x divide-border overflow-hidden rounded-[5px] border border-border-strong bg-well"
+    >
       {options.map((option) => (
         <button
           key={option.value}
@@ -21,8 +25,8 @@ export function Segmented<T extends string>({
           aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
           className={cn(
-            'h-6.5 rounded-sm px-2.5 text-[12px] font-medium whitespace-nowrap text-muted transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent',
-            value === option.value && 'bg-surface text-foreground shadow-[0_1px_2px_rgb(0_0_0/0.08)]',
+            'h-7 px-3 text-[12px] font-medium whitespace-nowrap text-muted transition-[background-color,color] duration-140 hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
+            value === option.value && 'bg-foreground/[0.09] text-foreground',
           )}
         >
           {option.label}

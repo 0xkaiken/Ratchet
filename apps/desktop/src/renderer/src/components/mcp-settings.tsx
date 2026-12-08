@@ -16,10 +16,15 @@ export function McpSettings({ workspace }: { workspace: string }) {
   const eligible = agents.data?.filter((item) => item.backend === 'harness' && MCP_ADAPTERS.includes(item.adapter)) ?? []
   const selected = eligible.find((item) => item.name === agent)?.name ?? eligible[0]?.name
   return (
-    <section aria-labelledby="mcp-servers" className="flex flex-col gap-3">
+    <section
+      aria-labelledby="mcp-servers"
+      className="flex flex-col gap-4 border-t border-border pt-6"
+    >
       <div>
-        <h3 id="mcp-servers" className="font-medium">MCP Servers</h3>
-        <p className="mt-0.5 text-muted">
+        <h3 id="mcp-servers" className="text-[14px] font-semibold tracking-[-0.015em] text-foreground">
+          MCP Servers
+        </h3>
+        <p className="mt-1 max-w-[60ch] text-pretty text-[12.5px] text-muted">
           Pick from the servers registered in each agent's own CLI. An agent loads them when it runs a build, or
           answers an Ask, with access to edit files. Rooms and discussions are read-only and load none.
         </p>
@@ -27,11 +32,13 @@ export function McpSettings({ workspace }: { workspace: string }) {
       <ErrorBox error={agents.error} />
       {selected ? (
         <>
-          <Field label="MCP agent">
-            <Select value={selected} onChange={(event) => setAgent(event.target.value)} aria-label="MCP agent">
-              {eligible.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
-            </Select>
-          </Field>
+          <div className="max-w-xs">
+            <Field label="MCP agent">
+              <Select value={selected} onChange={(event) => setAgent(event.target.value)} aria-label="MCP agent">
+                {eligible.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
+              </Select>
+            </Field>
+          </div>
           <AgentServers key={selected} workspace={workspace} agent={selected} />
         </>
       ) : agents.isSuccess && <p className="text-muted">Add a Codex or Claude Code agent to choose MCP servers.</p>}
@@ -67,10 +74,15 @@ function AgentServers({ workspace, agent }: { workspace: string; agent: string }
       {registry.isPending && <p role="status" className="text-muted">Loading registered servers…</p>}
       {registry.isSuccess && (
         <>
-          {options.length === 0 && missing.length === 0 && <p className="text-muted">This agent has no registered MCP servers.</p>}
-          <div className="grid gap-2">
+          {options.length === 0 && missing.length === 0 && (
+            <p className="text-muted">This agent has no registered MCP servers.</p>
+          )}
+          <div className="divide-y divide-border border-y border-border">
             {[...options, ...missing.map((name) => ({ name, enabled: false }))].map((server) => (
-              <label key={server.name} className="flex items-center gap-2.5">
+              <label
+                key={server.name}
+                className="flex cursor-pointer items-center gap-3 px-2 py-2.5 transition-colors duration-140 hover:bg-foreground/[0.04]"
+              >
                 <input
                   type="checkbox"
                   className="accent-accent"
@@ -80,12 +92,16 @@ function AgentServers({ workspace, agent }: { workspace: string; agent: string }
                     ? [...checked, server.name]
                     : checked.filter((name) => name !== server.name))}
                 />
-                {server.name}
-                {!server.enabled && <span className="text-[12px] text-muted">Unavailable</span>}
+                <span className="font-mono text-[12.5px] text-foreground">{server.name}</span>
+                {!server.enabled && (
+                  <span className="ml-auto rounded-[4px] border border-border bg-well px-2 py-0.5 text-[11px] text-faint">
+                    Unavailable
+                  </span>
+                )}
               </label>
             ))}
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 pt-1">
             <Button type="button" variant="primary" disabled={!settings.data || !dirty || save.isPending} onClick={() => save.mutate()}>
               Save MCP servers
             </Button>

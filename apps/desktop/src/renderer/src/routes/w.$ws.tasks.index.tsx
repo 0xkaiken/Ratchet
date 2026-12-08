@@ -37,7 +37,7 @@ function Tasks() {
   const all = status.data.tasks
   const tasks = all.filter((task) => matches(task, filter))
   return (
-    <div className="flex max-w-5xl flex-col gap-5">
+    <div className="flex max-w-5xl flex-col gap-6">
       <PageHeader
         title="Tasks"
         meta="Every build is a task. The 20 most recent are listed."
@@ -62,8 +62,8 @@ function Tasks() {
               {tasks.map((task) => (
                 <li key={task.id}>
                   <Link to="/w/$ws/tasks/$task" params={{ ws, task: task.id }} className={rowLink}>
-                    <span className="min-w-0 flex-1 truncate font-medium">{task.title}</span>
-                    <span className="font-mono text-[12px] text-faint" title={task.id}>
+                    <span className="min-w-0 flex-1 truncate font-medium text-foreground">{task.title}</span>
+                    <span className="font-mono text-[12px] text-faint tabular-nums" title={task.id}>
                       {shortId(task.id)}
                     </span>
                     <When at={task.updated_at} className="w-24 text-right" />

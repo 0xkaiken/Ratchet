@@ -1,6 +1,6 @@
-// A modal on the native <dialog> element: the browser traps focus, closes
-// on Escape and renders the backdrop. (Radix's dialog locks scrolling by
-// injecting a <style> element, which the CSP refuses.)
+// A full-height docked right-edge inspector drawer on the native <dialog>
+// element: browser focus trap, Escape dismiss, and backdrop without looking
+// like an ordinary centered popup rectangle.
 
 import { X } from 'lucide-react'
 import { type ReactNode, useEffect, useRef } from 'react'
@@ -35,27 +35,30 @@ export function Dialog({
       onClose={onClose}
       aria-label={title}
       className={cn(
-        'overlay m-auto max-h-[calc(100vh-64px)] w-[min(560px,calc(100vw-32px))] rounded-lg border border-border bg-surface p-0 text-foreground',
+        'drawer w-[min(520px,92vw)] border-0 border-l border-border-strong bg-elevated p-0 text-foreground',
         className,
       )}
     >
       {open && (
-        <div className="flex flex-col gap-4 p-5">
-          <header className="flex items-start justify-between gap-4">
-            <div>
-              <h2 className="text-[15px] font-semibold tracking-tight">{title}</h2>
-              {description && <p className="mt-1 text-muted">{description}</p>}
+        <div className="flex h-dvh flex-col">
+          <header className="drawer-horizon relative flex shrink-0 items-start justify-between gap-4 border-b border-border px-6 pt-11 pb-5">
+            <div aria-hidden className="starfield pointer-events-none absolute inset-0" />
+            <div className="relative z-10 min-w-0">
+              <h2 className="text-balance text-[18px] leading-6 font-semibold tracking-[-0.025em] text-foreground">
+                {title}
+              </h2>
+              {description && <p className="mt-1.5 text-pretty text-[12.5px] leading-relaxed text-muted">{description}</p>}
             </div>
             <button
               type="button"
               aria-label="Close"
-              className="-mt-1 -mr-1 rounded-md p-1.5 text-muted transition-colors hover:bg-subtle hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent"
+              className="relative z-10 flex size-7.5 shrink-0 items-center justify-center rounded-[5px] border border-border bg-well/70 text-muted transition-[background-color,border-color,color] duration-140 hover:border-border-strong hover:bg-subtle hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent"
               onClick={onClose}
             >
-              <X size={15} />
+              <X size={14} aria-hidden />
             </button>
           </header>
-          {children}
+          <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">{children}</div>
         </div>
       )}
     </dialog>

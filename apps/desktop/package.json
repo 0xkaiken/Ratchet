@@ -1,9 +1,9 @@
 {
-  "name": "relay-desktop",
-  "productName": "Relay",
+  "name": "ratchet-desktop",
+  "productName": "Ratchet",
   "version": "0.2.0",
   "private": true,
-  "description": "Relay Desktop: the Electron shell over the bundled relay sidecar.",
+  "description": "Ratchet Desktop: the Electron shell over the bundled ratchet sidecar.",
   "license": "MIT",
   "main": "out/main/index.js",
   "scripts": {
@@ -60,5 +60,5 @@
     "name": "Utku Şahin",
     "email": "utku1551@gmail.com"
   },
-  "homepage": "https://github.com/utkuvibing/relay-rewrite"
+  "homepage": "https://github.com/0xkaiken/Ratchet"
 }

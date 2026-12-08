@@ -38,5 +38,5 @@ export const Textarea = ({ className, ...props }: TextareaHTMLAttributes<HTMLTex
 )
 
 export const Select = ({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) => (
-  <select className={cn(control, 'relay-select h-8.5 py-0', className)} {...props} />
+  <select className={cn(control, 'ratchet-select h-8.5 py-0', className)} {...props} />
 )

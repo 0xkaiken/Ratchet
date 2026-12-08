@@ -1,5 +1,5 @@
 //! In-build micro-interactions (SPEC §27 P6.4; App. D.4–D.9): a stage run
-//! ending its output with a `relay.stage_signal.v1` object is persisted as a
+//! ending its output with a `ratchet.stage_signal.v1` object is persisted as a
 //! task-scoped bus message, delivered to the role's agent, answered with a
 //! canonical reply, and resumed as a same-attempt continuation. Planner
 //! decisions promote into `Decision` records and may supersede the plan;
@@ -7,8 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
-use relay_e2e::scripts::{codex_edit, codex_step, failing_step, plan_step, review_pass, signal};
-use relay_e2e::{Oracle, Slice, fake_harness_path, yaml_path};
+use ratchet_e2e::scripts::{codex_edit, codex_step, failing_step, plan_step, review_pass, signal};
+use ratchet_e2e::{Oracle, Slice, fake_runner_path, yaml_path};
 use serde_json::{Map, Value, json};
 
 type Row = Map<String, Value>;
@@ -22,10 +22,10 @@ fn write_script(o: &Oracle, name: &str, steps: Vec<Value>) -> PathBuf {
 /// `codex` implements and reviews; `pl` answers as the planner role when
 /// `roles` binds it.
 fn config(codex: &Path, planner: &Path, roles: bool) -> String {
-    let exe = yaml_path(&fake_harness_path());
+    let exe = yaml_path(&fake_runner_path());
     let agent = |name: &str, script: &Path, grant: &str| {
         format!(
-            "  {name}:\n    backend: harness\n    adapter: codex_cli\n    harness:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: {grant}\n      timeout_seconds: 30\n",
+            "  {name}:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: {grant}\n      timeout_seconds: 30\n",
             script = yaml_path(script),
         )
     };
@@ -51,14 +51,14 @@ fn prepared(o: &mut Oracle, codex: Vec<Value>, planner: Vec<Value>, roles: bool)
         codex: write_script(o, "codex.json", codex),
         planner: write_script(o, "planner.json", planner),
     };
-    o.write(".gitignore", ".relay/\n");
+    o.write(".gitignore", ".ratchet/\n");
     o.write("README.md", "# demo\n");
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         &config(&scripts.codex, &scripts.planner, roles),
     );
     o.git_commit_all("initial");
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
     scripts
 }
 
@@ -113,7 +113,7 @@ fn signal_clarification_answered() {
         vec![codex_step("Use the greeting 'hello world'.")],
         true,
     );
-    let build = o.relay(&[
+    let build = o.ratchet(&[
         "build",
         "Create hello.txt with a greeting",
         "--agent",
@@ -144,7 +144,7 @@ fn signal_clarification_answered() {
     assert!(
         inputs
             .iter()
-            .any(|p| p.starts_with("You received a message via the Relay conversation bus.")),
+            .any(|p| p.starts_with("You received a message via the Ratchet conversation bus.")),
         "the planner receives the D15 envelope"
     );
 
@@ -152,10 +152,10 @@ fn signal_clarification_answered() {
     // Artifact panels carry single-line canonical JSON; a width that never
     // folds keeps random ids whole for normalization.
     o.set_env("COLUMNS", "5000");
-    assert_eq!(o.relay(&["inspect", &id[..8]]).exit_code, 0);
+    assert_eq!(o.ratchet(&["inspect", &id[..8]]).exit_code, 0);
     o.set_env("COLUMNS", "200");
-    assert_eq!(o.relay_exact(&["inspect", &id, "--json"]).exit_code, 0);
-    assert_eq!(o.relay(&["history"]).exit_code, 0);
+    assert_eq!(o.ratchet_exact(&["inspect", &id, "--json"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["history"]).exit_code, 0);
     o.finish();
 }
 
@@ -165,7 +165,7 @@ fn signal_challenge_supersedes_plan() {
         return;
     };
     let decision = json!({
-        "schema_version": "relay.planner_decision.v1",
+        "schema_version": "ratchet.planner_decision.v1",
         "outcome": "accept",
         "plan_effect": "supersede",
         "statement": "Greet politely.",
@@ -188,7 +188,7 @@ fn signal_challenge_supersedes_plan() {
         vec![codex_step(&decision.to_string())],
         true,
     );
-    let build = o.relay(&["build", "Create hello.txt", "--agent", "codex"]);
+    let build = o.ratchet(&["build", "Create hello.txt", "--agent", "codex"]);
     assert_eq!(build.exit_code, 0, "{build:?}");
     assert_eq!(task_state(&o), "approval_required");
 
@@ -204,7 +204,7 @@ fn signal_challenge_supersedes_plan() {
         .filter(|a| a["kind"] == "plan")
         .collect();
     assert_eq!(plans.len(), 2, "the revised plan supersedes the root");
-    assert_eq!(reports_with(&o, "relay.plan_revision.v1").len(), 1);
+    assert_eq!(reports_with(&o, "ratchet.plan_revision.v1").len(), 1);
     let challenge = ledger
         .rows("messages")
         .into_iter()
@@ -212,7 +212,7 @@ fn signal_challenge_supersedes_plan() {
         .expect("challenge message");
     let body = challenge["content"].as_str().unwrap_or_default();
     assert!(body.contains("CURRENT CANONICAL PLAN"), "{body}");
-    assert!(body.contains("relay.planner_decision.v1"), "{body}");
+    assert!(body.contains("ratchet.planner_decision.v1"), "{body}");
     assert!(
         run_inputs(&o)
             .iter()
@@ -228,7 +228,7 @@ fn signal_proposal_rejected_keeps_plan() {
         return;
     };
     let decision = json!({
-        "schema_version": "relay.planner_decision.v1",
+        "schema_version": "ratchet.planner_decision.v1",
         "outcome": "reject",
         "plan_effect": "unchanged",
         "statement": "Keep the plain greeting.",
@@ -249,7 +249,7 @@ fn signal_proposal_rejected_keeps_plan() {
         vec![codex_step(&decision.to_string())],
         true,
     );
-    let build = o.relay(&["build", "Create hello.txt", "--agent", "codex"]);
+    let build = o.ratchet(&["build", "Create hello.txt", "--agent", "codex"]);
     assert_eq!(build.exit_code, 0, "{build:?}");
     assert_eq!(task_state(&o), "approval_required");
     let decisions = o.ledger().rows("decisions");
@@ -288,13 +288,13 @@ fn signal_policy_refusals_escalate() {
     );
     let base = config(&scripts.codex, &scripts.planner, true);
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         &format!(
             "{base}communication:\n  budgets: {{max_agent_turns: 16, max_blocking_messages: 0}}\n"
         ),
     );
     o.git_commit_all("no blocking budget");
-    let build = o.relay(&["build", "Create hello.txt", "--agent", "codex"]);
+    let build = o.ratchet(&["build", "Create hello.txt", "--agent", "codex"]);
     assert_eq!(build.exit_code, 0, "{build:?}");
     let advertised: Vec<String> = run_inputs(&o)
         .into_iter()
@@ -314,17 +314,17 @@ fn signal_policy_refusals_escalate() {
     );
 
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         &format!(
             "{base}communication:\n  edges:\n    - {{from: reviewer, to: planner, types: [challenge], blocking: true}}\n"
         ),
     );
-    let denied = o.relay(&["continue"]);
+    let denied = o.ratchet(&["continue"]);
     assert_eq!(denied.exit_code, 0, "{denied:?}");
     assert_eq!(reports_with(&o, "\"policy_refused\"").len(), 1);
 
-    o.write("relay.yaml", &base);
-    let resumed = o.relay(&["continue"]);
+    o.write("ratchet.yaml", &base);
+    let resumed = o.ratchet(&["continue"]);
     assert_eq!(resumed.exit_code, 0, "{resumed:?}");
     assert_eq!(task_state(&o), "approval_required");
     o.finish();
@@ -342,7 +342,7 @@ fn signal_note_is_best_effort() {
     ));
     note["write_files"] = json!({"hello.txt": "hello world\n"});
     prepared(&mut o, vec![plan_step(), note, review_pass()], vec![], true);
-    let build = o.relay(&["build", "Create hello.txt", "--agent", "codex"]);
+    let build = o.ratchet(&["build", "Create hello.txt", "--agent", "codex"]);
     assert_eq!(build.exit_code, 0, "{build:?}");
     assert_eq!(task_state(&o), "approval_required");
     let messages = o.ledger().rows("messages");
@@ -362,25 +362,25 @@ fn signal_invalid_parks_then_continue() {
         &mut o,
         vec![
             plan_step(),
-            codex_step(r#"{"schema_version": "relay.stage_signal.v1", "kind": "shout"}"#),
+            codex_step(r#"{"schema_version": "ratchet.stage_signal.v1", "kind": "shout"}"#),
             codex_edit("wrote hello.txt", &[("hello.txt", "hello world\n")]),
             review_pass(),
         ],
         vec![],
         true,
     );
-    let build = o.relay(&["build", "Create hello.txt", "--agent", "codex"]);
+    let build = o.ratchet(&["build", "Create hello.txt", "--agent", "codex"]);
     assert_eq!(build.exit_code, 0, "{build:?}");
     assert!(build.stdout.contains("communication_blocked"), "{build:?}");
     assert!(build.stdout.contains("communication record"), "{build:?}");
     assert_eq!(task_state(&o), "implementing");
     assert_eq!(
-        reports_with(&o, "relay.build.signal.invalid.v1").len(),
+        reports_with(&o, "ratchet.build.signal.invalid.v1").len(),
         1,
         "the invalid signal leaves a diagnostic"
     );
 
-    let resumed = o.relay(&["continue"]);
+    let resumed = o.ratchet(&["continue"]);
     assert_eq!(resumed.exit_code, 0, "{resumed:?}");
     assert_eq!(task_state(&o), "approval_required");
     o.finish();
@@ -407,12 +407,12 @@ fn signal_unresolved_role_escalates_until_bound() {
         vec![codex_step("Say hello world.")],
         false,
     );
-    let build = o.relay(&["build", "Create hello.txt", "--agent", "codex"]);
+    let build = o.ratchet(&["build", "Create hello.txt", "--agent", "codex"]);
     assert_eq!(build.exit_code, 0, "{build:?}");
     assert!(build.stdout.contains("communication_blocked"), "{build:?}");
     assert_eq!(reports_with(&o, "unresolved_role").len(), 1);
 
-    let again = o.relay(&["continue"]);
+    let again = o.ratchet(&["continue"]);
     assert_eq!(again.exit_code, 0, "{again:?}");
     assert_eq!(
         reports_with(&o, "unresolved_role").len(),
@@ -421,10 +421,10 @@ fn signal_unresolved_role_escalates_until_bound() {
     );
 
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         &config(&scripts.codex, &scripts.planner, true),
     );
-    let resumed = o.relay(&["continue"]);
+    let resumed = o.ratchet(&["continue"]);
     assert_eq!(resumed.exit_code, 0, "{resumed:?}");
     assert_eq!(task_state(&o), "approval_required");
     assert_eq!(o.ledger().count("messages"), 2);
@@ -451,12 +451,12 @@ fn signal_delivery_failure_then_retry() {
         vec![failing_step(), codex_step("Say hello world.")],
         true,
     );
-    let build = o.relay(&["build", "Create hello.txt", "--agent", "codex"]);
+    let build = o.ratchet(&["build", "Create hello.txt", "--agent", "codex"]);
     assert_eq!(build.exit_code, 0, "{build:?}");
     assert!(build.stdout.contains("communication_blocked"), "{build:?}");
     assert_eq!(reports_with(&o, "delivery_failed").len(), 1);
 
-    let resumed = o.relay(&["continue"]);
+    let resumed = o.ratchet(&["continue"]);
     assert_eq!(resumed.exit_code, 0, "{resumed:?}");
     assert_eq!(task_state(&o), "approval_required");
     let messages = o.ledger().rows("messages");

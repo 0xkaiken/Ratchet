@@ -36,7 +36,7 @@ import { Dialog } from '@/components/ui/dialog'
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from '@/components/ui/menu'
 import { operationLabel } from '@/lib/labels'
 import { useOperations, useSettings, useStatus } from '@/lib/queries'
-import { relay, unwrap, useEventInvalidation, useSidecarState } from '@/lib/relay'
+import { ratchet, unwrap, useEventInvalidation, useSidecarState } from '@/lib/ratchet'
 import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/w/$ws')({ component: WorkspaceLayout })
@@ -90,7 +90,7 @@ function WorkspaceLayout() {
   const { ws } = Route.useParams()
   const workspaces = useQuery({
     queryKey: ['workspaces'],
-    queryFn: () => unwrap<WorkspaceInfo[]>(relay().listWorkspaces()),
+    queryFn: () => unwrap<WorkspaceInfo[]>(ratchet().listWorkspaces()),
   })
   const workspace = workspaces.data?.find((w) => w.key === ws)
   const state = useSidecarState(ws, workspace?.state ?? 'starting')
@@ -204,7 +204,7 @@ function WorkspaceLayout() {
                 onClick={() => setDialog('engine')}
                 style={{ '--strip-glow': state === 'ready' ? '#22c55e' : '#7ea8ff' } as CSSProperties}
                 className="plane-strip mt-2 flex h-10 w-full items-center gap-2.5 border-t border-border px-4 text-[12px] text-muted hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
-                title="The workspace engine: the relay process this window talks to"
+                title="The workspace engine: the ratchet process this window talks to"
               >
                 <span className="flex size-3.5 items-center justify-center" aria-hidden>
                   <span className={cn('size-2 rounded-full', STATE_DOT[state])} />
@@ -288,7 +288,7 @@ function WorkspaceSwitcher({
   const navigate = useNavigate()
   const queries = useQueryClient()
   const closeWorkspace = useMutation({
-    mutationFn: () => unwrap(relay().closeWorkspace({ workspace: current })),
+    mutationFn: () => unwrap(ratchet().closeWorkspace({ workspace: current })),
     onSuccess: async () => {
       await queries.invalidateQueries({ queryKey: ['workspaces'] })
       await navigate({ to: '/' })
@@ -381,18 +381,18 @@ function NotReady({ state, onDetails }: { state: SidecarState; onDetails: () => 
 function EngineDialog({ ws, open, onClose }: { ws: string; open: boolean; onClose: () => void }) {
   const info = useQuery({
     queryKey: ['sidecar', ws],
-    queryFn: () => unwrap<SidecarInfo>(relay().sidecarInfo({ workspace: ws })),
+    queryFn: () => unwrap<SidecarInfo>(ratchet().sidecarInfo({ workspace: ws })),
     enabled: open,
     refetchInterval: open ? 1_000 : false,
   })
-  const restart = useMutation({ mutationFn: () => unwrap(relay().restartSidecar({ workspace: ws })) })
+  const restart = useMutation({ mutationFn: () => unwrap(ratchet().restartSidecar({ workspace: ws })) })
   const data = info.data
   return (
     <Dialog
       open={open}
       onClose={onClose}
       title="Workspace engine"
-      description="The relay process this window talks to. Each open workspace runs its own."
+      description="The ratchet process this window talks to. Each open workspace runs its own."
       className="w-[min(640px,92vw)]"
     >
       {data && (
@@ -438,7 +438,7 @@ function ProfileDialog({ saved, onClose }: { saved: string | null; onClose: () =
   const [name, setName] = useState(saved ?? '')
   const valid = name === '' || identitySchema.safeParse(name).success
   const save = useMutation({
-    mutationFn: () => unwrap<Settings>(relay().setSettings({ identity: name || null })),
+    mutationFn: () => unwrap<Settings>(ratchet().setSettings({ identity: name || null })),
     onSuccess: (next) => {
       queries.setQueryData(['settings'], next)
       onClose()

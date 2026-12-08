@@ -1229,6 +1229,144 @@ dependencies = [
 ]
 
 [[package]]
+name = "ratchet-api"
+version = "0.2.0"
+dependencies = [
+ "ratchet-domain",
+ "serde",
+ "ts-rs",
+]
+
+[[package]]
+name = "ratchet-cli"
+version = "0.2.0"
+dependencies = [
+ "anstream",
+ "anstyle",
+ "clap",
+ "ratchet-api",
+ "ratchet-domain",
+ "ratchet-ops",
+ "ratchet-server",
+ "reqwest",
+ "tokio",
+]
+
+[[package]]
+name = "ratchet-config"
+version = "0.2.0"
+dependencies = [
+ "ratchet-domain",
+ "regex",
+ "serde_json",
+ "thiserror",
+ "windows-sys 0.61.2",
+ "yaml-rust2",
+]
+
+[[package]]
+name = "ratchet-domain"
+version = "0.2.0"
+dependencies = [
+ "caseless",
+ "regex",
+ "serde",
+ "sha2",
+ "thiserror",
+ "time",
+ "unicode-normalization",
+ "uuid",
+]
+
+[[package]]
+name = "ratchet-e2e"
+version = "0.2.0"
+dependencies = [
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tungstenite",
+]
+
+[[package]]
+name = "ratchet-engine"
+version = "0.2.0"
+dependencies = [
+ "ratchet-config",
+ "ratchet-domain",
+ "ratchet-runner",
+ "ratchet-store",
+ "rusqlite",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "ratchet-ops"
+version = "0.2.0"
+dependencies = [
+ "ratchet-api",
+ "ratchet-config",
+ "ratchet-domain",
+ "ratchet-engine",
+ "ratchet-providers",
+ "ratchet-runner",
+ "ratchet-store",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "ratchet-providers"
+version = "0.2.0"
+dependencies = [
+ "ratchet-domain",
+ "reqwest",
+ "serde_json",
+]
+
+[[package]]
+name = "ratchet-runner"
+version = "0.2.0"
+dependencies = [
+ "ratchet-domain",
+ "regex",
+ "rustix",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ratchet-server"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "ratchet-api",
+ "ratchet-domain",
+ "ratchet-ops",
+ "tokio",
+]
+
+[[package]]
+name = "ratchet-store"
+version = "0.2.0"
+dependencies = [
+ "ratchet-domain",
+ "rusqlite",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "regex"
 version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1256,144 +1394,6 @@ name = "regex-syntax"
 version = "0.8.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
-
-[[package]]
-name = "relay-api"
-version = "0.2.0"
-dependencies = [
- "relay-domain",
- "serde",
- "ts-rs",
-]
-
-[[package]]
-name = "relay-cli"
-version = "0.2.0"
-dependencies = [
- "anstream",
- "anstyle",
- "clap",
- "relay-api",
- "relay-domain",
- "relay-ops",
- "relay-server",
- "reqwest",
- "tokio",
-]
-
-[[package]]
-name = "relay-config"
-version = "0.2.0"
-dependencies = [
- "regex",
- "relay-domain",
- "serde_json",
- "thiserror",
- "windows-sys 0.61.2",
- "yaml-rust2",
-]
-
-[[package]]
-name = "relay-domain"
-version = "0.2.0"
-dependencies = [
- "caseless",
- "regex",
- "serde",
- "sha2",
- "thiserror",
- "time",
- "unicode-normalization",
- "uuid",
-]
-
-[[package]]
-name = "relay-e2e"
-version = "0.2.0"
-dependencies = [
- "regex",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tungstenite",
-]
-
-[[package]]
-name = "relay-engine"
-version = "0.2.0"
-dependencies = [
- "relay-config",
- "relay-domain",
- "relay-harness",
- "relay-store",
- "rusqlite",
- "sha2",
- "tempfile",
- "thiserror",
-]
-
-[[package]]
-name = "relay-harness"
-version = "0.2.0"
-dependencies = [
- "regex",
- "relay-domain",
- "rustix",
- "serde_json",
- "tempfile",
- "tokio",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "relay-ops"
-version = "0.2.0"
-dependencies = [
- "relay-api",
- "relay-config",
- "relay-domain",
- "relay-engine",
- "relay-harness",
- "relay-providers",
- "relay-store",
- "rusqlite",
- "serde",
- "serde_json",
- "thiserror",
- "tokio",
-]
-
-[[package]]
-name = "relay-providers"
-version = "0.2.0"
-dependencies = [
- "relay-domain",
- "reqwest",
- "serde_json",
-]
-
-[[package]]
-name = "relay-server"
-version = "0.2.0"
-dependencies = [
- "axum",
- "relay-api",
- "relay-domain",
- "relay-ops",
- "tokio",
-]
-
-[[package]]
-name = "relay-store"
-version = "0.2.0"
-dependencies = [
- "relay-domain",
- "rusqlite",
- "tempfile",
- "thiserror",
-]
 
 [[package]]
 name = "reqwest"

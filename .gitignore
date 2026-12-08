@@ -11,7 +11,8 @@ apps/desktop/release/
 /.reference/
 /e2e/out/
 
-# Relay local state
+# Ratchet local state
+.ratchet/
 .relay/
 .env
 

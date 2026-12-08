@@ -1,21 +1,21 @@
-# Relay — General-Purpose AI Collaboration Runtime
+# Ratchet — General-Purpose AI Collaboration Runtime
 
 ## 1. Vision
 
-Relay, farklı AI modellerini, coding agent'larını ve araçları tek bir ortak çalışma ortamında birleştiren local-first bir orchestration sistemi olacaktır.
+Ratchet, farklı AI modellerini, coding agent'larını ve araçları tek bir ortak çalışma ortamında birleştiren local-first bir orchestration sistemi olacaktır.
 
 Kullanıcı modeller arasında prompt taşımaz.
 
 Kullanıcı yalnızca amacını belirtir:
 
 ```bash
-relay discuss "Should this service use Redis?"
-relay build "Add authentication"
-relay review
-relay research "Compare these two architectures"
+ratchet discuss "Should this service use Redis?"
+ratchet build "Add authentication"
+ratchet review
+ratchet research "Compare these two architectures"
 ```
 
-Relay:
+Ratchet:
 
 1. gerekli context'i toplar,
 2. uygun agent'ları seçer,
@@ -30,15 +30,15 @@ Relay:
 
 # 2. Core Principle
 
-Relay bir AI modeli değildir.
+Ratchet bir AI modeli değildir.
 
-Relay:
+Ratchet:
 
 > AI modelleri, coding agent'ları, araçlar ve insan arasındaki koordinasyon katmanıdır.
 
 Modeller karar üretir.
 
-Relay ise:
+Ratchet ise:
 
 * state'i yönetir,
 * context'i taşır,
@@ -53,12 +53,12 @@ LLM hiçbir zaman workflow'un gerçek state'inin tek sahibi olmayacaktır.
 
 # 3. Primary Use Cases
 
-Relay yalnızca coding için tasarlanmayacaktır.
+Ratchet yalnızca coding için tasarlanmayacaktır.
 
 ## 3.1 Software Development
 
 ```bash
-relay build "Add rate limiting to the API"
+ratchet build "Add rate limiting to the API"
 ```
 
 Akış:
@@ -79,7 +79,7 @@ Context
 ## 3.2 Multi-Agent Discussion
 
 ```bash
-relay discuss "Should we migrate from PostgreSQL to ClickHouse?"
+ratchet discuss "Should we migrate from PostgreSQL to ClickHouse?"
 ```
 
 Agent'lar:
@@ -99,7 +99,7 @@ Bağımsız görüşler üretir, birbirlerini eleştirir ve sonunda synthesis ol
 ## 3.3 Code Review
 
 ```bash
-relay review
+ratchet review
 ```
 
 Sistem:
@@ -117,7 +117,7 @@ Sistem:
 ## 3.4 Research / Decision Support
 
 ```bash
-relay research "Best deployment architecture for this workload"
+ratchet research "Best deployment architecture for this workload"
 ```
 
 Farklı modeller aynı problem üzerinde çalışabilir.
@@ -136,16 +136,16 @@ olarak saklanır.
 
 ## 3.5 General AI Collaboration
 
-Relay repository olmadan da çalışabilmelidir.
+Ratchet repository olmadan da çalışabilmelidir.
 
 ```bash
-relay discuss "Which business model makes more sense?"
+ratchet discuss "Which business model makes more sense?"
 ```
 
 veya:
 
 ```bash
-relay ask claude "Critique this plan"
+ratchet ask claude "Critique this plan"
 ```
 
 ---
@@ -162,7 +162,7 @@ relay ask claude "Critique this plan"
             └──────────────┬──────────────┘
                            ▼
                   ┌─────────────────┐
-                  │   RELAY CORE    │
+                  │   RATCHET CORE    │
                   │                 │
                   │ Orchestrator    │
                   │ State Machine   │
@@ -179,34 +179,34 @@ relay ask claude "Critique this plan"
         │                 │                    │
    ┌────┴─────┐      ┌────┼─────┐        SQLite / files
    │          │      │    │     │
-API-backed  Harness-backed
-adapters    adapters/harnesses
+API-backed  Runner-backed
+adapters    adapters/runners
 GPT Claude  Codex CLI · Claude Code · Antigravity CLI
-DeepSeek …  (internal tools run inside the harness,
+DeepSeek …  (internal tools run inside the runner,
              governed by Execution Grants — App. C.5)
 ```
 
-İki execution family vardır (Appendix B.2): API-backed adapter'lar Relay'ın
+İki execution family vardır (Appendix B.2): API-backed adapter'lar Ratchet'ın
 çözdüğü environment-only credentials ile model API'lerine konuşur;
-harness-backed adapter'lar kendi authentication'ına sahip CLI process'leridir
-ve iç tool'larını Relay interception'ı olmadan da çalıştırabilir — bunlar
+runner-backed adapter'lar kendi authentication'ına sahip CLI process'leridir
+ve iç tool'larını Ratchet interception'ı olmadan da çalıştırabilir — bunlar
 Execution Grant + compensating controls ile yönetilir; per-tool enforcement
 iddiası yapılmaz (Appendix C.4/C.5).
 
-Native implementation (Appendix E): Relay Core, the CLI and the server are
-Rust. Relay Desktop (Electron + React) is a third client next to CLI and Chat
-Interface; it reaches Relay Core only through the `relay-ops` facade, served
-by a bundled `relay` sidecar (E.3/E.4).
+Native implementation (Appendix E): Ratchet Core, the CLI and the server are
+Rust. Ratchet Desktop (Electron + React) is a third client next to CLI and Chat
+Interface; it reaches Ratchet Core only through the `ratchet-ops` facade, served
+by a bundled `ratchet` sidecar (E.3/E.4).
 
 ---
 
 # 5. Fundamental Domain Objects
 
-Relay'ın başından itibaren birkaç net abstraction'ı olacaktır.
+Ratchet'ın başından itibaren birkaç net abstraction'ı olacaktır.
 
 ## Workspace
 
-Relay'ın üzerinde çalıştığı fiziksel veya mantıksal çalışma alanı.
+Ratchet'ın üzerinde çalıştığı fiziksel veya mantıksal çalışma alanı.
 
 Bir workspace:
 
@@ -264,7 +264,7 @@ Belirli ve sınırlandırılmış iş.
 Add pagination validation
 ```
 
-Task'ın lifecycle'ı Relay tarafından tutulur.
+Task'ın lifecycle'ı Ratchet tarafından tutulur.
 
 ---
 
@@ -377,7 +377,7 @@ Bir model:
 Everything is complete.
 ```
 
-dese bile Relay aşağıdaki şartlardan biri eksikse task'ı kapatmaz:
+dese bile Ratchet aşağıdaki şartlardan biri eksikse task'ı kapatmaz:
 
 ```text
 tests = PASS
@@ -385,8 +385,8 @@ review = PASS
 required approvals = granted
 ```
 
-Bu kural harness-backed agent'ların sözlü tamamlama beyanlarına da birebir
-uygulanır — model/harness'in "done" demesi kanıt değildir (Appendix C.7).
+Bu kural runner-backed agent'ların sözlü tamamlama beyanlarına da birebir
+uygulanır — model/runner'in "done" demesi kanıt değildir (Appendix C.7).
 
 Bu şema bilinçli olarak KUCUK kalır: Room tartışma-first akışında otomatik
 yürütme yalnızca İNSANIN açık plan freeze/kabul kararından sonra başlar; bu
@@ -416,17 +416,17 @@ Adapter'lar iki execution family'ye ayrılır (Appendix B.2):
 API-family adapters     OpenAIAdapter, AnthropicAdapter,
                         DeepSeekAdapter, LocalModelAdapter
 
-Harness-family adapters CodexCLIAdapter, ClaudeCodeAdapter,
+Runner-family adapters CodexCLIAdapter, ClaudeCodeAdapter,
                         Google subscription-path adapter (expected:
                         Antigravity CLI), OpenCodeAdapter ve
-                        gelecek harness'lar
+                        gelecek runner'lar
 ```
 
-Bütün harness adapter'ları tek bir generic harness runtime + contract
-paylaşır (Appendix C.2); her yeni harness core'a değil, kendi adapter
+Bütün runner adapter'ları tek bir generic runner runtime + contract
+paylaşır (Appendix C.2); her yeni runner core'a değil, kendi adapter
 paketine eklenir.
 
-Relay'ın geri kalanı hangi provider'ın kullanıldığını bilmek zorunda kalmamalıdır; core yalnızca execution family (api | harness), backend, capability ve role kavramlarını görür — vendor/product isimleri yalnızca adapter modülleri ve config değerlerinde yaşar (Appendix C.1).
+Ratchet'ın geri kalanı hangi provider'ın kullanıldığını bilmek zorunda kalmamalıdır; core yalnızca execution family (api | runner), backend, capability ve role kavramlarını görür — vendor/product isimleri yalnızca adapter modülleri ve config değerlerinde yaşar (Appendix C.1).
 
 ---
 
@@ -478,7 +478,7 @@ capability üzerinden yapılır; model seçimi ortogonal kalır
 
 # 9. Conversation Bus
 
-Relay'ın ayırt edici katmanlarından biri modeller arası mesajlaşma olacaktır.
+Ratchet'ın ayırt edici katmanlarından biri modeller arası mesajlaşma olacaktır.
 
 Örnek:
 
@@ -508,7 +508,7 @@ non-blocking olarak sınıflandırılır ve ilgili plan/decision/finding/artifac
 kayıtlarına referans verebilir. Kim kime ne amaçla yazabilir communication
 policy tarafından belirlenir — serbest otonom grup sohbeti yoktur
 (Appendix D.5–D.7). Konuşma asla sessizce kanonik state'i mutasyona
-uğratmaz; sonuç doğuran değişimler Relay tarafından açıkça Decision / Plan
+uğratmaz; sonuç doğuran değişimler Ratchet tarafından açıkça Decision / Plan
 revizyonu / Finding / Approval kaydına promote edilir (Appendix D.4). Principle: **Conversation is coordination input, not workflow
 authority.**
 
@@ -609,7 +609,7 @@ completion:
 
 # 12. Context Engine
 
-Relay her agente bütün workspace'i göndermeyecektir.
+Ratchet her agente bütün workspace'i göndermeyecektir.
 
 Context Engine:
 
@@ -642,7 +642,7 @@ plan ve onun supersession zinciri, kabul edilmiş kararlar, çözülmemiş
 blocking communication'lar, ilgili inter-agent notlar, güncel reviewer
 findings, ilgili artifacts/diffs/evidence ve Room geçmişinden seçilmiş
 alıntılar — hepsi canonical store'dan türetilir. Katılımcılar varsayılan
-olarak bütün Room transcriptine bağımlı OLAMAZ; external harness session
+olarak bütün Room transcriptine bağımlı OLAMAZ; external runner session
 resume bir optimizasyondur, source of truth değildir (Appendix D.10).
 
 ---
@@ -652,10 +652,10 @@ resume bir optimizasyondur, source of truth değildir (Appendix D.10).
 Bir repository ilk kez açıldığında:
 
 ```bash
-relay init
+ratchet init
 ```
 
-Relay temel profili oluşturur.
+Ratchet temel profili oluşturur.
 
 ```yaml
 project:
@@ -690,7 +690,7 @@ Kullanıcı bunu gerekirse düzenleyebilir.
 
 Agent memory'si canonical memory olmayacaktır.
 
-Relay kendi event store'una sahip olacaktır.
+Ratchet kendi event store'una sahip olacaktır.
 
 İlk sürüm:
 
@@ -739,10 +739,10 @@ Bu sayede çalışma geçmişi yeniden oluşturulabilir.
 
 # 16. Decision Provenance
 
-Relay'ın önemli özelliklerinden biri:
+Ratchet'ın önemli özelliklerinden biri:
 
 ```bash
-relay why 18
+ratchet why 18
 ```
 
 komutu olacaktır.
@@ -814,8 +814,8 @@ email
 
 eklenebilir.
 
-Bu liste Relay'ın KENDİSİNİN çalıştırdığı tool'ları tanımlar. External
-harness'lar kendi iç shell/filesystem/git tool'larını Relay'in per-action
+Bu liste Ratchet'ın KENDİSİNİN çalıştırdığı tool'ları tanımlar. External
+runner'lar kendi iç shell/filesystem/git tool'larını Ratchet'in per-action
 interception'ı olmadan da çalıştırabilir; o durumda yetki Execution Grant
 sözleşmesiyle verilir ve compensating controls devreye girer
 (Appendix C.5).
@@ -847,23 +847,23 @@ permissions:
 Permission boundary iki katmandır (Appendix C.5):
 
 * **Grant tier (her zaman zorunlu):** bir run'a hangi execution capability'nin
-  verileceğine (read-only access / workspace-write / network / dangerous Relay
-  actions) Relay policy karar verir — `auto` / `ask` / `never` outcomes aynen
-  geçerlidir. Relay-owned executor'daki her tool call `PermissionGate.check()`
+  verileceğine (read-only access / workspace-write / network / dangerous Ratchet
+  actions) Ratchet policy karar verir — `auto` / `ask` / `never` outcomes aynen
+  geçerlidir. Ratchet-owned executor'daki her tool call `PermissionGate.check()`
   üzerinden geçer.
-* **Mediation tier (koşullu):** harness fine-grained tool/approval event
-  stream'i sunuyorsa Relay bunları mediate eder; sunmuyorsa Relay elinde
+* **Mediation tier (koşullu):** runner fine-grained tool/approval event
+  stream'i sunuyorsa Ratchet bunları mediate eder; sunmuyorsa Ratchet elinde
   olmayan per-tool enforcement'i iddia ETMEZ — worktree containment,
   pre/post repository-state snapshot, diff evidence gibi compensating
   controls kullanılır.
 
-No harness bypasses Relay authorization merely because it owns its internal tools.
+No runner bypasses Ratchet authorization merely because it owns its internal tools.
 
 ---
 
 # 19. Human Approval Gates
 
-Relay'ın amacı insanı workflow'dan tamamen çıkarmak değildir.
+Ratchet'ın amacı insanı workflow'dan tamamen çıkarmak değildir.
 
 İnsan yalnızca gerçekten karar gerektiren yerde devreye girmelidir.
 
@@ -893,7 +893,7 @@ redis==6.x
 ## Initialization
 
 ```bash
-relay init
+ratchet init
 ```
 
 ---
@@ -901,7 +901,7 @@ relay init
 ## Single Agent
 
 ```bash
-relay ask claude "Review this architecture"
+ratchet ask claude "Review this architecture"
 ```
 
 ---
@@ -909,7 +909,7 @@ relay ask claude "Review this architecture"
 ## Discussion
 
 ```bash
-relay discuss "Should we introduce Redis?"
+ratchet discuss "Should we introduce Redis?"
 ```
 
 ---
@@ -917,7 +917,7 @@ relay discuss "Should we introduce Redis?"
 ## Build
 
 ```bash
-relay build "Add API caching"
+ratchet build "Add API caching"
 ```
 
 ---
@@ -925,7 +925,7 @@ relay build "Add API caching"
 ## Review
 
 ```bash
-relay review
+ratchet review
 ```
 
 ---
@@ -933,7 +933,7 @@ relay review
 ## Continue
 
 ```bash
-relay continue
+ratchet continue
 ```
 
 ---
@@ -941,7 +941,7 @@ relay continue
 ## Status
 
 ```bash
-relay status
+ratchet status
 ```
 
 ---
@@ -949,7 +949,7 @@ relay status
 ## History
 
 ```bash
-relay history
+ratchet history
 ```
 
 ---
@@ -957,7 +957,7 @@ relay history
 ## Inspect
 
 ```bash
-relay inspect 42
+ratchet inspect 42
 ```
 
 ---
@@ -965,7 +965,7 @@ relay inspect 42
 ## Explain Decision
 
 ```bash
-relay why 18
+ratchet why 18
 ```
 
 ---
@@ -974,7 +974,7 @@ relay why 18
 
 CLI ürünün tek arayüzü olmayacaktır.
 
-Relay bir API ve MCP-compatible interface sunmalıdır.
+Ratchet bir API ve MCP-compatible interface sunmalıdır.
 
 Amaç:
 
@@ -982,7 +982,7 @@ Amaç:
 Chat Interface
       │
       ▼
-Relay
+Ratchet
       │
       ├── Claude
       ├── Codex
@@ -1005,7 +1005,7 @@ olmadığını kontrol ettir.
 
 diyebilmelidir.
 
-Relay interaction detaylarını kullanıcıdan gizler.
+Ratchet interaction detaylarını kullanıcıdan gizler.
 
 ---
 
@@ -1121,8 +1121,8 @@ cost
 
 tutulmalıdır.
 
-Harness-backed run'lar için ek alanlar Appendix C.6 seam'idir:
-resolved/reported model ve harness/adapter version — hepsi nullable ve
+Runner-backed run'lar için ek alanlar Appendix C.6 seam'idir:
+resolved/reported model ve runner/adapter version — hepsi nullable ve
 provider-neutral; `Run.model` requested model olarak kalır. usage/cost
 opsiyonelliği korunur (Appendix B.2); credentials/session secrets asla
 kaydedilmez (Appendix C.4).
@@ -1130,7 +1130,7 @@ kaydedilmez (Appendix C.4).
 Örnek:
 
 ```bash
-relay inspect run 182
+ratchet inspect run 182
 ```
 
 ---
@@ -1168,7 +1168,7 @@ HTTP APIs
 
 Amaç:
 
-Relay'ın ne olduğuna karar vermek.
+Ratchet'ın ne olduğuna karar vermek.
 
 Deliverables:
 
@@ -1190,15 +1190,15 @@ Core abstractions değişmeden implementation başlayabilecek kadar net olmalı.
 
 Amaç:
 
-Bir agent'ı Relay üzerinden çalıştırabilmek.
+Bir agent'ı Ratchet üzerinden çalıştırabilmek.
 
 Implement:
 
 ```text
-relay init
-relay ask
-relay status
-relay history
+ratchet init
+ratchet ask
+ratchet status
+ratchet history
 ```
 
 Components:
@@ -1213,25 +1213,25 @@ Components:
 Exit gate:
 
 ```bash
-relay ask gpt "Analyze this repository"
+ratchet ask gpt "Analyze this repository"
 ```
 
 çalışmalı ve run tamamen persisted olmalı.
 
 ---
 
-# Phase 2 — Generic Harness Runtime
+# Phase 2 — Generic Runner Runtime
 
 Amaç:
 
-Subscription-backed (harness) coding agent'ları provider'a özgü varsayımlar
+Subscription-backed (runner) coding agent'ları provider'a özgü varsayımlar
 olmadan koordine etmek. Mimari kelime dağarcığı provider isimleri değildir;
-her harness bir adaptördür ve hepsi tek bir generic runtime paylaşır
+her runner bir adaptördür ve hepsi tek bir generic runtime paylaşır
 (Appendix C.2).
 
 Implement:
 
-* P2.1 — Generic harness contract + process runtime + conformance suite:
+* P2.1 — Generic runner contract + process runtime + conformance suite:
   subprocess lifecycle; executable discovery & version inspection;
   working-directory control; timeout & cancellation; structured-output
   parsing where supported; stdout/stderr normalization; persisted-error
@@ -1239,7 +1239,7 @@ Implement:
   detection without credential extraction; child-process environment
   policy; crash-safe integration with the P1 orchestrator/store;
   normalized artifacts/evidence; session/resume seam; offline
-  fake-harness conformance tests (Appendix C.2–C.5).
+  fake-runner conformance tests (Appendix C.2–C.5).
 * P2.2 — Codex CLI reference adapter (first subscription-backed runtime).
 * P2.3 — Claude Code adapter.
 * P2.4 — Google's current subscription-backed CLI adapter — expected to be
@@ -1250,15 +1250,15 @@ Implement:
 
 Exit gates:
 
-1. `relay build "Make a small code change"` çalıştırıldığında yapılandırılmış
-   harness diff ve tool/output evidence'ı Relay'a geri getirmeli
+1. `ratchet build "Make a small code change"` çalıştırıldığında yapılandırılmış
+   runner diff ve tool/output evidence'ı Ratchet'a geri getirmeli
    (ARTIFACT/EVIDENCE kayıtlarıyla).
 
-2. **Second-real-harness gate:** ikinci gerçek harness, P2.1 sözleşmesini
+2. **Second-real-runner gate:** ikinci gerçek runner, P2.1 sözleşmesini
    kullanarak core abstractions'a dokunmadan entegre olabilmelidir.
 
 3. **Auth-conflict gate:** ebeveyn ortamda başka sağlayıcıya ait API
-   anahtarları olsa bile harness çocuk süreci bunları görmemeli
+   anahtarları olsa bile runner çocuk süreci bunları görmemeli
    (Appendix C.4 test matrix).
 
 ---
@@ -1285,11 +1285,11 @@ Exit gate:
 
 Model yanlışlıkla "done" dese bile gerekli verification olmadan task kapanmamalı.
 
-Harness-backed agent'ların ürettiği gözlemler ("implementation complete",
+Runner-backed agent'ların ürettiği gözlemler ("implementation complete",
 "tests passed", "review passed", "task done") yalnızca claim taşıyan
 artifact/evidence ADAYI olarak girer; state transition yalnızca
 EvidenceStore'daki provenance-backed kayıtlardan çözülür — TESTS_PASSED
-hâlâ Relay-scoped tool_run_id ister (Appendix A.1, C.7).
+hâlâ Ratchet-scoped tool_run_id ister (Appendix A.1, C.7).
 
 ---
 
@@ -1297,7 +1297,7 @@ hâlâ Relay-scoped tool_run_id ister (Appendix A.1, C.7).
 
 Amaç:
 
-İki veya daha fazla agent'ın birbirleriyle Relay üzerinden konuşması.
+İki veya daha fazla agent'ın birbirleriyle Ratchet üzerinden konuşması.
 
 Implement:
 
@@ -1305,7 +1305,7 @@ Implement:
 * sender/recipient semantics,
 * agent roles,
 * conversation persistence,
-* heterogeneous execution families day one — API-backed ↔ harness-backed
+* heterogeneous execution families day one — API-backed ↔ runner-backed
   kombinasyonları birinci sınıftır (Appendix C.7),
 * typed inter-agent messages — Phase-0 conversational çekirdeği
   (opinion/challenge/rebuttal/final_position/synthesis/review_finding)
@@ -1316,14 +1316,14 @@ Implement:
   doğuran mesajlar bu referanslar üzerinden canonical kayıtlara promote
   edilir (Appendix D.4),
 * chronological Room feed'in persisted mesaj + event log'dan üretilen
-  zaman sıralı görünümü — heterojen katılımcılar (api agent, harness agent,
-  insan, Relay system) aynı feed'de yaşar (Appendix D.1/D.11).
+  zaman sıralı görünümü — heterojen katılımcılar (api agent, runner agent,
+  insan, Ratchet system) aynı feed'de yaşar (Appendix D.1/D.11).
 
 Exit gate:
 
 ```text
 Agent A → Agent B → Agent A
-Agent A (api) → Agent B (harness) → Agent C (farklı bir harness)
+Agent A (api) → Agent B (runner) → Agent C (farklı bir runner)
 ```
 
 tartışması insan copy-paste'i olmadan yapılabilmeli. Routing logical agent
@@ -1332,7 +1332,7 @@ provider branching test-dışı desendir (Appendix C.7).
 
 Kabul şartları (Appendix D.11):
 
-* api ↔ harness trafik aynı protocol ve aynı mesaj vokabülerini kullanır;
+* api ↔ runner trafik aynı protocol ve aynı mesaj vokabülerini kullanır;
   provider'a özgü message routing yoktur.
 * Bir blocking clarification, ilgili stage'i yanıt gelene kadar duraklatır;
   bekleme yeni bir TaskState eklemeden modellenir (D.6).
@@ -1387,7 +1387,7 @@ policy-kontrolüdür** (Appendix D.7).
 Exit gate:
 
 ```bash
-relay discuss "Architecture A or B?"
+ratchet discuss "Architecture A or B?"
 ```
 
 bağımsız analiz, critique, rebuttal ve synthesis çalıştırmalı.
@@ -1429,16 +1429,16 @@ retry, loop count, resume, or post-fix verification is implied. The outer
 one-pass build remains `Plan → Implementer → Verification → Reviewer`, with
 the existing approval policy deciding what a valid PASS may close.
 
-Reviewer output is strictly versioned JSON (`relay.review.v1`): a `pass`
+Reviewer output is strictly versioned JSON (`ratchet.review.v1`): a `pass`
 verdict requires an empty `findings` array; `findings` requires at least one
 finding. Every finding blocks PASS. `severity` (`critical`, `high`, `medium`,
 `low`) is metadata only and never gates promotion, filtering, or packet
 inclusion. Prose, malformed/duplicate-key/oversized/deeply nested output,
 unsupported versions, contradictory verdicts, and extra fields are refused.
 
-For a valid review, Relay persists a canonical `REVIEW_FINDING` artifact whose
-`relay.review.record.v1` payload contains the report plus pinned source refs:
-the frozen plan, implementation run/diff, Relay-owned `TESTS_PASSED` evidence,
+For a valid review, Ratchet persists a canonical `REVIEW_FINDING` artifact whose
+`ratchet.review.record.v1` payload contains the report plus pinned source refs:
+the frozen plan, implementation run/diff, Ratchet-owned `TESTS_PASSED` evidence,
 `ToolRun`, `TEST_RESULT`, reviewer run, and raw reviewer `RUN_OUTPUT`. Artifact
 digests are SHA-256 over the exact persisted UTF-8 bytes. Generated structured
 payloads use the frozen canonical encoding `json.dumps(..., sort_keys=True,
@@ -1446,7 +1446,7 @@ ensure_ascii=True, separators=(",", ":"), allow_nan=False)`; the same bytes are
 stored and hashed, and readers never normalize or reserialize them into a match.
 
 A findings report additionally produces one deterministic `FIX_PACKET`
-artifact (`relay.fix_packet.v1`) without another model call. The packet pins
+artifact (`ratchet.fix_packet.v1`) without another model call. The packet pins
 the review artifact ID/digest and all source IDs/digests, preserves finding
 order, and carries fixed instructions. It is proposed work only — not a patch,
 decision, plan revision, approval, or completion evidence. Source drift,
@@ -1460,20 +1460,20 @@ canonical review, `REVIEW_PASSED`, `NO_PENDING_APPROVALS`, and `REVIEWING →
 DONE` in one transaction. Any failed write rolls back the entire promotion.
 Findings commit the canonical review, packet, artifact events, and
 `REVIEWING → IMPLEMENTING` together. Malformed output leaves the task at
-`REVIEWING` with a safe `relay.review.invalid.v1` `REPORT`; reviewer execution
+`REVIEWING` with a safe `ratchet.review.invalid.v1` `REPORT`; reviewer execution
 failure leaves durable run history and `REVIEWING` unchanged.
 
-Harness reviewers are always rebound to an explicit `READ_ONLY_ACCESS`
+Runner reviewers are always rebound to an explicit `READ_ONLY_ACCESS`
 profile, including a configured write/default profile or a missing profile.
 If the adapter cannot honor that profile, review fails closed before spawn.
 Provider-specific response vocabulary never enters the persisted contract.
 
 ## P6.2 — Bounded fix loop (implemented slice)
 
-P6.2 executes the fix half of Phase 6 inside one `relay build` invocation:
+P6.2 executes the fix half of Phase 6 inside one `ratchet build` invocation:
 review findings or a failed verification re-enter `IMPLEMENTING` and dispatch
 a bounded number of fix runs through the same configured implementer agent
-(`role=IMPLEMENTER`, same crash-safe run spine). Resume/`relay continue`
+(`role=IMPLEMENTER`, same crash-safe run spine). Resume/`ratchet continue`
 lands in P6.3; micro-interactions inside stages, reviewer retry, and new
 task states remain deferred.
 
@@ -1482,7 +1482,7 @@ A fix run is grounded in the pending blocking input — the canonical
 embedded verbatim in the fix prompt alongside the canonical plan and the
 original request. Every attempt re-diffs the workspace against the one frozen
 pre-implementation baseline (a later PASS certifies the cumulative change,
-never just the last delta), is re-verified by the Relay-owned command, and is
+never just the last delta), is re-verified by the Ratchet-owned command, and is
 re-reviewed with rebuilt `ReviewInputs` so the review pins that attempt's
 exact run/diff/tool/evidence ids. A run producing an empty diff — or a raw
 workspace state identical to the previous attempt — mints no DIFF and no
@@ -1490,7 +1490,7 @@ workspace state identical to the previous attempt — mints no DIFF and no
 of sorted paths + raw file bytes, never rendered diff text (binary and
 lossy-decode differences must not alias into a false stop). Baseline
 capture, post-run snapshots, and the state digest share one exclusion set:
-`.git`, `.relay`, `node_modules`, `__pycache__`.
+`.git`, `.ratchet`, `node_modules`, `__pycache__`.
 
 The bound is `budget.max_fix_loops` (default `3`; `0` preserves the P6.2-free
 one-pass behavior). P6.2 recognizes only that key: the other §23 fields
@@ -1504,7 +1504,7 @@ The loop ends with a deterministic stop reason: `pass_promoted`,
 `budget_exhausted`, `no_workspace_change`, `run_failed`,
 `verification_blocked`, `review_blocked`, `loop_disabled`, or
 `no_blocking_input`. Budget exhaustion and no-progress persist a
-`relay.build.loop.v1` `REPORT` artifact recording the reason,
+`ratchet.build.loop.v1` `REPORT` artifact recording the reason,
 `fix_runs_used`, and the latest review/packet/diff ids — a stored
 observation only: no evidence, no transition; the task remains honestly
 parked (`IMPLEMENTING`, `VERIFYING`, or `REVIEWING` per the blocked stage).
@@ -1513,21 +1513,21 @@ with no retry, inside the loop exactly as in P6.1. Interruption is
 boundary-only: stop conditions are evaluated at stage boundaries, never
 mid-run.
 
-## P6.3 — Resume parked builds: `relay continue` (implemented slice)
+## P6.3 — Resume parked builds: `ratchet continue` (implemented slice)
 
 P6.3 re-drives a parked build from durable ledger state:
 
 ```bash
-relay continue [TASK_ID] [--settle-interrupted]
+ratchet continue [TASK_ID] [--settle-interrupted]
 ```
 
 `TASK_ID` may be omitted (the most recent non-DONE task is selected) or a
 unique prefix. Terminal tasks refuse; a task awaiting human approval
-refuses and points at `relay approve`. Micro-interactions inside stages,
+refuses and points at `ratchet approve`. Micro-interactions inside stages,
 reviewer retry, and new task states remain deferred.
 
-The build driver is a single resumable state machine shared by `relay
-build` and `relay continue`. At every stage boundary it derives the next
+The build driver is a single resumable state machine shared by `ratchet
+build` and `ratchet continue`. At every stage boundary it derives the next
 action from the ledger — context, plan, DIFF, evidence, verification,
 review, approval — and either advances an already-persisted boundary
 without dispatching an agent, or runs the missing stage. A crash between
@@ -1537,13 +1537,13 @@ two boundary writes therefore resumes exactly, never duplicates work.
 at exactly one point: immediately before dispatching a NEW
 implementation/fix run. Advancing a persisted boundary, verifying an
 existing DIFF, re-running review, and PASS promotion never consume
-budget. `relay continue` refuses pre-execution with `budget_exhausted`
+budget. `ratchet continue` refuses pre-execution with `budget_exhausted`
 only when the derived next action is a real new dispatch and the budget
 is spent.
 
 Build provenance is explicit: every build-dispatched run (planner,
 implementer/fix, reviewer) commits a `BUILD_RUN_DISPATCHED` event
-(`sender="relay:build"`, `build_stage:<plan|implement|fix|review>`,
+(`sender="ratchet:build"`, `build_stage:<plan|implement|fix|review>`,
 task/run refs) atomically inside the run's first transaction. Attempt
 counts and `--settle-interrupted` consider only marker-bound runs;
 P4 `MESSAGE_DELIVERED`-bound runs are ignored; a task-scoped run bound
@@ -1551,17 +1551,17 @@ by neither marker refuses as `unattributed_runs`. Without the flag, an
 interrupted build-owned `RUNNING` row refuses the resume.
 
 The pre-implementation workspace baseline is durable: content-addressed
-blobs plus a canonical manifest under `.relay/baselines/<task_id>/`,
+blobs plus a canonical manifest under `.ratchet/baselines/<task_id>/`,
 published crash-safely (staging dir → per-file fsync → atomic rename →
-parent-dir fsync on POSIX), then pinned by a `relay.build.baseline.v1`
+parent-dir fsync on POSIX), then pinned by a `ratchet.build.baseline.v1`
 REPORT carrying the manifest digest. `continue` verifies the pin, the
 manifest, and every blob before trusting it — missing, corrupt, or
 tampered data fails closed with zero ledger writes. A pin-less leftover
 snapshot is replaceable only before the first implementation attempt.
 
-The original build request is persisted as `relay.build.request.v1`
+The original build request is persisted as `ratchet.build.request.v1`
 (prompt + pinned implementer identity and model). Resume uses the pinned
-implementer/model, but *current* `relay.yaml` verification, reviewer,
+implementer/model, but *current* `ratchet.yaml` verification, reviewer,
 approval, and budget policy. A `DIFF` artifact and its
 `IMPLEMENTATION_PRODUCED` evidence mint atomically — a crash can leave
 neither, never a DIFF without evidence.
@@ -1569,7 +1569,7 @@ neither, never a DIFF without evidence.
 ## Bounded micro-interactions inside stages (Appendix D.6/D.11)
 
 Dış (outer) workflow yukarıdaki gibi birebir kalır; dispatch ve stage
-ilerleme kararları daima Relay'dedir. Stage'lerin İÇİNDE, policy ve bütçe
+ilerleme kararları daima Ratchet'dedir. Stage'lerin İÇİNDE, policy ve bütçe
 kontrolünde tipli mikro-etkileşimlere (bounded micro-interactions — küçük
 sınırlı mikro-döngüler/micro-loops oluşturabilir) izin verilir. Amaçları:
 belirsizliği çözmek, varsayımları challenge etmek, implementation tercihlerini
@@ -1600,7 +1600,7 @@ Kabul şartları:
    escalate edebilir (D.9).
 
 Implementer/reviewer/planner rolleri bağımsız değiştirilebilir configured
-agents'tır — Codex, Claude Code, Google harness (beklenen: Antigravity CLI)
+agents'tır — Codex, Claude Code, Google runner (beklenen: Antigravity CLI)
 veya future compatible adapter. Orchestration deterministic ve
 capability-based'dir (Appendix C.3/C.7); provider-name branching yoktur.
 
@@ -1619,10 +1619,10 @@ Uzun ömürlü AI çalışma ortamları.
 Commands:
 
 ```bash
-relay room create
-relay room list
-relay room resume
-relay room close
+ratchet room create
+ratchet room list
+ratchet room resume
+ratchet room close
 ```
 
 Room:
@@ -1643,7 +1643,7 @@ execution protocol'ü değil. Ek gereksinimler:
 
 * stable logical Room members/seats; seat→agent binding provider/model'den
   bağımsız ve rebind-edilebilir (Appendix D.2),
-* persistent Room history: mesajlar, feed, insan katılımı ve Relay system
+* persistent Room history: mesajlar, feed, insan katılımı ve Ratchet system
   mesajları oturum kapatıp açmaya rağmen yaşar (Appendix D.1),
 * canonical plan/decision/finding ilişki ağı — frozen plan'lar, onların
   supersedes zincirleri, kararlar ve findings Room state'inin parçasıdır
@@ -1659,7 +1659,7 @@ execution protocol'ü değil. Ek gereksinimler:
   reconstruction dürüstçe yapılır (App. C.7 normatif kabulünü korur).
 
 Room membership identity mantıksal agent identity'dir (backend swap'lerinde
-stabil). Harness'e özgü mutable durum (external_session_ref gibi non-secret
+stabil). Runner'e özgü mutable durum (external_session_ref gibi non-secret
 referanslar) run/task seviyesinde ve Appendix C.4 allowlist'ine uygun tutulur.
 Resume önce session_resume capability'sini görür; capability yoksa Context
 Engine reconstruction ile dürüst fresh-run yapılır (Appendix C.7).
@@ -1672,7 +1672,7 @@ Bir room günler sonra yeniden açıldığında çalışma state'i devam etmeli.
 
 # Phase 8 — Decision Provenance
 
-**Status: implemented.** `relay why <decision-id> [--json]` reads canonical
+**Status: implemented.** `ratchet why <decision-id> [--json]` reads canonical
 Room and standalone build decisions without running agents or writing state.
 New P6.4 decisions persist `source_reply_id`; both decision paths accept up to
 16 explicit references of types `message:`, `finding:`, `plan:`, `artifact:`,
@@ -1680,7 +1680,7 @@ New P6.4 decisions persist `source_reply_id`; both decision paths accept up to
 decision scope before promotion and again on read. Taskless Room decisions may
 cite task records only when their Task belongs to that Room; standalone
 decisions stay within their Task. Historical gaps are reported rather than
-filled by inference. JSON output uses `relay.decision.provenance.v1`.
+filled by inference. JSON output uses `ratchet.decision.provenance.v1`.
 Its `graph.nodes` contains the five typed classes below with deterministic
 provenance references and explicit gaps. `canonical_fields` separately exposes
 the Decision row's supporters, challengers, verifier, alternatives, and primary
@@ -1693,7 +1693,7 @@ Amaç:
 Implement:
 
 ```bash
-relay why <decision>
+ratchet why <decision>
 ```
 
 Decision graph:
@@ -1706,7 +1706,7 @@ rebuttal
 decision
 ```
 
-Graph node'ları optionally backend family / harness version attribute'u
+Graph node'ları optionally backend family / runner version attribute'u
 taşıyabilir (Appendix C.7); producer kimlikleri zaten EvidenceRecord
 provenance'ının parçasıdır.
 
@@ -1716,11 +1716,11 @@ Exit gate:
 
 ---
 
-# Phase 9 — Relay Server
+# Phase 9 — Ratchet Server
 
 Amaç:
 
-CLI dışında istemcilerin Relay'a bağlanabilmesi.
+CLI dışında istemcilerin Ratchet'a bağlanabilmesi.
 
 Implement:
 
@@ -1730,8 +1730,8 @@ REST/WebSocket
 ```
 
 > Amended (Appendix E.2/E.3): the native implementation serves the same
-> `/v1` REST/WebSocket contract from Rust (`relay-server`, axum) as one
-> transport of the `relay-ops` facade. The server also runs as the
+> `/v1` REST/WebSocket contract from Rust (`ratchet-server`, axum) as one
+> transport of the `ratchet-ops` facade. The server also runs as the
 > desktop app's sidecar (E.4).
 
 Operations:
@@ -1752,7 +1752,7 @@ PermissionGate'ten geçer; transport hiçbir ek ayrıcalık vermez
 
 Exit gate:
 
-CLI, Relay Core'a doğrudan değil Relay Server üzerinden de bağlanabilmeli.
+CLI, Ratchet Core'a doğrudan değil Ratchet Server üzerinden de bağlanabilmeli.
 
 ---
 
@@ -1760,17 +1760,17 @@ CLI, Relay Core'a doğrudan değil Relay Server üzerinden de bağlanabilmeli.
 
 Amaç:
 
-ChatGPT veya başka MCP-compatible istemcilerin Relay'ı tool olarak kullanabilmesi.
+ChatGPT veya başka MCP-compatible istemcilerin Ratchet'ı tool olarak kullanabilmesi.
 
 Örnek capabilities:
 
 ```text
-relay.ask_agent
-relay.start_discussion
-relay.get_status
-relay.review_workspace
-relay.continue_task
-relay.get_decision
+ratchet.ask_agent
+ratchet.start_discussion
+ratchet.get_status
+ratchet.review_workspace
+ratchet.continue_task
+ratchet.get_decision
 ```
 
 Hedef kullanım:
@@ -1780,22 +1780,22 @@ User:
 Claude ve Codex'e bunu tartıştır.
 
 Chat:
-→ Relay discussion
+→ Ratchet discussion
 
 User:
 Codex uygulasın.
 
 Chat:
-→ Relay implementation
+→ Ratchet implementation
 
 User:
 Claude review etsin.
 
 Chat:
-→ Relay review
+→ Ratchet review
 ```
 
-Kullanıcı dili product adı geçse bile Relay selection'ı role + capability
+Kullanıcı dili product adı geçse bile Ratchet selection'ı role + capability
 düzeyinde çözer ("adversarial reviewer", "implementer with workspace_write")
 ve bunu registry/config üzerinden logical agent'lara map eder. Bu örnekler
 UX illüstrasyonudur; routing vocabulary'si değildir (Appendix C.7).
@@ -1808,7 +1808,7 @@ Kullanıcı modeller arasında manuel prompt taşımadan bütün workflow'u conv
 
 # Phase 11 — Adapter Ecosystem & Certification
 
-> Reframing (Appendix C.8): heterogeneous backends (api + harness families)
+> Reframing (Appendix C.8): heterogeneous backends (api + runner families)
 > artık Phase 2'den itibaren mevcut olduğu için eski "Provider Expansion"
 > scope'u conceptually emekli edilmiştir; farklı ad, aynı amacın
 > büyütülmüş halidir.
@@ -1816,16 +1816,16 @@ Kullanıcı modeller arasında manuel prompt taşımadan bütün workflow'u conv
 Purpose:
 
 * additional API providers,
-* additional harnesses (subscription-backed CLI agents),
+* additional runners (subscription-backed CLI agents),
 * local runtimes,
-* adapter × harness-version × OS compatibility matrix,
+* adapter × runner-version × OS compatibility matrix,
 * conformance suite (offline fakes mandatory, live smoke opt-in),
 * capability certification & honest-declaration auditing,
 * credential-hygiene audit per adapter.
 
 Exit gate:
 
-Yeni bir compliant provider/harness workflow/state-machine/core protocol
+Yeni bir compliant provider/runner workflow/state-machine/core protocol
 mimarisine ZERO modification ile entegre olabilmeli — import-direction
 architecture testleriyle zorlanır (Appendix C.8).
 
@@ -1835,14 +1835,14 @@ architecture testleriyle zorlanır (Appendix C.8).
 
 CLI stabil olduktan sonra terminal UI.
 
-> Amended (Appendix E.3): the TUI is another client of the `relay-ops`
-> facade, alongside the CLI and Relay Desktop; it gets no separate path
+> Amended (Appendix E.3): the TUI is another client of the `ratchet-ops`
+> facade, alongside the CLI and Ratchet Desktop; it gets no separate path
 > into the engine.
 
 Örnek:
 
 ```text
-┌ Relay — touchline-m5 ─────────────────────┐
+┌ Ratchet — touchline-m5 ─────────────────────┐
 │                                           │
 │ Task                                      │
 │ Add tournament seal validation            │
@@ -1875,11 +1875,11 @@ CLI stabil olduktan sonra terminal UI.
 > The tree below is the original Python layout, kept for history.
 
 ```text
-relay/
+ratchet/
 ├── pyproject.toml
 ├── README.md
 │
-├── relay/
+├── ratchet/
 │   ├── cli/
 │   │
 │   ├── core/
@@ -1894,7 +1894,7 @@ relay/
 │   │   ├── openai.py
 │   │   ├── anthropic.py
 │   │   ├── deepseek.py
-│   │   ├── harness_runtime.py    # generic harness contract + process runtime (P2.1)
+│   │   ├── runner_runtime.py    # generic runner contract + process runtime (P2.1)
 │   │   ├── codex_cli.py
 │   │   ├── claude_code.py
 │   │   └── antigravity_cli.py    # product names live ONLY in adapters (App. C.1)
@@ -1938,7 +1938,7 @@ relay/
 Tek hedef:
 
 ```bash
-relay build "Make this small repository change"
+ratchet build "Make this small repository change"
 ```
 
 çalıştırıldığında:
@@ -1947,7 +1947,7 @@ relay build "Make this small repository change"
 1. workspace detected
 2. repository context collected
 3. planner creates task packet
-4. configured implementer executes (any harness or API adapter)
+4. configured implementer executes (any runner or API adapter)
 5. tests run
 6. reviewer receives diff
 7. reviewer returns PASS/FIX
@@ -1958,7 +1958,7 @@ relay build "Make this small repository change"
 
 Bu çalışmadan multi-agent platformuna geçilmemelidir.
 
-Çünkü bu vertical slice Relay'ın temel iddiasını kanıtlar:
+Çünkü bu vertical slice Ratchet'ın temel iddiasını kanıtlar:
 
 > İnsan agent'lar arasındaki mesaj taşıyıcı olmak zorunda değildir.
 
@@ -1969,7 +1969,7 @@ Bu çalışmadan multi-agent platformuna geçilmemelidir.
 İlk implementation loop stabil olduktan sonra:
 
 ```bash
-relay discuss "Should we use architecture A or B?"
+ratchet discuss "Should we use architecture A or B?"
 ```
 
 Akış:
@@ -2003,7 +2003,7 @@ User
  ↓
 ChatGPT
  ↓
-Relay
+Ratchet
  ├─ Claude
  ├─ Codex
  └─ DeepSeek
@@ -2033,7 +2033,7 @@ diyebilir.
 
 # 32. Product Boundary
 
-Relay şu olmamalıdır:
+Ratchet şu olmamalıdır:
 
 * yeni bir IDE,
 * Cursor klonu,
@@ -2041,7 +2041,7 @@ Relay şu olmamalıdır:
 * kendi LLM platformu,
 * tamamen autonomous developer.
 
-Relay şudur:
+Ratchet şudur:
 
 > Existing AI tools için ortak coordination, state, conversation, verification ve provenance layer.
 
@@ -2049,9 +2049,9 @@ Bu boundary korunmalıdır.
 
 ## Product north star
 
-A Relay Room is a persistent group conversation with a user-selected AI team:
+A Ratchet Room is a persistent group conversation with a user-selected AI team:
 the user develops an idea interactively with a Planner, freezes that discussion
-into a canonical executable plan, and lets Relay automatically coordinate
+into a canonical executable plan, and lets Ratchet automatically coordinate
 implementation, verification, review, and fix loops. Agents may exchange
 bounded, typed messages to resolve ambiguity or challenge prior work — but
 conversation never silently becomes workflow state; consequential exchanges are
@@ -2066,7 +2066,7 @@ evidence (Appendix D). Two normative compressions of this model:
 
 # 33. Success Criteria
 
-Relay başarılı sayılacaksa:
+Ratchet başarılı sayılacaksa:
 
 ### Manual friction
 
@@ -2079,7 +2079,7 @@ Bir modelin sözlü "PASS" demesi verification yerine geçmemeli.
 ### Provider independence
 
 Bir model/provider değiştirildiğinde workflow bozulmamalı — execution
-family'ler arasında (api ↔ harness) geçiş dahil.
+family'ler arasında (api ↔ runner) geçiş dahil.
 
 ### Transparency
 
@@ -2102,7 +2102,7 @@ V1'de özellikle hedeflenmeyecek:
 * tam autonomous software engineer,
 * cloud-hosted multi-user SaaS,
 * collaborative teams,
-* browser GUI (a hosted or browser-served UI; the local Relay Desktop app of
+* browser GUI (a hosted or browser-served UI; the local Ratchet Desktop app of
   Appendix E.1 is **not** a browser GUI and is in scope),
 * marketplace,
 * mobile app,
@@ -2122,7 +2122,7 @@ P0  Specification Freeze
  ↓
 P1  Single-Agent Runtime
  ↓
-P2  Generic Harness Runtime
+P2  Generic Runner Runtime
  ↓
 P3  Deterministic Task State Machine
  ↓
@@ -2136,7 +2136,7 @@ P7  Rooms & Long-Lived Context (persistent Room model)
  ↓
 P8  Decision Provenance
  ↓
-P9  Relay Server
+P9  Ratchet Server
  ↓
 P10 MCP / Chat Interface Integration
  ↓
@@ -2146,12 +2146,12 @@ P12 TUI
 ```
 
 Native rewrite (Appendix E): between P9 and P10 the implementation is ported
-to Rust and Relay Desktop is added, in slices `R0`–`R9`
+to Rust and Ratchet Desktop is added, in slices `R0`–`R9`
 (`docs/plans/native-rewrite-plan.md` §9). R-labels are rewrite slices, not
 §27 phases. P10 starts only after the E.6 parity gate.
 
 P-labels are the §27 Phase numbers — the operative convention used by exit
-gates, commit history, and status reporting. Pre-harness drafts numbered the
+gates, commit history, and status reporting. Pre-runner drafts numbered the
 order differently; where older prose or artifacts diverge, §27 numbering is
 authoritative. The bus/protocols phases precede the automated loop because
 the loop consumes them as infrastructure.
@@ -2173,13 +2173,13 @@ coding loop'tan **sonra** gelmelidir.
 İlk büyük release için kullanıcı şunu yapabilmelidir:
 
 ```bash
-relay room create my-project
+ratchet room create my-project
 
-relay discuss "What's the safest design for feature X?"
+ratchet discuss "What's the safest design for feature X?"
 
-relay build "Implement the accepted design"
+ratchet build "Implement the accepted design"
 
-relay status
+ratchet status
 ```
 
 ve sistem:
@@ -2196,9 +2196,9 @@ ve sistem:
 Son durumda kullanıcı:
 
 ```bash
-relay why <decision>
-relay inspect <task>
-relay continue
+ratchet why <decision>
+ratchet inspect <task>
+ratchet continue
 ```
 
 ile bütün süreci anlayabilmelidir.
@@ -2215,7 +2215,7 @@ Auth sistemini değiştirmeyi düşünüyorum.
 Claude ve GPT architecture'ı tartışsın.
 Codex mevcut repo açısından kontrol etsin.
 
-Relay:
+Ratchet:
 Discussion complete.
 Two approaches remain.
 Architecture B is preferred.
@@ -2223,7 +2223,7 @@ Architecture B is preferred.
 User:
 B'yi uygulat.
 
-Relay:
+Ratchet:
 Codex implementation complete.
 Tests pass.
 Claude found one HIGH issue.
@@ -2234,7 +2234,7 @@ CI passes.
 User:
 Ne değişti?
 
-Relay:
+Ratchet:
 ...
 ```
 
@@ -2280,7 +2280,7 @@ never weaken — the guarantees above.
   `REVIEW_PASSED`, `PLAN_PRODUCED`, and `IMPLEMENTATION_PRODUCED` require
   `run_id`. Incomplete evidence is rejected at the store boundary.
 * Producer conventions: approval evidence may only be produced by
-  `human:*`; `NO_PENDING_APPROVALS` only by `relay:*`. Agent-authored
+  `human:*`; `NO_PENDING_APPROVALS` only by `ratchet:*`. Agent-authored
   approval or policy evidence cannot enter the store.
 
 ## A.2 System events are distinct from conversation messages (amends §15)
@@ -2310,7 +2310,7 @@ REVIEWING → DONE                       (requires TESTS_PASSED
 ```
 
 * `CompletionPolicy.require_human_approval` defaults to **true**.
-* Relay may attest `NO_PENDING_APPROVALS` only when policy does not
+* Ratchet may attest `NO_PENDING_APPROVALS` only when policy does not
   demand a human AND no approval request is pending.
 * A structured-review PASS commits with its resulting edge as one unit:
   gated mode atomically writes the canonical review, `REVIEW_PASSED`, the
@@ -2327,12 +2327,12 @@ Binding for Phase 2+: every tool execution flows through
 `needs_approval` blocks until a human Approval exists; `never` is
 absolute. No executor may bypass or pre-execute before the gate.
 
-Scope refinement (harness era): this invariant binds every tool
-execution performed BY Relay or through Relay-owned executors.
-External harnesses execute their own internal tools inside their own
+Scope refinement (runner era): this invariant binds every tool
+execution performed BY Ratchet or through Ratchet-owned executors.
+External runners execute their own internal tools inside their own
 process; those fall under the grant-tier authorization of Appendix C.5
 plus compensating controls — never a bypass. Wherever an action IS
-representable to Relay (tool/approval events surfaced by the harness),
+representable to Ratchet (tool/approval events surfaced by the runner),
 the gate remains mandatory.
 
 ---
@@ -2355,34 +2355,34 @@ Normative amendments ratified at the start of Phase 1
 
 ## B.2 Execution families (amends §7)
 
-Relay agents fall into two execution families:
+Ratchet agents fall into two execution families:
 
 ```text
 API-backed       OpenAI-compatible HTTP, Anthropic API, DeepSeek API,
                  local OpenAI-compatible servers
-Harness-backed   Codex CLI using its own ChatGPT/account authentication,
+Runner-backed   Codex CLI using its own ChatGPT/account authentication,
                  Claude Code using its own subscription/account
                  authentication, Google's current subscription-backed
                  terminal agent path (expected: Antigravity CLI —
                  product names are adapter-specific facts, App. C.1),
                  Gemini CLI only where still defensible (enterprise
                  license / API-key paths), future local/external agent
-                 harnesses such as OpenCode
+                 runners such as OpenCode
 ```
 
 The core `Agent` abstraction assumes nothing about transport:
 no assumption that an agent is HTTP-backed, API-key authenticated,
 billed per token, or invoked through a model API. `TokenUsage` fields
-are optional; `cost_usd` may remain `None`; harness runs may carry no
+are optional; `cost_usd` may remain `None`; runner runs may carry no
 usage data at all.
 
 ## B.3 Authentication ownership (amends §7/§18)
 
 * API adapters may resolve credentials from environment/config.
-* Harness adapters own their login/session/authentication entirely.
-* Relay never scrapes, copies, persists, proxies, or reinterprets
+* Runner adapters own their login/session/authentication entirely.
+* Ratchet never scrapes, copies, persists, proxies, or reinterprets
   subscription session credentials.
-* Relay invokes authenticated harnesses only through their supported
+* Ratchet invokes authenticated runners only through their supported
   CLI/process interface.
 * Credentials/secrets come from environment variables only; user
   configuration files hold non-secret provider facts (backend type,
@@ -2391,24 +2391,24 @@ usage data at all.
 ## B.4 Roadmap note (amends §27 ordering labels)
 
 P1 delivers the first **API-backed** adapter. Phase 2 delivers the
-**Generic Harness Runtime** — the first **subscription-backed (harness)**
+**Generic Runner Runtime** — the first **subscription-backed (runner)**
 execution support — as provider-neutral work packages (contract +
-process runtime + conformance suite first; then per-harness reference
+process runtime + conformance suite first; then per-runner reference
 adapters). Downstream roadmap consequences (P3–P11 + certification
-reframing) are normatively amended in Appendix C. The api/harness
+reframing) are normatively amended in Appendix C. The api/runner
 separation above is fixed now so configuration represents backend type
 without schema redesign later.
 
 ---
 
-# Appendix C — Generic Harness Runtime Amendments (ratified before Phase 2)
+# Appendix C — Generic Runner Runtime Amendments (ratified before Phase 2)
 
-Normative amendments covering harness-backed execution from Phase 2
+Normative amendments covering runner-backed execution from Phase 2
 onward. They refine — never weaken — prior appendices and §27.
 
 ## C.1 Execution-family vocabulary and product naming (amends §7, App. B.2/B.4)
 
-Core vocabulary is: execution family (api | harness), adapter, backend,
+Core vocabulary is: execution family (api | runner), adapter, backend,
 capability, role. Vendor product names (Codex, Claude Code, Antigravity
 CLI, Gemini CLI, OpenCode) exist ONLY in adapter modules, configuration
 values, and their tests — never in core module names, state-machine
@@ -2424,9 +2424,9 @@ access. Therefore the Google subscription-path adapter targets
 Antigravity CLI; Gemini CLI remains an optional compatibility candidate
 only.
 
-## C.2 Generic harness contract (amends §7, enables §27 Phase 2)
+## C.2 Generic runner contract (amends §7, enables §27 Phase 2)
 
-Every harness adapter implements the same contract — discoverable
+Every runner adapter implements the same contract — discoverable
 executable + version inspection; declared capabilities; managed
 subprocess lifecycle (spawn/pumps/graceful→hard terminate); pinned
 working directory; timeouts/cancellation with normalized run status;
@@ -2441,7 +2441,7 @@ failed run.
 ## C.3 Capability contract (extends §7/§17 selection vocabulary)
 
 Capabilities are typed, declared statically by each adapter, and queried
-by core — code asks WHAT a harness can do, never WHICH vendor it
+by core — code asks WHAT a runner can do, never WHICH vendor it
 belongs to.
 
 Candidate set (closed for extension across releases; additions require
@@ -2465,37 +2465,37 @@ Rules:
 
 ## C.4 Authentication & environment trust boundary (preserves App. B.3)
 
-Binding rule: **Relay invokes the harness. The harness owns
+Binding rule: **Ratchet invokes the runner. The runner owns
 authentication.**
 
-Relay must not: read browser/session tokens; copy subscription
+Ratchet must not: read browser/session tokens; copy subscription
 credentials; persist OAuth/session credentials; impersonate provider
-login flows; convert subscription authentication into Relay-owned
+login flows; convert subscription authentication into Ratchet-owned
 credentials.
 
-Environment isolation for harness child processes:
+Environment isolation for runner child processes:
 
 * Children receive an explicit ALLOWLIST baseline (OS-required
   variables: PATH/HOME-USERPROFILE/TEMP/TMP/system roots/locale) — not
   the raw parent environment.
 * Every adapter declares its `conflict_variables` — provider auth
-  variables that would flip the harness into another billing/auth mode
+  variables that would flip the runner into another billing/auth mode
   (e.g. the OpenAI pair for Codex CLI; the Anthropic triple for Claude
-  Code; Gemini/Google API variables for the Google adapter). Relay
-  strips ALL adapters' conflict sets from every harness child
+  Code; Gemini/Google API variables for the Google adapter). Ratchet
+  strips ALL adapters' conflict sets from every runner child
   environment by default; an adapter may whitelist a variable only for
   itself, deliberately, in its profile.
-* Relay-resolved API credentials are never forwarded into any harness
-  child process. An unrelated provider key in Relay's parent
-  environment must never alter harness billing mode — enforced by an
-  auth-conflict test matrix (a fake harness echoes its received
+* Ratchet-resolved API credentials are never forwarded into any runner
+  child process. An unrelated provider key in Ratchet's parent
+  environment must never alter runner billing mode — enforced by an
+  auth-conflict test matrix (a fake runner echoes its received
   environment; assertions are data, not prose).
 
-Persistable harness facts (allowlist — everything else is forbidden):
+Persistable runner facts (allowlist — everything else is forbidden):
 
 * adapter identity/name, discovered executable label + version;
 * configured auth mode IF safely observable (e.g. "subscription",
-  "api_key" as declared by the harness itself);
+  "api_key" as declared by the runner itself);
 * auth_state ∈ {authenticated, unauthenticated, unknown};
 * a NON-SECRET external session reference when a provider exposes one
   AND config explicitly opts in (field name `external_session_ref`;
@@ -2510,20 +2510,20 @@ tests, extended to new models.
 
 Trust boundary, stated exactly:
 
-1. **Grant tier (always enforced, non-overridable):** a harness run
-   starts only with an Execution Grant chosen by Relay policy — at
+1. **Grant tier (always enforced, non-overridable):** a runner run
+   starts only with an Execution Grant chosen by Ratchet policy — at
    minimum one of read_only_access / workspace_write /
-   workspace_write+network, translated onto harness-native restriction
-   flags where available and into Relay-side containment where not.
-   Dangerous Relay actions (install_dependencies, git_push,
+   workspace_write+network, translated onto runner-native restriction
+   flags where available and into Ratchet-side containment where not.
+   Dangerous Ratchet actions (install_dependencies, git_push,
    destructive_shell, merge_pr …) appear in the grant decision with
    their existing policy outcomes auto/ask/never. There is NO way for a
    run to obtain a capability whose governing policy is `never`, and no
-   harness bypasses Relay authorization by owning its internal tools.
-2. **Mediation tier (conditional):** where a harness exposes
-   tool/approval event streams, Relay mediates them — events map onto
+   runner bypasses Ratchet authorization by owning its internal tools.
+2. **Mediation tier (conditional):** where a runner exposes
+   tool/approval event streams, Ratchet mediates them — events map onto
    ToolRun records and approvals flow through existing human-approval
-   mechanics (A.3). Where a harness exposes none, Relay DOES NOT CLAIM
+   mechanics (A.3). Where a runner exposes none, Ratchet DOES NOT CLAIM
    per-tool enforcement; it records observed outcomes only.
 
 Compensating controls for unmediated internals (required wherever tier
@@ -2531,20 +2531,20 @@ Compensating controls for unmediated internals (required wherever tier
 worktree/clone containment; pre/post repository-state snapshots;
 post-run diff extraction as DIFF artifact; sanitization of captured
 errors (C.4); explicit evidence that verification ran through
-Relay-owned channels.
+Ratchet-owned channels.
 
 Wording amendment to A.4: the single-path invariant continues to bind
-every tool execution performed BY Relay or through Relay-owned
-executors; harness-internal tool execution falls under this appendix's
+every tool execution performed BY Ratchet or through Ratchet-owned
+executors; runner-internal tool execution falls under this appendix's
 grant tier. The gate remains mandatory whenever an action/permission is
 representable — owning internal tools never confers bypass rights.
 
 ## C.6 Run/persistence model seam (extends §14/§25; no gratuitous change)
 
 Frozen P1 `Run.model` stays as REQUESTED model. Additive, nullable,
-provider-neutral columns planned before harness loops need them:
-`resolved_model` (reported by harness when known), `adapter_version`
-(harness binary/version), `external_session_ref` (C.4 allowlist), plus
+provider-neutral columns planned before runner loops need them:
+`resolved_model` (reported by runner when known), `adapter_version`
+(runner binary/version), `external_session_ref` (C.4 allowlist), plus
 `backend` (snapshot of execution family at run time) for audit
 symmetry. SQLite migration = ADD COLUMN only; historical rows
 unchanged. Any richer backend metadata is deferred and, if ever
@@ -2553,14 +2553,14 @@ free-form secrets.
 
 ## C.7 Roadmap consequences (annotates §27 P3–P10; extended by Appendix D.11 for Room & communication semantics)
 
-* P3: harness-emitted statements (implementation complete / tests
+* P3: runner-emitted statements (implementation complete / tests
   passed / task done) enter ONLY as claim-bearing artifacts and
-  evidence candidates — TESTS_PASSED still requires a Relay-scoped
+  evidence candidates — TESTS_PASSED still requires a Ratchet-scoped
   tool_run_id; REVIEW_PASSED / IMPLEMENTATION_PRODUCED still require
   run_id. State transitions resolve exclusively from the EvidenceStore.
   Verification gates remain authoritative.
-* P4: bus supports heterogeneous pairs day one (api→harness,
-  harness→other harness, planner-api→implementer-harness→reviewer-*);
+* P4: bus supports heterogeneous pairs day one (api→runner,
+  runner→other runner, planner-api→implementer-runner→reviewer-*);
   routing keys are identity/role/backend_family/capability.
   Hard-coded provider branching is a test-forbidden pattern.
 * P5: discussion protocols request roles + required capabilities;
@@ -2572,10 +2572,10 @@ free-form secrets.
   candidate selection is deterministic over capabilities +
   availability + auth_state.
 * P7: room member identity = logical agent id (stable across backend
-  swaps); harness-specific mutable facts live on runs/tasks;
+  swaps); runner-specific mutable facts live on runs/tasks;
   resumability honors session_resume capability else reconstructs via
   the Context Engine (fresh run, honest discontinuity).
-* P8: provenance graph nodes may carry backend family/harness version.
+* P8: provenance graph nodes may carry backend family/runner version.
 * P9: server serialization includes capability-aware descriptors;
   remote permission requests traverse the identical core gate
   (transport grants no privileges).
@@ -2591,25 +2591,25 @@ retired: heterogeneous backends arrive with Phase 2, BEFORE multi-agent
 orchestration (Phase 4). Replaced by **Adapter Ecosystem &
 Certification** (§27 Phase 11):
 
-* more API providers; more harnesses; local runtimes;
-* adapter × harness-version × OS compatibility matrix;
+* more API providers; more runners; local runtimes;
+* adapter × runner-version × OS compatibility matrix;
 * conformance suite upgrades (offline fakes mandatory; live smoke
   opt-in);
 * capability certification & honest-declaration auditing;
 * credential-hygiene audit per adapter;
-* admission criterion: a compliant provider/harness integrates with
+* admission criterion: a compliant provider/runner integrates with
   ZERO modifications to workflow/state-machine/core-protocol code
   (enforced by import-direction architecture tests).
 
 Exit gate: a brand-new compliant adapter (third-party-authored is
-ideal) passes certification without touching relay/core, relay/storage,
+ideal) passes certification without touching ratchet/core, ratchet/storage,
 or the bus.
 
 ---
 
-# Appendix D — Relay Room & Bounded Inter-Agent Communication Amendments
+# Appendix D — Ratchet Room & Bounded Inter-Agent Communication Amendments
 
-Normative amendments defining the intended **Relay Room** experience and the
+Normative amendments defining the intended **Ratchet Room** experience and the
 **bounded inter-agent communication model** from Phase 4 onward. They refine —
 never weaken — §§1–37 and Appendices A–C. Nothing here adds a task state,
 changes evidence or permission semantics, freezes UI syntax, or introduces
@@ -2617,9 +2617,9 @@ provider-specific concepts into core protocol vocabulary.
 
 ## D.1 Product north star and normative principles
 
-A Relay Room is a persistent group conversation with a user-selected AI team.
+A Ratchet Room is a persistent group conversation with a user-selected AI team.
 The user develops an idea interactively with a Planner, freezes that discussion
-into a canonical executable plan, and lets Relay automatically coordinate
+into a canonical executable plan, and lets Ratchet automatically coordinate
 implementation, verification, review, and fix loops. Agents exchange bounded,
 typed messages to resolve ambiguity or challenge prior work; consequential
 exchanges are promoted into explicit canonical plans, decisions, findings,
@@ -2638,8 +2638,8 @@ messages, canonical records, and human/system entries. Such sketches are
 illustrative only; the contracts below are normative, and no UI wording in this
 appendix is frozen.
 
-Relay remains exactly what §2 says it is — the coordination/authorization layer.
-The Room experience changes what RELAY COORDINATES (seats, plans, bounded
+Ratchet remains exactly what §2 says it is — the coordination/authorization layer.
+The Room experience changes what RATCHET COORDINATES (seats, plans, bounded
 agent-to-agent exchanges), never WHO OWNS STATE or AUTHORITY.
 
 ## D.2 Seats are configuration; roles are protocol
@@ -2650,9 +2650,9 @@ logical agent:
 
 ```text
 Planner      → claude        (api-family config instance)
-Implementer  → codex-cli     (harness-family config instance)
+Implementer  → codex-cli     (runner-family config instance)
 Reviewer     → gpt           (api-family config instance)
-Fixer        → claude-code   (harness-family config instance)
+Fixer        → claude-code   (runner-family config instance)
 ```
 
 Product names above are configuration-time instance values (App. C.1) used for
@@ -2706,7 +2706,7 @@ propose, and revise plan artifacts inside the discussion, but it cannot accept
 its own plan into canonical state and cannot start execution by itself. The
 explicit human freeze maps onto the existing `PLAN_READY → IMPLEMENTING`
 edge of §6 — no new TaskState is introduced. Standalone entry points such as
-`relay build "..."` are themselves explicit human initiation; the
+`ratchet build "..."` are themselves explicit human initiation; the
 discussion-first discipline governs Room-led workflows.
 
 A frozen plan becomes a canonical Room/Task artifact (`ArtifactKind.PLAN`
@@ -2738,7 +2738,7 @@ policy. This holds by construction, via guarantees that already exist:
 * state transitions resolve exclusively from provenance-backed EvidenceStore
   records (A.1, C.7);
 * approval evidence comes only from `human:*` producers (A.1/A.3);
-* permissions change only through Relay policy and PermissionGate (§18, C.5);
+* permissions change only through Ratchet policy and PermissionGate (§18, C.5);
 * canonical history is append-only (§15).
 
 Most conversation needs NO promotion — questions receive answers,
@@ -2753,10 +2753,10 @@ Message → Proposal / Clarification / Challenge → Resolution
 ```
 
 An agent saying "yes, that sounds good" is not by itself a hidden workflow
-mutation. When an exchange IS consequential, Relay performs promotion
+mutation. When an exchange IS consequential, Ratchet performs promotion
 explicitly (Decision, Plan revision, Finding, Approval, Artifact, Evidence
 record, task/workflow transition); each promotion is a new append-only record
-with provenance. Promotion is Relay's act — never a side effect of messages.
+with provenance. Promotion is Ratchet's act — never a side effect of messages.
 
 ## D.5 Typed inter-agent messages
 
@@ -2804,7 +2804,7 @@ Implementer → Planner (proposal):  "C4 specifies one normalization registry.
   special cases. May I use that design instead?"
 Planner → Implementer:             "Yes — bundle-specific registries, but keep
   the public interface and the fold-local-state constraint."
-Relay promotes the exchange  → DECISION-24 (accepted constraint-resolved design)
+Ratchet promotes the exchange  → DECISION-24 (accepted constraint-resolved design)
                              → PLAN-18 supersedes PLAN-17
 Implementer resumes against the new canonical context.
 ```
@@ -2827,7 +2827,7 @@ a RUNTIME EXECUTION CONDITION, not a canonical TaskState and not a proposed
 enum member. The frozen §6 state machine is untouched; waiting is a
 stage-internal scheduler/dispatch condition that a later implementation phase
 MAY represent as an execution/dispatch substate. Resolution authority stays
-with Relay — a blocked stage resumes only when the answer (and any promoted
+with Ratchet — a blocked stage resumes only when the answer (and any promoted
 canonical record) exists, never because an agent asserts continuation.
 Blocking round-trips count against budgets (D.7); unanswered/blocked stages
 escalate to the human rather than spinning silently.
@@ -2842,7 +2842,7 @@ workflow (D.11 P6) — they never replace it.
 
 ## D.7 Communication policy and boundedness
 
-Relay must not become an uncontrolled autonomous group chat. Who may contact
+Ratchet must not become an uncontrolled autonomous group chat. Who may contact
 whom, for what semantic reason, and with what budget is POLICY-controlled.
 Configuration/protocols can express constraints equivalent to:
 
@@ -2863,7 +2863,7 @@ fixer:       → planner:  [proposal, clarification_request]
   repeated arguments, no new evidence, max rounds, budget exceeded);
 * when communication cannot converge, escalate to the HUMAN instead of
   continuing;
-* policy violations are rejected/degraded explicitly by Relay — never
+* policy violations are rejected/degraded explicitly by Ratchet — never
   silently re-routed around policy.
 
 Exhausting any budget is a deterministic event: it triggers escalation, not a
@@ -2887,7 +2887,7 @@ agents may NOT:
 * declare their own claims authoritative evidence;
 * mark verification evidence satisfied;
 * silently alter protocol/policy;
-* bypass Relay routing;
+* bypass Ratchet routing;
 * bypass PermissionGate / Execution Grants (A.4/C.5).
 
 Existing evidence, approval, permission, and state-machine guarantees remain
@@ -2909,7 +2909,7 @@ the following possible without re-defining protocol semantics here:
 * pause/resume execution;
 * replace/rebind a logical agent seat (config-level operation, D.2);
 * inspect decisions/artifacts/evidence generated from agent exchanges
-  (`relay why <decision>`, `relay inspect <task>` already promise this).
+  (`ratchet why <decision>`, `ratchet inspect <task>` already promise this).
 
 Addressing/intervention syntax belongs to later product phases (P7+); the Room
 architecture defined above must not make this interaction impossible.
@@ -2935,9 +2935,9 @@ relevant Room history excerpts.
 The full Room transcript is NEVER the default participant input; agents MUST
 NOT depend on receiving it (§12 states the same contract).
 
-External harness session resume remains an optimization built on the C.2 seam
+External runner session resume remains an optimization built on the C.2 seam
 and C.4-allowlisted `external_session_ref`. If resume is unavailable,
-unsupported, expired, or unsafe, Relay reconstructs context from canonical
+unsupported, expired, or unsafe, Ratchet reconstructs context from canonical
 records and starts a FRESH backend run — the honest-discontinuity rule of
 C.7 P7 stands. External session state — including any successfully resumed
 session — is never canonical; the canonical store remains the source of truth.
@@ -2945,15 +2945,15 @@ session — is never canonical; the canonical store remains the source of truth.
 ## D.11 Roadmap consequences (extends App. C.7; annotates §27 P4–P7)
 
 **P4 — Messaging / communication bus.** Establishes first-class heterogeneous
-communication between API-backed agents, harness-backed agents, and humans /
-Relay system senders. Acceptance requirements:
+communication between API-backed agents, runner-backed agents, and humans /
+Ratchet system senders. Acceptance requirements:
 
 * logical-agent-to-logical-agent messages;
 * typed messages (D.5 vocabulary incl. additions, A.2 disjointness preserved);
 * task/room references and routing/provenance fields on every record;
 * blocking vs non-blocking semantics carried on messages (D.6);
 * references to plans/decisions/findings/artifacts where applicable (D.5);
-* API ↔ harness messaging through the SAME protocol; routing keys stay
+* API ↔ runner messaging through the SAME protocol; routing keys stay
   identity/role/backend_family/capability; provider-specific message routing
   remains a test-forbidden pattern (C.7 P4 upheld);
 * chronological Room feed renderable purely from persisted messages +
@@ -3018,7 +3018,7 @@ D.1 under all frozen guarantees.
 # Appendix E — Native Runtime & Desktop Distribution Amendments
 
 Normative amendments ratified after P9 and before P10. They change the
-**implementation language and distribution form** of Relay. They change no
+**implementation language and distribution form** of Ratchet. They change no
 domain guarantee: Appendices A–D and every §27 exit gate already passed
 remain binding, word for word, on the new implementation. The technical plan
 (crate layout, technology choices, slice order, CI) lives in
@@ -3026,14 +3026,14 @@ remain binding, word for word, on the new implementation. The technical plan
 
 ## E.1 Product delivery form (amends §1, §34)
 
-Relay ships as two products built from one core:
+Ratchet ships as two products built from one core:
 
-* **Relay CLI:** a single native `relay` executable with no runtime
+* **Ratchet CLI:** a single native `ratchet` executable with no runtime
   prerequisites (no Python, Node or virtualenv).
-* **Relay Desktop:** an installable, signed, auto-updating desktop
+* **Ratchet Desktop:** an installable, signed, auto-updating desktop
   application for Windows, macOS and Linux.
 
-Both are clients of the same core and the same local ledger. Relay stays
+Both are clients of the same core and the same local ledger. Ratchet stays
 local-first and single-user (§34 is otherwise unchanged): the desktop app is
 a local shell over a local core, not a hosted service, not a browser-served
 GUI, and not an IDE (§32 boundary upheld).
@@ -3051,7 +3051,7 @@ GUI, and not an IDE (§32 boundary upheld).
   fixed only in the native build. After the gate it is archived.
 * §28 "Suggested Repository Structure" is superseded by the layout in
   `docs/plans/native-rewrite-plan.md` §2. The module boundaries it names
-  (core / agents / harness / context / storage / server / protocols) carry
+  (core / agents / runner / context / storage / server / protocols) carry
   over as crates.
 * App. C.1 carries over: vendor product names exist only in adapter
   crate modules, configuration values and their tests.
@@ -3059,7 +3059,7 @@ GUI, and not an IDE (§32 boundary upheld).
 ## E.3 One operations facade; transports add no authority (extends App. C.5/C.7)
 
 * Every user-visible action is exactly one operation on a single operations
-  facade (`relay-ops`). The CLI (local mode), the CLI server mode, the
+  facade (`ratchet-ops`). The CLI (local mode), the CLI server mode, the
   REST/WebSocket server, the desktop app, and later MCP (P10) and the TUI
   (P12) are **transports or clients of that facade only**. No transport
   may reach the engine or the store around it.
@@ -3074,17 +3074,17 @@ GUI, and not an IDE (§32 boundary upheld).
 ## E.4 Desktop ↔ core boundary
 
 * The desktop app does **not** link the core in-process. Electron main
-  launches the bundled `relay` binary as a sidecar in server mode, bound to
+  launches the bundled `ratchet` binary as a sidecar in server mode, bound to
   loopback on an OS-assigned port, with a per-launch bearer token passed
   over stdin (never argv or environment variables).
-* The sidecar exits when its parent disappears (stdin EOF). Harness process
+* The sidecar exits when its parent disappears (stdin EOF). Runner process
   trees stay under the App. C.2 containment guarantees whatever the parent
   process.
 * The renderer process is sandboxed (`contextIsolation`, `sandbox`, no Node
   integration, strict CSP). It has no network or token access to the
-  sidecar and reaches Relay only through a typed preload API relayed by
+  sidecar and reaches Ratchet only through a typed preload API ratcheted by
   Electron main.
-* The desktop app never stores, reads or proxies harness session
+* The desktop app never stores, reads or proxies runner session
   credentials (App. B.3 unchanged). API keys keep coming from the
   environment. Storing them in an OS keychain would change App. B.3 and
   needs its own amendment first.
@@ -3100,8 +3100,8 @@ GUI, and not an IDE (§32 boundary upheld).
   implementations.
 * The P9 `/v1` REST/WebSocket surface and its auth contract are preserved.
   Additions for the desktop app are additive under `/v1` and are
-  `relay-ops` operations (E.3).
-* `relay.yaml` and `protocols/*.yaml` schemas are unchanged.
+  `ratchet-ops` operations (E.3).
+* `ratchet.yaml` and `protocols/*.yaml` schemas are unchanged.
 
 ## E.6 Parity gate (the rewrite's exit gate)
 
@@ -3109,7 +3109,7 @@ The rewrite is complete, and the reference repository may be archived, only
 when:
 
 1. the black-box oracle E2E suite (CLI, REST/WS, ledger inspection; fake
-   harnesses and fake API server; no network) passes against both
+   runners and fake API server; no network) passes against both
    implementations on Windows, macOS and Linux;
 2. the normalized artifact trees produced by both runs are identical;
 3. the cross-implementation ledger round-trip test passes;
@@ -3125,7 +3125,7 @@ afterwards.
 ## E.7 Distribution and release integrity (extends the release workflow contract)
 
 * Public artifacts are code-signed: Windows Authenticode for both the
-  desktop executable and `relay.exe`; macOS Developer ID with
+  desktop executable and `ratchet.exe`; macOS Developer ID with
   notarization. Unsigned builds are never published.
 * The desktop auto-updater accepts only signed updates from the project's
   release feed.
@@ -3133,6 +3133,6 @@ afterwards.
   `origin/main`, and the tag version must equal the declared version. After
   the cut-over, the declared version is the Cargo workspace version, and the
   desktop `package.json` version must equal it.
-* The desktop installer bundles the same `relay` binary that is released as
+* The desktop installer bundles the same `ratchet` binary that is released as
   the CLI and may put it on `PATH`, so there is exactly one core binary per
   release and platform.

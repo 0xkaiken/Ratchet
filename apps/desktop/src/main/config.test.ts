@@ -1,4 +1,4 @@
-// relay.yaml edits made from the Agents screen: what is written, what is
+// ratchet.yaml edits made from the Agents screen: what is written, what is
 // kept, what is refused, and that an edit can be put back.
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -10,15 +10,15 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ConfigRefusal, addAgent, onPath, readSetup, removeAgent, setRole } from './config'
 
 const DEFAULT = [
-  '# Relay configuration - non-secret provider facts only (SPEC App. B.3).',
+  '# Ratchet configuration - non-secret provider facts only (SPEC App. B.3).',
   '# API keys come from the environment; never put them in this file.',
   'agents:',
   '  gpt:',
   '    backend: api',
   '    adapter: openai',
   '    model: gpt-4o-mini',
-  '# Phase 2: harness-backed adapters own their own authentication.',
-  '# codex:  {backend: harness, adapter: codex_cli}',
+  '# Phase 2: runner-backed adapters own their own authentication.',
+  '# codex:  {backend: runner, adapter: codex_cli}',
   'verification:',
   "  program: 'cargo'",
   "  args: ['test']",
@@ -27,12 +27,12 @@ const DEFAULT = [
 
 const dirs: string[] = []
 function workspace(yaml: string | null = DEFAULT): string {
-  const dir = mkdtempSync(join(tmpdir(), 'relay-desktop-config-'))
+  const dir = mkdtempSync(join(tmpdir(), 'ratchet-desktop-config-'))
   dirs.push(dir)
-  if (yaml !== null) writeFileSync(join(dir, 'relay.yaml'), yaml)
+  if (yaml !== null) writeFileSync(join(dir, 'ratchet.yaml'), yaml)
   return dir
 }
-const read = (dir: string): string => readFileSync(join(dir, 'relay.yaml'), 'utf8')
+const read = (dir: string): string => readFileSync(join(dir, 'ratchet.yaml'), 'utf8')
 
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -44,10 +44,10 @@ describe('addAgent', () => {
     addAgent(dir, { name: 'claude', adapter: 'claude_code', grant: 'workspace_write' })
     const text = read(dir)
     expect(text).toContain('# API keys come from the environment; never put them in this file.')
-    expect(text).toContain('# codex:  {backend: harness, adapter: codex_cli}')
+    expect(text).toContain('# codex:  {backend: runner, adapter: codex_cli}')
     expect(text).toContain("args: ['test']")
     expect(text).toContain(
-      ['  claude:', '    backend: harness', '    adapter: claude_code', '    harness:', '      grant: workspace_write'].join('\n'),
+      ['  claude:', '    backend: runner', '    adapter: claude_code', '    runner:', '      grant: workspace_write'].join('\n'),
     )
     expect(readSetup(dir).agents).toEqual([
       { name: 'gpt', adapter: 'openai' },
@@ -59,7 +59,7 @@ describe('addAgent', () => {
     const dir = workspace()
     addAgent(dir, { name: 'agy', adapter: 'antigravity_cli' })
     expect(read(dir)).toContain(
-      ['  agy:', '    backend: harness', '    adapter: antigravity_cli', '# Phase 2:'].join('\n'),
+      ['  agy:', '    backend: runner', '    adapter: antigravity_cli', '# Phase 2:'].join('\n'),
     )
     expect(read(dir)).not.toContain('grant')
   })
@@ -140,7 +140,7 @@ describe('installed coding agents', () => {
     expect(onPath('codex', { PATH: '.', PATHEXT: '.EXE' })).toBe(false)
 
     const setup = readSetup(workspace(), env)
-    expect(setup.harnesses.map((h) => [h.adapter, h.installed])).toEqual([
+    expect(setup.runners.map((h) => [h.adapter, h.installed])).toEqual([
       ['claude_code', false],
       ['codex_cli', true],
       ['antigravity_cli', false],

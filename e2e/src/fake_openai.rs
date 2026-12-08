@@ -3,7 +3,7 @@
 //! Serves one scripted response per incoming request, in order, and records
 //! what each request carried (method, path, Authorization, JSON body).
 //! Client-specific headers (User-Agent, etc.) are not recorded: they are
-//! not part of Relay's contract.
+//! not part of Ratchet's contract.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -79,7 +79,7 @@ impl FakeOpenAi {
         self.port
     }
 
-    /// Base URL in the form relay.yaml expects (`.../v1`).
+    /// Base URL in the form ratchet.yaml expects (`.../v1`).
     pub fn base_url(&self) -> String {
         format!("http://127.0.0.1:{}/v1", self.port)
     }

@@ -8,21 +8,21 @@ version = "0.2.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
-repository = "https://github.com/utkuvibing/relay-rewrite"
+repository = "https://github.com/0xkaiken/Ratchet"
 publish = false
 
 [workspace.dependencies]
 # Internal crates. Allowed dependency directions are enforced by
 # `cargo xtask arch` (docs/plans/native-rewrite-plan.md §2).
-relay-domain = { path = "crates/relay-domain" }
-relay-store = { path = "crates/relay-store" }
-relay-config = { path = "crates/relay-config" }
-relay-harness = { path = "crates/relay-harness" }
-relay-providers = { path = "crates/relay-providers" }
-relay-engine = { path = "crates/relay-engine" }
-relay-ops = { path = "crates/relay-ops" }
-relay-api = { path = "crates/relay-api" }
-relay-server = { path = "crates/relay-server" }
+ratchet-domain = { path = "crates/ratchet-domain" }
+ratchet-store = { path = "crates/ratchet-store" }
+ratchet-config = { path = "crates/ratchet-config" }
+ratchet-runner = { path = "crates/ratchet-runner" }
+ratchet-providers = { path = "crates/ratchet-providers" }
+ratchet-engine = { path = "crates/ratchet-engine" }
+ratchet-ops = { path = "crates/ratchet-ops" }
+ratchet-api = { path = "crates/ratchet-api" }
+ratchet-server = { path = "crates/ratchet-server" }
 
 # External crates. Versions are pinned in Cargo.lock; add new ones here so
 # every crate shares one version.

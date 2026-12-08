@@ -1,5 +1,5 @@
-// The ledger dumps the endpoints return (relay_domain::dump and the R8.2
-// documents). The relay-api DTOs are generated in src/shared/api.
+// The ledger dumps the endpoints return (ratchet_domain::dump and the R8.2
+// documents). The ratchet-api DTOs are generated in src/shared/api.
 
 export type { AskReport } from '../../../shared/api/AskReport'
 export type { BuildReport } from '../../../shared/api/BuildReport'
@@ -234,7 +234,7 @@ export interface Operation {
   error: { status: number; code: string; message: string } | null
 }
 
-/** `relay.decision.provenance.v1`, the parts the `why` screen shows. */
+/** `ratchet.decision.provenance.v1`, the parts the `why` screen shows. */
 export interface Provenance {
   version: string
   decision: Decision

@@ -1,14 +1,14 @@
 //! The R8 endpoint additions (native-only, plan §5): the rest of
-//! `relay-ops` on the wire for the desktop app. Reads and Room commands
+//! `ratchet-ops` on the wire for the desktop app. Reads and Room commands
 //! answer synchronously; long-running operations answer `202` with an
 //! operation id and finish in the background, observable at
 //! `GET /v1/operations/{id}`.
 
 use std::time::{Duration, Instant};
 
-use relay_e2e::fake_openai::{FakeOpenAi, FakeResponse};
-use relay_e2e::scripts::{codex_edit, plan_step, review_pass};
-use relay_e2e::{Oracle, Server, Slice, fake_harness_path, yaml_path};
+use ratchet_e2e::fake_openai::{FakeOpenAi, FakeResponse};
+use ratchet_e2e::scripts::{codex_edit, plan_step, review_pass};
+use ratchet_e2e::{Oracle, Server, Slice, fake_runner_path, yaml_path};
 use serde_json::{Value, json};
 
 const TOKEN: &str = "desktop-api-token";
@@ -40,7 +40,7 @@ fn run_operation(o: &mut Oracle, server: &Server, kind: &str, body: &Value) -> V
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         // Polls are not recorded: their count depends on timing.
-        let response = relay_e2e::http::request(
+        let response = ratchet_e2e::http::request(
             server.port,
             "GET",
             &path,
@@ -61,9 +61,9 @@ fn run_operation(o: &mut Oracle, server: &Server, kind: &str, body: &Value) -> V
 }
 
 fn build_config(script: &std::path::Path) -> String {
-    let exe = yaml_path(&fake_harness_path());
+    let exe = yaml_path(&fake_runner_path());
     format!(
-        "agents:\n  codex:\n    backend: harness\n    adapter: codex_cli\n    harness:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: workspace_write\n      timeout_seconds: 30\n  api:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: http://127.0.0.1:9/v1\nroles:\n  planner: api\n  implementer: codex\nverification:\n  program: {exe}\n  args: ['--fake-check', 'hello.txt', 'hello']\n  timeout_seconds: 30\n",
+        "agents:\n  codex:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: workspace_write\n      timeout_seconds: 30\n  api:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: http://127.0.0.1:9/v1\nroles:\n  planner: api\n  implementer: codex\nverification:\n  program: {exe}\n  args: ['--fake-check', 'hello.txt', 'hello']\n  timeout_seconds: 30\n",
         script = yaml_path(script),
     )
 }
@@ -82,12 +82,12 @@ fn desktop_api_build_and_reads() {
         review_pass(),
     ];
     std::fs::write(&script, json!({ "steps": steps }).to_string()).expect("write script");
-    o.write(".gitignore", ".relay/\n");
+    o.write(".gitignore", ".ratchet/\n");
     o.write("README.md", "# demo\n");
-    o.write("relay.yaml", &build_config(&script));
+    o.write("ratchet.yaml", &build_config(&script));
     o.git_commit_all("initial");
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    o.set_env("RELAY_SERVER_TOKEN", TOKEN);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    o.set_env("RATCHET_SERVER_TOKEN", TOKEN);
     let server = o.serve(&[]);
 
     // Validation and authentication happen before anything starts.
@@ -232,15 +232,15 @@ fn desktop_room_surfaces_claude_quota_error_on_nonzero_exit() {
     )
     .expect("write Claude quota fixture");
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         &format!(
-            "agents:\n  claude:\n    backend: harness\n    adapter: claude_code\n    model: opus\n    harness:\n      executable_path: {}\n      extra_args: ['--fake-script', {}]\nroles:\n  planner: claude\n",
-            yaml_path(&fake_harness_path()),
+            "agents:\n  claude:\n    backend: runner\n    adapter: claude_code\n    model: opus\n    runner:\n      executable_path: {}\n      extra_args: ['--fake-script', {}]\nroles:\n  planner: claude\n",
+            yaml_path(&fake_runner_path()),
             yaml_path(&script),
         ),
     );
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    o.set_env("RELAY_SERVER_TOKEN", TOKEN);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    o.set_env("RATCHET_SERVER_TOKEN", TOKEN);
     let server = o.serve(&[]);
     assert_eq!(
         post(&mut o, &server, "/v1/rooms", &json!({"name": "Design"})).0,
@@ -271,7 +271,7 @@ fn desktop_api_ask_rooms_and_discussions() {
         return;
     };
     let decision = json!({
-        "schema_version": "relay.room_decision.v1",
+        "schema_version": "ratchet.room_decision.v1",
         "outcome": "accept",
         "statement": "Cache reads only.",
         "rationale": "Writes stay simple.",
@@ -287,7 +287,7 @@ fn desktop_api_ask_rooms_and_discussions() {
     o.set_env("OPENAI_API_KEY", "sk-oracle-test-key");
     let base_url = fake.base_url();
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         &format!(
             "agents:\n{}{}roles:\n  planner: pl\n  implementer: codex\n  architect: pl\n  moderator: pl\n",
             api_agent("pl", &base_url),
@@ -295,8 +295,8 @@ fn desktop_api_ask_rooms_and_discussions() {
         ),
     );
     o.write("protocols/solo.yaml", SOLO);
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    o.set_env("RELAY_SERVER_TOKEN", TOKEN);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    o.set_env("RATCHET_SERVER_TOKEN", TOKEN);
     let server = o.serve(&[]);
 
     // ask
@@ -404,7 +404,7 @@ fn desktop_api_ask_rooms_and_discussions() {
     );
     assert_eq!(discussed["status"], "succeeded", "{discussed}");
     let view = &discussed["result"];
-    assert_eq!(view["version"], "relay.discussion.v1", "{view}");
+    assert_eq!(view["version"], "ratchet.discussion.v1", "{view}");
     let execution = view["execution_id"]
         .as_str()
         .expect("execution id")
@@ -420,7 +420,7 @@ fn desktop_api_ask_rooms_and_discussions() {
     o.finish();
 }
 
-/// `GET /v1/discussions`: the recent discussions (`relay status`'s panel),
+/// `GET /v1/discussions`: the recent discussions (`ratchet status`'s panel),
 /// newest first.
 #[test]
 fn desktop_api_discussion_list() {
@@ -434,15 +434,15 @@ fn desktop_api_discussion_list() {
     o.placeholder(&fake.port().to_string(), "<port>");
     o.set_env("OPENAI_API_KEY", "sk-oracle-test-key");
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         &format!(
             "agents:\n{}roles:\n  architect: pl\n  moderator: pl\n",
             api_agent("pl", &fake.base_url()),
         ),
     );
     o.write("protocols/solo.yaml", SOLO);
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    o.set_env("RELAY_SERVER_TOKEN", TOKEN);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    o.set_env("RATCHET_SERVER_TOKEN", TOKEN);
     let server = o.serve(&[]);
 
     let (status, empty) = get(&mut o, &server, "/v1/discussions");
@@ -465,7 +465,7 @@ fn desktop_api_discussion_list() {
     o.finish();
 }
 
-/// `GET /v1/status/report`: the `relay status` report (`relay-api`
+/// `GET /v1/status/report`: the `ratchet status` report (`ratchet-api`
 /// `StatusReport`), whose agent rows carry the model and the auth
 /// statement the desktop Agents screen shows; never a secret.
 #[test]
@@ -475,15 +475,15 @@ fn desktop_api_status_report() {
     };
     o.set_env("OPENAI_API_KEY", "sk-oracle-test-key");
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         &format!(
-            "agents:\n{}  hx:\n    backend: harness\n    adapter: codex_cli\n    harness:\n      executable_path: {exe}\n      grant: read_only\n",
+            "agents:\n{}  hx:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {exe}\n      grant: read_only\n",
             api_agent("gpt", "http://127.0.0.1:9/v1"),
-            exe = yaml_path(&fake_harness_path()),
+            exe = yaml_path(&fake_runner_path()),
         ),
     );
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    o.set_env("RELAY_SERVER_TOKEN", TOKEN);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    o.set_env("RATCHET_SERVER_TOKEN", TOKEN);
     let server = o.serve(&[]);
 
     let (status, report) = get(&mut o, &server, "/v1/status/report");
@@ -493,7 +493,7 @@ fn desktop_api_status_report() {
         report["agents"],
         json!([
             {"adapter": "openai_compatible", "auth": "configured", "backend": "api", "model_display": "oracle-model", "configured_model": "oracle-model", "name": "gpt"},
-            {"adapter": "codex_cli", "auth": "harness-owned auth", "backend": "harness", "model_display": "- · grant:read_only", "name": "hx"},
+            {"adapter": "codex_cli", "auth": "runner-owned auth", "backend": "runner", "model_display": "- · grant:read_only", "name": "hx"},
         ]),
         "{report}"
     );

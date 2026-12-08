@@ -2,17 +2,17 @@
 //!
 //! * `arch` — enforce the crate dependency directions.
 //! * `reference` — check out and install the pinned reference implementation.
-//! * `oracle --target reference|rust [-- <cargo test args>]` — run the oracle suite.
+//! * `oracle [--target rust|reference] [-- <cargo test args>]` — run the oracle suite.
 //! * `parity` — diff the normalized oracle artifacts of both targets.
 //! * `gen-migrations [--check]` — regenerate the store's migration statements
 //!   from the reference (`--check` fails on drift).
 //! * `ts-types [--check]` — regenerate the desktop app's TypeScript wire
-//!   types from `relay-api` (`--check` fails on drift).
+//!   types from `ratchet-api` (`--check` fails on drift).
 //! * `release-check [<tag>] [--notes-out <path>]` — tag/version/CHANGELOG
 //!   parity gate for a release.
 //! * `dist-cli --target <triple> --bin <path> --out <dir>` — one CLI
 //!   release archive and its checksum.
-//! * `smoke-cli <archive>` — run an unpacked archive's `relay` outside the
+//! * `smoke-cli <archive>` — run an unpacked archive's `ratchet` outside the
 //!   checkout.
 
 mod arch;
@@ -48,7 +48,7 @@ fn main() -> ExitCode {
         "smoke-cli" => release::smoke_cli(rest),
         _ => {
             eprintln!(
-                "usage: cargo xtask <arch | reference | oracle --target reference|rust [-- <test args>] | parity | gen-migrations [--check] | ts-types [--check] | release-check [<tag>] [--notes-out <path>] | dist-cli --target <triple> --bin <path> --out <dir> | smoke-cli <archive>>"
+                "usage: cargo xtask <arch | reference | oracle [--target rust|reference] [-- <test args>] | parity | gen-migrations [--check] | ts-types [--check] | release-check [<tag>] [--notes-out <path>] | dist-cli --target <triple> --bin <path> --out <dir> | smoke-cli <archive>>"
             );
             return ExitCode::from(2);
         }

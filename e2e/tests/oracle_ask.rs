@@ -1,11 +1,11 @@
-//! `relay ask`: one run through the API and harness families, crash-safe
-//! persistence, sanitized failures, harness containment (App. B.1, C.4, C.2).
+//! `ratchet ask`: one run through the API and runner families, crash-safe
+//! persistence, sanitized failures, runner containment (App. B.1, C.4, C.2).
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use relay_e2e::fake_openai::{FakeOpenAi, FakeResponse};
-use relay_e2e::{Oracle, Slice, fake_harness_path, wait_until_dead, yaml_path};
+use ratchet_e2e::fake_openai::{FakeOpenAi, FakeResponse};
+use ratchet_e2e::{Oracle, Slice, fake_runner_path, wait_until_dead, yaml_path};
 use serde_json::{Value, json};
 
 const TEST_KEY: &str = "sk-oracle-test-key";
@@ -20,22 +20,22 @@ fn codex_config(script: &Path, timeout_seconds: u32) -> String {
     format!(
         "agents:\n\
          \x20 codex:\n\
-         \x20   backend: harness\n\
+         \x20   backend: runner\n\
          \x20   adapter: codex_cli\n\
          \x20   model: oracle-model\n\
-         \x20   harness:\n\
+         \x20   runner:\n\
          \x20     executable_path: {exe}\n\
          \x20     extra_args: ['--fake-script', {script}]\n\
          \x20     grant: read_only\n\
          \x20     timeout_seconds: {timeout_seconds}\n",
-        exe = yaml_path(&fake_harness_path()),
+        exe = yaml_path(&fake_runner_path()),
         script = yaml_path(script),
     )
 }
 
 fn write_script(o: &Oracle, script: Value) -> std::path::PathBuf {
     let path = o.scratch("script.json");
-    std::fs::write(&path, script.to_string()).expect("write fake-harness script");
+    std::fs::write(&path, script.to_string()).expect("write fake-runner script");
     path
 }
 
@@ -48,21 +48,21 @@ fn ask_api_success() {
     let Some(mut o) = Oracle::start("ask_api_success", Slice::R2) else {
         return;
     };
-    let server = FakeOpenAi::start(vec![FakeResponse::completion("RELAY_OK", 11, 3)]);
+    let server = FakeOpenAi::start(vec![FakeResponse::completion("RATCHET_OK", 11, 3)]);
     o.placeholder(&server.port().to_string(), "<port>");
-    o.write("relay.yaml", &api_config(&server.base_url()));
+    o.write("ratchet.yaml", &api_config(&server.base_url()));
     o.set_env("OPENAI_API_KEY", TEST_KEY);
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
-    let step = o.relay(&[
+    let step = o.ratchet(&[
         "ask",
         "gpt",
-        "Reply with exactly: RELAY_OK",
+        "Reply with exactly: RATCHET_OK",
         "--model",
         "cli-model",
     ]);
     assert_eq!(step.exit_code, 0, "{step:?}");
-    assert!(step.stdout.contains("RELAY_OK"), "{step:?}");
+    assert!(step.stdout.contains("RATCHET_OK"), "{step:?}");
 
     let requests = server.finish();
     assert_eq!(requests.as_array().map(Vec::len), Some(1));
@@ -70,7 +70,7 @@ fn ask_api_success() {
     assert_eq!(requests[0]["authorization"], format!("Bearer {TEST_KEY}"));
     assert_eq!(
         requests[0]["body"]["model"], "cli-model",
-        "CLI --model must win over relay.yaml"
+        "CLI --model must win over ratchet.yaml"
     );
     o.attach("openai_requests", requests);
 
@@ -106,11 +106,11 @@ fn ask_api_http_error_is_sanitized() {
         &format!("{{\"error\":\"{leak}\"}}"),
     )]);
     o.placeholder(&server.port().to_string(), "<port>");
-    o.write("relay.yaml", &api_config(&server.base_url()));
+    o.write("ratchet.yaml", &api_config(&server.base_url()));
     o.set_env("OPENAI_API_KEY", TEST_KEY);
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
-    let step = o.relay(&["ask", "gpt", "hello"]);
+    let step = o.ratchet(&["ask", "gpt", "hello"]);
     assert_eq!(step.exit_code, 1, "{step:?}");
     assert!(step.stdout.contains("HTTP 500"), "{step:?}");
     assert!(!step.stdout.contains(leak) && !step.stderr.contains(leak));
@@ -134,11 +134,11 @@ fn ask_api_key_missing() {
     };
     let server = FakeOpenAi::start(vec![]);
     o.placeholder(&server.port().to_string(), "<port>");
-    o.write("relay.yaml", &api_config(&server.base_url()));
+    o.write("ratchet.yaml", &api_config(&server.base_url()));
     o.remove_env("OPENAI_API_KEY");
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
-    let step = o.relay(&["ask", "gpt", "hello"]);
+    let step = o.ratchet(&["ask", "gpt", "hello"]);
     assert_eq!(step.exit_code, 1, "{step:?}");
     assert!(step.stdout.contains("OPENAI_API_KEY"), "{step:?}");
     let requests = server.finish();
@@ -151,10 +151,10 @@ fn ask_unknown_agent() {
     let Some(mut o) = Oracle::start("ask_unknown_agent", Slice::R2) else {
         return;
     };
-    o.write("relay.yaml", &api_config("http://127.0.0.1:9/v1"));
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    o.write("ratchet.yaml", &api_config("http://127.0.0.1:9/v1"));
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
-    let step = o.relay(&["ask", "nobody", "hello"]);
+    let step = o.ratchet(&["ask", "nobody", "hello"]);
     assert_eq!(step.exit_code, 1, "{step:?}");
     assert!(step.stdout.contains("nobody"), "{step:?}");
     assert_eq!(
@@ -166,8 +166,8 @@ fn ask_unknown_agent() {
 }
 
 #[test]
-fn ask_harness_success_codex() {
-    let Some(mut o) = Oracle::start("ask_harness_success_codex", Slice::R2) else {
+fn ask_runner_success_codex() {
+    let Some(mut o) = Oracle::start("ask_runner_success_codex", Slice::R2) else {
         return;
     };
     let record = o.scratch("record.json");
@@ -184,14 +184,14 @@ fn ask_harness_success_codex() {
             ],
         }),
     );
-    o.write("relay.yaml", &codex_config(&script, 30));
-    // Provider keys in Relay's environment must never reach a harness child.
+    o.write("ratchet.yaml", &codex_config(&script, 30));
+    // Provider keys in Ratchet's environment must never reach a runner child.
     o.set_env("OPENAI_API_KEY", TEST_KEY);
     o.set_env("CODEX_API_KEY", "codex-oracle-key");
     o.set_env("UNRELATED_HOST_VAR", "x");
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
-    let step = o.relay(&["ask", "codex", "say hi"]);
+    let step = o.ratchet(&["ask", "codex", "say hi"]);
     assert_eq!(step.exit_code, 0, "{step:?}");
     assert!(step.stdout.contains("echo: say hi"), "{step:?}");
 
@@ -220,10 +220,10 @@ fn ask_harness_success_codex() {
     for forbidden in ["OPENAI_API_KEY", "CODEX_API_KEY", "UNRELATED_HOST_VAR"] {
         assert!(
             !env_keys.contains(&forbidden),
-            "{forbidden} leaked into the harness env: {env_keys:?}"
+            "{forbidden} leaked into the runner env: {env_keys:?}"
         );
     }
-    o.attach("harness_record", recorded);
+    o.attach("runner_record", recorded);
 
     let runs = o.ledger().rows("runs");
     assert_eq!(runs[0]["status"], "succeeded");
@@ -233,9 +233,8 @@ fn ask_harness_success_codex() {
 }
 
 #[test]
-fn ask_harness_failure_reports_redacted_stderr() {
-    let Some(mut o) = Oracle::start("ask_harness_failure_reports_redacted_stderr", Slice::R2)
-    else {
+fn ask_runner_failure_reports_redacted_stderr() {
+    let Some(mut o) = Oracle::start("ask_runner_failure_reports_redacted_stderr", Slice::R2) else {
         return;
     };
     let script = write_script(
@@ -246,10 +245,10 @@ fn ask_harness_failure_reports_redacted_stderr() {
             "exit_code": 3,
         }),
     );
-    o.write("relay.yaml", &codex_config(&script, 30));
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    o.write("ratchet.yaml", &codex_config(&script, 30));
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
-    let step = o.relay(&["ask", "codex", "hello"]);
+    let step = o.ratchet(&["ask", "codex", "hello"]);
     assert_eq!(step.exit_code, 1, "{step:?}");
     assert!(step.stdout.contains("exit=3"), "{step:?}");
     let dump = o.ledger().dump().to_string();
@@ -262,8 +261,8 @@ fn ask_harness_failure_reports_redacted_stderr() {
 }
 
 #[test]
-fn ask_harness_timeout_kills_process_tree() {
-    let Some(mut o) = Oracle::start("ask_harness_timeout_kills_process_tree", Slice::R2) else {
+fn ask_runner_timeout_kills_process_tree() {
+    let Some(mut o) = Oracle::start("ask_runner_timeout_kills_process_tree", Slice::R2) else {
         return;
     };
     let pidfile = o.scratch("grandchild.pid");
@@ -271,11 +270,11 @@ fn ask_harness_timeout_kills_process_tree() {
         &o,
         json!({ "stdout": [], "spawn_grandchild": pidfile, "sleep_ms": 60_000 }),
     );
-    o.write("relay.yaml", &codex_config(&script, 2));
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    o.write("ratchet.yaml", &codex_config(&script, 2));
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
     let started = Instant::now();
-    let step = o.relay(&["ask", "codex", "hang"]);
+    let step = o.ratchet(&["ask", "codex", "hang"]);
     assert_eq!(step.exit_code, 1, "{step:?}");
     assert!(step.stdout.contains("deadline"), "{step:?}");
     assert!(
@@ -296,14 +295,14 @@ fn ask_harness_timeout_kills_process_tree() {
     o.finish();
 }
 
-/// A single harness agent named `agent` with the fake harness as its binary.
-fn harness_config(adapter: &str, script: &Path, grant: &str, model: Option<&str>) -> String {
+/// A single runner agent named `agent` with the fake runner as its binary.
+fn runner_config(adapter: &str, script: &Path, grant: &str, model: Option<&str>) -> String {
     let model_line = model
         .map(|m| format!("    model: {m}\n"))
         .unwrap_or_default();
     format!(
-        "agents:\n  agent:\n    backend: harness\n    adapter: {adapter}\n{model_line}    harness:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: {grant}\n      timeout_seconds: 30\n",
-        exe = yaml_path(&fake_harness_path()),
+        "agents:\n  agent:\n    backend: runner\n    adapter: {adapter}\n{model_line}    runner:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: {grant}\n      timeout_seconds: 30\n",
+        exe = yaml_path(&fake_runner_path()),
         script = yaml_path(script),
     )
 }
@@ -327,8 +326,8 @@ fn recorded_env_keys(record: &Value) -> Vec<String> {
 }
 
 #[test]
-fn ask_harness_success_claude() {
-    let Some(mut o) = Oracle::start("ask_harness_success_claude", Slice::R2) else {
+fn ask_runner_success_claude() {
+    let Some(mut o) = Oracle::start("ask_runner_success_claude", Slice::R2) else {
         return;
     };
     let record = o.scratch("record.json");
@@ -340,14 +339,14 @@ fn ask_harness_success_claude() {
         }),
     );
     o.write(
-        "relay.yaml",
-        &harness_config("claude_code", &script, "read_only", None),
+        "ratchet.yaml",
+        &runner_config("claude_code", &script, "read_only", None),
     );
     o.set_env("ANTHROPIC_API_KEY", "sk-ant-oracle-key");
     o.set_env("CLAUDE_CODE_OAUTH_TOKEN", "oauth-oracle-token");
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
-    let step = o.relay(&["ask", "agent", "hello claude", "--role", "reviewer"]);
+    let step = o.ratchet(&["ask", "agent", "hello claude", "--role", "reviewer"]);
     assert_eq!(step.exit_code, 0, "{step:?}");
     assert!(
         step.stdout.contains("claude says: hello claude"),
@@ -373,13 +372,13 @@ fn ask_harness_success_claude() {
             "{forbidden} leaked: {env_keys:?}"
         );
     }
-    o.attach("harness_record", recorded);
+    o.attach("runner_record", recorded);
 
     let runs = o.ledger().rows("runs");
     assert_eq!(runs[0]["role"], "reviewer");
     assert_eq!(
         runs[0]["model"], "gpt-4o-mini",
-        "the default model applies to harness agents too"
+        "the default model applies to runner agents too"
     );
     assert_eq!(
         runs[0]["external_session_ref"],
@@ -390,8 +389,8 @@ fn ask_harness_success_claude() {
 }
 
 #[test]
-fn ask_harness_claude_error_envelope() {
-    let Some(mut o) = Oracle::start("ask_harness_claude_error_envelope", Slice::R2) else {
+fn ask_runner_claude_error_envelope() {
+    let Some(mut o) = Oracle::start("ask_runner_claude_error_envelope", Slice::R2) else {
         return;
     };
     let script = write_script(
@@ -399,21 +398,21 @@ fn ask_harness_claude_error_envelope() {
         json!({ "stdout": [r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"quota exhausted for token sk-abcdefghijklmnop"}"#] }),
     );
     o.write(
-        "relay.yaml",
-        &harness_config("claude_code", &script, "read_only", Some("sonnet")),
+        "ratchet.yaml",
+        &runner_config("claude_code", &script, "read_only", Some("sonnet")),
     );
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
-    let step = o.relay(&["ask", "agent", "hello"]);
+    let step = o.ratchet(&["ask", "agent", "hello"]);
     assert_eq!(step.exit_code, 1, "{step:?}");
-    assert!(step.stdout.contains("harness reported failure"), "{step:?}");
+    assert!(step.stdout.contains("runner reported failure"), "{step:?}");
     assert!(!step.stdout.contains("sk-abcdefghijklmnop"), "{step:?}");
     o.finish();
 }
 
 #[test]
-fn ask_harness_success_antigravity() {
-    let Some(mut o) = Oracle::start("ask_harness_success_antigravity", Slice::R2) else {
+fn ask_runner_success_antigravity() {
+    let Some(mut o) = Oracle::start("ask_runner_success_antigravity", Slice::R2) else {
         return;
     };
     let record = o.scratch("record.json");
@@ -425,13 +424,13 @@ fn ask_harness_success_antigravity() {
         }),
     );
     o.write(
-        "relay.yaml",
-        &harness_config("antigravity_cli", &script, "read_only", Some("gemini")),
+        "ratchet.yaml",
+        &runner_config("antigravity_cli", &script, "read_only", Some("gemini")),
     );
     o.set_env("GOOGLE_GEMINI_BASE_URL", "https://example.invalid");
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
-    let step = o.relay(&["ask", "agent", "plan it"]);
+    let step = o.ratchet(&["ask", "agent", "plan it"]);
     assert_eq!(step.exit_code, 0, "{step:?}");
     assert!(step.stdout.contains("agy: plan it"), "{step:?}");
     let recorded = read_json(&record);
@@ -446,25 +445,24 @@ fn ask_harness_success_antigravity() {
             .iter()
             .any(|k| k == "GOOGLE_GEMINI_BASE_URL")
     );
-    o.attach("harness_record", recorded);
+    o.attach("runner_record", recorded);
     o.finish();
 }
 
 #[test]
-fn ask_harness_antigravity_write_grant_refused() {
-    let Some(mut o) = Oracle::start("ask_harness_antigravity_write_grant_refused", Slice::R2)
-    else {
+fn ask_runner_antigravity_write_grant_refused() {
+    let Some(mut o) = Oracle::start("ask_runner_antigravity_write_grant_refused", Slice::R2) else {
         return;
     };
     let record = o.scratch("record.json");
     let script = write_script(&o, json!({ "record": record, "stdout": [] }));
     o.write(
-        "relay.yaml",
-        &harness_config("antigravity_cli", &script, "workspace_write", None),
+        "ratchet.yaml",
+        &runner_config("antigravity_cli", &script, "workspace_write", None),
     );
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
-    let step = o.relay(&["ask", "agent", "edit it"]);
+    let step = o.ratchet(&["ask", "agent", "edit it"]);
     assert_eq!(step.exit_code, 1, "{step:?}");
     assert!(step.stdout.contains("WORKSPACE_WRITE"), "{step:?}");
     assert!(
@@ -476,8 +474,8 @@ fn ask_harness_antigravity_write_grant_refused() {
 }
 
 #[test]
-fn ask_harness_codex_turn_failed() {
-    let Some(mut o) = Oracle::start("ask_harness_codex_turn_failed", Slice::R2) else {
+fn ask_runner_codex_turn_failed() {
+    let Some(mut o) = Oracle::start("ask_runner_codex_turn_failed", Slice::R2) else {
         return;
     };
     let record = o.scratch("record.json");
@@ -492,12 +490,12 @@ fn ask_harness_codex_turn_failed() {
         }),
     );
     o.write(
-        "relay.yaml",
-        &harness_config("codex", &script, "workspace_write", None),
+        "ratchet.yaml",
+        &runner_config("codex", &script, "workspace_write", None),
     );
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
-    let step = o.relay(&["ask", "agent", "go"]);
+    let step = o.ratchet(&["ask", "agent", "go"]);
     assert_eq!(step.exit_code, 1, "{step:?}");
     assert!(step.stdout.contains("model overloaded"), "{step:?}");
     let argv = recorded_argv(&read_json(&record));
@@ -514,16 +512,16 @@ fn ask_harness_codex_turn_failed() {
 }
 
 #[test]
-fn ask_harness_executable_missing() {
-    let Some(mut o) = Oracle::start("ask_harness_executable_missing", Slice::R2) else {
+fn ask_runner_executable_missing() {
+    let Some(mut o) = Oracle::start("ask_runner_executable_missing", Slice::R2) else {
         return;
     };
     o.write(
-        "relay.yaml",
-        "agents:\n  agent:\n    backend: harness\n    adapter: codex_cli\n    harness:\n      executable_path: ./no-such-codex\n",
+        "ratchet.yaml",
+        "agents:\n  agent:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: ./no-such-codex\n",
     );
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    let step = o.relay(&["ask", "agent", "go"]);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    let step = o.ratchet(&["ask", "agent", "go"]);
     assert_eq!(step.exit_code, 1, "{step:?}");
     assert!(step.stdout.contains("no-such-codex"), "{step:?}");
     assert_eq!(o.ledger().rows("runs")[0]["status"], "failed");
@@ -536,7 +534,7 @@ fn ask_config_refusals() {
         return;
     };
     // Not initialized yet.
-    let uninitialized = o.relay(&["ask", "gpt", "hi"]);
+    let uninitialized = o.ratchet(&["ask", "gpt", "hi"]);
     assert_eq!(uninitialized.exit_code, 1, "{uninitialized:?}");
     assert!(
         uninitialized.stdout.contains("not initialized"),
@@ -544,13 +542,13 @@ fn ask_config_refusals() {
     );
 
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         "agents:\n  mismatch:\n    backend: api\n    adapter: codex_cli\n  unknown:\n    backend: api\n    adapter: nope\n",
     );
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    let mismatch = o.relay(&["ask", "mismatch", "hi"]);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    let mismatch = o.ratchet(&["ask", "mismatch", "hi"]);
     assert_eq!(mismatch.exit_code, 1, "{mismatch:?}");
-    let unknown = o.relay(&["ask", "unknown", "hi"]);
+    let unknown = o.ratchet(&["ask", "unknown", "hi"]);
     assert_eq!(unknown.exit_code, 1, "{unknown:?}");
     assert_eq!(
         o.ledger().count("runs"),
@@ -572,9 +570,9 @@ fn ask_api_provider_failures() {
         FakeResponse::error(200, r#"{"choices":[]}"#),
     ]);
     o.placeholder(&server.port().to_string(), "<port>");
-    o.write("relay.yaml", &api_config(&server.base_url()));
+    o.write("ratchet.yaml", &api_config(&server.base_url()));
     o.set_env("OPENAI_API_KEY", TEST_KEY);
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
     for expected in [
         "(401)",
@@ -582,7 +580,7 @@ fn ask_api_provider_failures() {
         "malformed provider response",
         "no completion content",
     ] {
-        let step = o.relay(&["ask", "gpt", "hi"]);
+        let step = o.ratchet(&["ask", "gpt", "hi"]);
         assert_eq!(step.exit_code, 1, "{step:?}");
         assert!(
             step.stdout.contains(expected),

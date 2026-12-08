@@ -1,11 +1,11 @@
-//! The authenticated loopback server (SPEC §27 P9): `relay serve` exposes
+//! The authenticated loopback server (SPEC §27 P9): `ratchet serve` exposes
 //! one initialized workspace as `/v1/*` REST plus a replayable event
 //! WebSocket. Every request needs `Authorization: Bearer <token>`; the bind
 //! address must be a loopback address.
 
-use relay_e2e::fake_openai::{FakeOpenAi, FakeResponse};
-use relay_e2e::scripts::{codex_edit, codex_step, plan_step, review_pass};
-use relay_e2e::{Oracle, Server, Slice, fake_harness_path, yaml_path};
+use ratchet_e2e::fake_openai::{FakeOpenAi, FakeResponse};
+use ratchet_e2e::scripts::{codex_edit, codex_step, plan_step, review_pass};
+use ratchet_e2e::{Oracle, Server, Slice, fake_runner_path, yaml_path};
 use serde_json::{Value, json};
 
 const TOKEN: &str = "oracle-server-token";
@@ -28,7 +28,7 @@ fn event_count(o: &Oracle) -> usize {
     o.ledger().count("event_log")
 }
 
-/// `relay serve` refuses a missing token, a non-loopback or non-address
+/// `ratchet serve` refuses a missing token, a non-loopback or non-address
 /// host, an uninitialized workspace and an invalid configuration before it
 /// binds anything.
 #[test]
@@ -37,12 +37,12 @@ fn serve_refusals() {
         return;
     };
     let refused = |o: &mut Oracle, args: &[&str], expected: &str| {
-        let step = o.relay(args);
+        let step = o.ratchet(args);
         assert_eq!(step.exit_code, 1, "{step:?}");
         assert!(step.stdout.contains(expected), "{expected}: {step:?}");
     };
-    refused(&mut o, &["serve"], "ERROR RELAY_SERVER_TOKEN must be set");
-    o.set_env("RELAY_SERVER_TOKEN", TOKEN);
+    refused(&mut o, &["serve"], "ERROR RATCHET_SERVER_TOKEN must be set");
+    o.set_env("RATCHET_SERVER_TOKEN", TOKEN);
     refused(&mut o, &["serve"], "ERROR workspace is not initialized");
     refused(
         &mut o,
@@ -54,19 +54,19 @@ fn serve_refusals() {
         &["serve", "--host", "localhost"],
         "ERROR 'localhost' does not appear to be an IPv4 or IPv6 address",
     );
-    o.set_env("RELAY_SERVER_TOKEN", "");
-    refused(&mut o, &["serve"], "ERROR RELAY_SERVER_TOKEN must be set");
-    o.set_env("RELAY_SERVER_TOKEN", TOKEN);
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    o.write("relay.yaml", "agents: 5\n");
+    o.set_env("RATCHET_SERVER_TOKEN", "");
+    refused(&mut o, &["serve"], "ERROR RATCHET_SERVER_TOKEN must be set");
+    o.set_env("RATCHET_SERVER_TOKEN", TOKEN);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    o.write("ratchet.yaml", "agents: 5\n");
     refused(&mut o, &["serve"], "ERROR ");
     o.finish();
 }
 
 fn build_config(script: &std::path::Path) -> String {
-    let exe = yaml_path(&fake_harness_path());
+    let exe = yaml_path(&fake_runner_path());
     format!(
-        "agents:\n  codex:\n    backend: harness\n    adapter: codex_cli\n    harness:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: workspace_write\n      timeout_seconds: 30\n  api:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: http://127.0.0.1:9/v1\nroles:\n  planner: api\n  implementer: codex\nverification:\n  program: {exe}\n  args: ['--fake-check', 'hello.txt', 'hello']\n  timeout_seconds: 30\n",
+        "agents:\n  codex:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: workspace_write\n      timeout_seconds: 30\n  api:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: http://127.0.0.1:9/v1\nroles:\n  planner: api\n  implementer: codex\nverification:\n  program: {exe}\n  args: ['--fake-check', 'hello.txt', 'hello']\n  timeout_seconds: 30\n",
         script = yaml_path(script),
     )
 }
@@ -86,20 +86,20 @@ fn serve_rest_endpoints() {
         review_pass(),
     ];
     std::fs::write(&script, json!({ "steps": steps }).to_string()).expect("write script");
-    o.write(".gitignore", ".relay/\n");
+    o.write(".gitignore", ".ratchet/\n");
     o.write("README.md", "# demo\n");
-    o.write("relay.yaml", &build_config(&script));
+    o.write("ratchet.yaml", &build_config(&script));
     o.git_commit_all("initial");
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    let build = o.relay(&["build", "Create hello.txt", "--agent", "codex"]);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    let build = o.ratchet(&["build", "Create hello.txt", "--agent", "codex"]);
     assert_eq!(build.exit_code, 0, "{build:?}");
     let gated = o.ledger().rows("tasks")[0]["id"]
         .as_str()
         .expect("task id")
         .to_owned();
-    assert_eq!(o.relay(&["room", "create", "Design"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["room", "create", "Design"]).exit_code, 0);
 
-    o.set_env("RELAY_SERVER_TOKEN", TOKEN);
+    o.set_env("RATCHET_SERVER_TOKEN", TOKEN);
     let server = o.serve(&[]);
 
     // Authentication comes first, for every path.
@@ -178,7 +178,7 @@ fn serve_rest_endpoints() {
     assert_eq!(room["room"]["name"], "Design");
     let (status, graph) = get(&mut o, &server, "/v1/rooms/design/graph");
     assert_eq!(status, 200, "{graph}");
-    assert_eq!(graph["version"], "relay.room.graph.v1");
+    assert_eq!(graph["version"], "ratchet.room.graph.v1");
     for path in ["/v1/rooms/Nowhere", "/v1/rooms/Nowhere/graph"] {
         let (status, missing) = get(&mut o, &server, path);
         assert_eq!(status, 404, "{path}: {missing}");
@@ -265,7 +265,7 @@ fn serve_rest_endpoints() {
     // The configuration loads once at startup; only the operations that
     // need it read it again.
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         "agents: 5
 ",
     );
@@ -342,21 +342,21 @@ fn serve_discussion_and_event_stream() {
     o.set_env("OPENAI_API_KEY", "sk-oracle-test-key");
     let base_url = fake.base_url();
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         &format!(
-            "agents:\n  hx:\n    backend: harness\n    adapter: codex_cli\n    model: oracle-model\n    harness:\n      executable_path: {exe}\n      timeout_seconds: 30\n{crit}{mod_}roles:\n  architect: hx\n  critic: crit\n  moderator: mod\n",
-            exe = yaml_path(&fake_harness_path()),
+            "agents:\n  hx:\n    backend: runner\n    adapter: codex_cli\n    model: oracle-model\n    runner:\n      executable_path: {exe}\n      timeout_seconds: 30\n{crit}{mod_}roles:\n  architect: hx\n  critic: crit\n  moderator: mod\n",
+            exe = yaml_path(&fake_runner_path()),
             crit = api_agent("crit", &base_url),
             mod_ = api_agent("mod", &base_url),
         ),
     );
     o.write("protocols/quick.yaml", QUICK);
     o.write(
-        ".fake-harness.json",
+        ".fake-runner.json",
         &json!({"steps": [codex_step("Architect: a read-through cache fits.")]}).to_string(),
     );
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    o.set_env("RELAY_SERVER_TOKEN", TOKEN);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    o.set_env("RATCHET_SERVER_TOKEN", TOKEN);
     let server = o.serve(&["--host", "127.0.0.1"]);
 
     for (body, code) in [
@@ -397,10 +397,10 @@ fn serve_discussion_and_event_stream() {
     o.finish();
 }
 
-fn harness(name: &str, script: &std::path::Path, grant: &str) -> String {
+fn runner(name: &str, script: &std::path::Path, grant: &str) -> String {
     format!(
-        "  {name}:\n    backend: harness\n    adapter: codex_cli\n    harness:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: {grant}\n      timeout_seconds: 30\n",
-        exe = yaml_path(&fake_harness_path()),
+        "  {name}:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: {grant}\n      timeout_seconds: 30\n",
+        exe = yaml_path(&fake_runner_path()),
         script = yaml_path(script),
     )
 }
@@ -419,19 +419,19 @@ fn serve_room_records() {
         let _ = std::fs::remove_file(format!("{}.count", script.display()));
     };
     write_steps(vec![codex_step(plan)]);
-    o.write(".gitignore", ".relay/\n");
+    o.write(".gitignore", ".ratchet/\n");
     o.write("README.md", "# demo\n");
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         &format!(
             "agents:\n{}{}roles:\n  planner: pl\n  implementer: codex\n",
-            harness("pl", &script, "read_only"),
-            harness("codex", &script, "workspace_write"),
+            runner("pl", &script, "read_only"),
+            runner("codex", &script, "workspace_write"),
         ),
     );
     o.git_commit_all("initial");
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    assert_eq!(o.relay(&["room", "create", "Build Room"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["room", "create", "Build Room"]).exit_code, 0);
     let ask = [
         "room",
         "ask",
@@ -440,7 +440,7 @@ fn serve_room_records() {
         "--by",
         "utku",
     ];
-    assert_eq!(o.relay(&ask).exit_code, 0);
+    assert_eq!(o.ratchet(&ask).exit_code, 0);
     let reply = o
         .ledger()
         .rows("messages")
@@ -457,7 +457,7 @@ fn serve_room_records() {
         "--from-message",
         &reply,
     ];
-    assert_eq!(o.relay(&freeze).exit_code, 0);
+    assert_eq!(o.ratchet(&freeze).exit_code, 0);
     let decide = |o: &mut Oracle, payload: Value| {
         std::fs::write(
             o.scratch("script.json"),
@@ -465,7 +465,7 @@ fn serve_room_records() {
         )
         .expect("write script");
         let _ = std::fs::remove_file(format!("{}.count", o.scratch("script.json").display()));
-        let step = o.relay(&["room", "decide", "@planner", "Decide?", "--by", "utku"]);
+        let step = o.ratchet(&["room", "decide", "@planner", "Decide?", "--by", "utku"]);
         assert_eq!(step.exit_code, 0, "{step:?}");
         o.ledger()
             .rows("decisions")
@@ -475,14 +475,14 @@ fn serve_room_records() {
     };
     let first = decide(
         &mut o,
-        json!({"schema_version": "relay.room_decision.v1", "outcome": "accept", "statement": "Keep it short.", "rationale": "Brevity."}),
+        json!({"schema_version": "ratchet.room_decision.v1", "outcome": "accept", "statement": "Keep it short.", "rationale": "Brevity."}),
     );
     decide(
         &mut o,
-        json!({"schema_version": "relay.room_decision.v1", "outcome": "accept", "statement": "Short but polite.", "supersedes_decision_id": first}),
+        json!({"schema_version": "ratchet.room_decision.v1", "outcome": "accept", "statement": "Short but polite.", "supersedes_decision_id": first}),
     );
 
-    o.set_env("RELAY_SERVER_TOKEN", TOKEN);
+    o.set_env("RATCHET_SERVER_TOKEN", TOKEN);
     let server = o.serve(&[]);
     let (status, room) = get(&mut o, &server, "/v1/rooms/Build%20Room");
     assert_eq!(status, 200, "{room}");

@@ -3,15 +3,15 @@
 
 use std::path::PathBuf;
 
-use relay_e2e::scripts::codex_step;
-use relay_e2e::{Oracle, Slice, fake_harness_path, yaml_path};
+use ratchet_e2e::scripts::codex_step;
+use ratchet_e2e::{Oracle, Slice, fake_runner_path, yaml_path};
 use serde_json::json;
 
 fn config(script: &std::path::Path) -> String {
-    let exe = yaml_path(&fake_harness_path());
+    let exe = yaml_path(&fake_runner_path());
     let agent = |name: &str| {
         format!(
-            "  {name}:\n    backend: harness\n    adapter: codex_cli\n    harness:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      timeout_seconds: 30\n",
+            "  {name}:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      timeout_seconds: 30\n",
             script = yaml_path(script),
         )
     };
@@ -26,8 +26,8 @@ fn prepared(o: &mut Oracle) -> PathBuf {
     let script = o.scratch("script.json");
     let steps = json!({"steps": [codex_step("Hello there."), codex_step("Second answer.")]});
     std::fs::write(&script, steps.to_string()).expect("write script");
-    o.write("relay.yaml", &config(&script));
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    o.write("ratchet.yaml", &config(&script));
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
     script
 }
 
@@ -36,28 +36,28 @@ fn task_create_and_refusals() {
     let Some(mut o) = Oracle::start("task_create_and_refusals", Slice::R4) else {
         return;
     };
-    let early = o.relay(&["task-create", "Too early"]);
+    let early = o.ratchet(&["task-create", "Too early"]);
     assert_eq!(early.exit_code, 1, "{early:?}");
     assert!(early.stdout.contains("not initialized"), "{early:?}");
 
     prepared(&mut o);
-    let created = o.relay_exact(&["task-create", "  Draft the greeting  "]);
+    let created = o.ratchet_exact(&["task-create", "  Draft the greeting  "]);
     assert_eq!(created.exit_code, 0, "{created:?}");
     let task: serde_json::Value = serde_json::from_str(created.stdout.trim()).expect("task json");
     assert_eq!(task["title"], "Draft the greeting");
     assert_eq!(task["state"], "created");
     assert!(task["workspace_id"].is_string());
 
-    let blank = o.relay(&["task-create", "   "]);
+    let blank = o.ratchet(&["task-create", "   "]);
     assert_eq!(blank.exit_code, 1, "{blank:?}");
-    let long = o.relay(&["task-create", &"x".repeat(201)]);
+    let long = o.ratchet(&["task-create", &"x".repeat(201)]);
     assert_eq!(long.exit_code, 1, "{long:?}");
 
     let id = task["id"].as_str().expect("id").to_owned();
-    assert_eq!(o.relay(&["status"]).exit_code, 0);
-    assert_eq!(o.relay(&["inspect", &id[..8]]).exit_code, 0);
-    assert_eq!(o.relay_exact(&["inspect", &id, "--json"]).exit_code, 0);
-    let missing = o.relay(&["inspect", "ffffffff"]);
+    assert_eq!(o.ratchet(&["status"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["inspect", &id[..8]]).exit_code, 0);
+    assert_eq!(o.ratchet_exact(&["inspect", &id, "--json"]).exit_code, 0);
+    let missing = o.ratchet(&["inspect", "ffffffff"]);
     assert_eq!(missing.exit_code, 1, "{missing:?}");
     o.finish();
 }
@@ -68,12 +68,12 @@ fn message_send_matrix() {
         return;
     };
     prepared(&mut o);
-    let created = o.relay_exact(&["task-create", "Coordinate"]);
+    let created = o.ratchet_exact(&["task-create", "Coordinate"]);
     let task: serde_json::Value = serde_json::from_str(created.stdout.trim()).expect("task json");
     let id = task["id"].as_str().expect("id").to_owned();
     let prefix = &id[..8];
 
-    let to_role = o.relay_exact(&[
+    let to_role = o.ratchet_exact(&[
         "message-send",
         "@planner",
         "Please plan the greeting.",
@@ -87,7 +87,7 @@ fn message_send_matrix() {
         to_role.stdout.contains("\"recipient\": \"pl\""),
         "{to_role:?}"
     );
-    let direct = o.relay_exact(&[
+    let direct = o.ratchet_exact(&[
         "message-send",
         "codex",
         "Is hello enough?",
@@ -99,7 +99,7 @@ fn message_send_matrix() {
         "clarification_request",
     ]);
     assert_eq!(direct.exit_code, 0, "{direct:?}");
-    let human = o.relay_exact(&[
+    let human = o.ratchet_exact(&[
         "message-send",
         "human:bob",
         "FYI",
@@ -184,7 +184,7 @@ fn message_send_matrix() {
         &["message-send", "co dex", "x", "--by", "utku", "--task", &id],
     ];
     for args in refusals {
-        let step = o.relay(args);
+        let step = o.ratchet(args);
         assert_eq!(step.exit_code, 1, "{args:?}: {step:?}");
         assert!(step.stdout.starts_with("ERROR"), "{args:?}: {step:?}");
     }
@@ -198,27 +198,27 @@ fn history_lists_and_details_runs() {
     let Some(mut o) = Oracle::start("history_lists_and_details_runs", Slice::R4) else {
         return;
     };
-    let early = o.relay(&["history"]);
+    let early = o.ratchet(&["history"]);
     assert_eq!(early.exit_code, 1, "{early:?}");
 
     prepared(&mut o);
-    let empty = o.relay_exact(&["history", "--json"]);
+    let empty = o.ratchet_exact(&["history", "--json"]);
     assert_eq!(empty.exit_code, 0, "{empty:?}");
-    assert_eq!(o.relay(&["ask", "codex", "Say hello"]).exit_code, 0);
-    assert_eq!(o.relay(&["ask", "codex", "Say it again"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["ask", "codex", "Say hello"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["ask", "codex", "Say it again"]).exit_code, 0);
 
-    assert_eq!(o.relay(&["history"]).exit_code, 0);
-    assert_eq!(o.relay(&["history", "--limit", "1"]).exit_code, 0);
-    let listed = o.relay_exact(&["history", "--json"]);
+    assert_eq!(o.ratchet(&["history"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["history", "--limit", "1"]).exit_code, 0);
+    let listed = o.ratchet_exact(&["history", "--json"]);
     assert_eq!(listed.exit_code, 0, "{listed:?}");
     let runs: serde_json::Value = serde_json::from_str(&listed.stdout).expect("runs json");
     assert_eq!(runs.as_array().map(Vec::len), Some(2));
 
     let run_id = runs[1]["id"].as_str().expect("id").to_owned();
-    let detail = o.relay(&["history", "--full", &run_id]);
+    let detail = o.ratchet(&["history", "--full", &run_id]);
     assert_eq!(detail.exit_code, 0, "{detail:?}");
     assert!(detail.stdout.contains("Hello there."), "{detail:?}");
-    let missing = o.relay(&["history", "--full", "nope"]);
+    let missing = o.ratchet(&["history", "--full", "nope"]);
     assert_eq!(missing.exit_code, 1, "{missing:?}");
     o.finish();
 }
@@ -232,14 +232,14 @@ fn message_send_to_rooms() {
         return;
     };
     prepared(&mut o);
-    assert_eq!(o.relay(&["room", "create", "Design"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["room", "create", "Design"]).exit_code, 0);
     // A rebound seat routes the role, not the config binding.
     assert_eq!(
-        o.relay(&["room", "bind", "Design", "planner", "codex"])
+        o.ratchet(&["room", "bind", "Design", "planner", "codex"])
             .exit_code,
         0
     );
-    let to_seat = o.relay_exact(&[
+    let to_seat = o.ratchet_exact(&[
         "message-send",
         "@planner",
         "Please plan in the Room.",
@@ -253,7 +253,7 @@ fn message_send_to_rooms() {
         to_seat.stdout.contains("\"recipient\": \"codex\""),
         "{to_seat:?}"
     );
-    let direct = o.relay_exact(&[
+    let direct = o.ratchet_exact(&[
         "message-send",
         "pl",
         "FYI",
@@ -266,7 +266,7 @@ fn message_send_to_rooms() {
     ]);
     assert_eq!(direct.exit_code, 0, "{direct:?}");
 
-    let created = o.relay_exact(&["task-create", "Standalone"]);
+    let created = o.ratchet_exact(&["task-create", "Standalone"]);
     let task: serde_json::Value = serde_json::from_str(created.stdout.trim()).expect("task json");
     let id = task["id"].as_str().expect("id").to_owned();
     for (args, expected) in [
@@ -309,13 +309,13 @@ fn message_send_to_rooms() {
             "",
         ),
     ] {
-        let refused = o.relay(&args);
+        let refused = o.ratchet(&args);
         assert_eq!(refused.exit_code, 1, "{refused:?}");
         assert!(refused.stdout.contains(expected), "{expected}: {refused:?}");
     }
 
-    assert_eq!(o.relay(&["room", "close", "Design"]).exit_code, 0);
-    let closed = o.relay(&[
+    assert_eq!(o.ratchet(&["room", "close", "Design"]).exit_code, 0);
+    let closed = o.ratchet(&[
         "message-send",
         "pl",
         "Anyone?",
@@ -326,6 +326,6 @@ fn message_send_to_rooms() {
     ]);
     assert_eq!(closed.exit_code, 1, "{closed:?}");
     assert!(closed.stdout.contains("is closed"), "{closed:?}");
-    assert_eq!(o.relay(&["room", "resume", "Design"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["room", "resume", "Design"]).exit_code, 0);
     o.finish();
 }

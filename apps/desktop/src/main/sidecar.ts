@@ -1,7 +1,7 @@
-// SidecarManager (plan §5, §6): one `relay serve --sidecar` per open
+// SidecarManager (plan §5, §6): one `ratchet serve --sidecar` per open
 // workspace. The token travels as the first line of stdin and never via
 // argv or env; the sidecar answers with one JSON ready line; closing its
-// stdin (or this process dying) makes it kill its harness trees and exit.
+// stdin (or this process dying) makes it kill its runner trees and exit.
 
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -115,8 +115,8 @@ export class SidecarManager extends EventEmitter<{ state: [SidecarState]; ready:
         windowsHide: true,
         env: {
           ...process.env,
-          RELAY_DESKTOP_MCP_SETTINGS: this.options.mcpSettings,
-          RELAY_DESKTOP_MCP_WORKSPACE: this.options.key,
+          RATCHET_DESKTOP_MCP_SETTINGS: this.options.mcpSettings,
+          RATCHET_DESKTOP_MCP_WORKSPACE: this.options.key,
         },
       },
     )

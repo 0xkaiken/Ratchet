@@ -1,4 +1,4 @@
-// IpcHandlers (plan §6): validate → RelayClient. Every handler checks that
+// IpcHandlers (plan §6): validate → RatchetClient. Every handler checks that
 // the call comes from the app's own frame and validates its input with the
 // shared zod schema before anything reaches a sidecar. Calls resolve to an
 // `ApiResult`; nothing is thrown across the bridge.
@@ -11,10 +11,10 @@ import {
   type AppInput,
   type HttpRequest,
   appSchemas,
-  relayRequests,
-  relaySchemas,
+  ratchetRequests,
+  ratchetSchemas,
 } from '../shared/ipc'
-import { APP_METHODS, type AppMethod, RELAY_METHODS, appChannel, relayChannel } from '../shared/methods'
+import { APP_METHODS, type AppMethod, RATCHET_METHODS, appChannel, ratchetChannel } from '../shared/methods'
 import { request } from './client'
 import { ConfigRefusal, addAgent, readSetup, removeAgent, setAgentModel, setRole } from './config'
 import { isAppUrl } from './security'
@@ -27,15 +27,15 @@ const success = (data: unknown): ApiResult => ({ ok: true, status: 200, data })
 export function registerIpc(workspaces: Workspaces, settings: SettingsStore, devUrl: string | undefined): void {
   const trusted = (event: IpcMainInvokeEvent): boolean => isAppUrl(event.senderFrame?.url ?? '', devUrl)
 
-  for (const method of RELAY_METHODS) {
-    ipcMain.handle(relayChannel(method), async (event, raw: unknown) => {
+  for (const method of RATCHET_METHODS) {
+    ipcMain.handle(ratchetChannel(method), async (event, raw: unknown) => {
       if (!trusted(event)) return failure('forbidden', 'untrusted sender')
-      const parsed = relaySchemas[method].safeParse(raw)
+      const parsed = ratchetSchemas[method].safeParse(raw)
       if (!parsed.success) return failure('invalid_input', z.prettifyError(parsed.error))
       const input = parsed.data as { workspace: string }
       const connection = workspaces.connection(input.workspace)
       if (!connection) return failure('sidecar_unavailable', 'the workspace sidecar is not ready')
-      const build = relayRequests[method] as (input: unknown) => HttpRequest
+      const build = ratchetRequests[method] as (input: unknown) => HttpRequest
       return request(connection, build(input))
     })
   }
@@ -46,7 +46,7 @@ export function registerIpc(workspaces: Workspaces, settings: SettingsStore, dev
   }
 
   /**
-   * Apply one edit to a workspace's relay.yaml, then ask its engine to read
+   * Apply one edit to a workspace's ratchet.yaml, then ask its engine to read
    * the file. A configuration the engine refuses is rolled back, so the
    * file on disk is always one the engine accepts.
    */
@@ -72,14 +72,14 @@ export function registerIpc(workspaces: Workspaces, settings: SettingsStore, dev
   const handlers: { [M in AppMethod]: (input: z.output<(typeof appSchemas)[M]>) => Promise<ApiResult> } = {
     listWorkspaces: async () => success(workspaces.list()),
     openWorkspace: async (input: AppInput<'openWorkspace'>) => {
-      const path = input.path ?? (await pickFolder('Open a Relay workspace'))
+      const path = input.path ?? (await pickFolder('Open a Ratchet workspace'))
       if (!path) return failure('cancelled', 'no folder chosen')
       const opened = await workspaces.open(path)
       settings.remember(opened.path)
       return success(opened)
     },
     initWorkspace: async (input: AppInput<'initWorkspace'>) => {
-      const path = input.path ?? (await pickFolder('Initialize a Relay workspace'))
+      const path = input.path ?? (await pickFolder('Initialize a Ratchet workspace'))
       if (!path) return failure('cancelled', 'no folder chosen')
       const opened = await workspaces.init(path)
       settings.remember(opened.path)

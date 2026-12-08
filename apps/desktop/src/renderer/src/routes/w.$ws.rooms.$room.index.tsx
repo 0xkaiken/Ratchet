@@ -27,7 +27,7 @@ import { Field, Input, Select } from '@/components/ui/field'
 import { Segmented } from '@/components/ui/segmented'
 import { feedKindLabel, humanize } from '@/lib/labels'
 import { useAgents, useOperation, useRoom, useSettings } from '@/lib/queries'
-import { relay, unwrap } from '@/lib/relay'
+import { ratchet, unwrap } from '@/lib/ratchet'
 import type { FeedEntry, Room } from '@/lib/types'
 import { cn, shortId } from '@/lib/utils'
 
@@ -273,7 +273,7 @@ function Seats({ ws, room }: { ws: string; room: Room }) {
     setModel(seat?.model ?? '')
   }
   const bind = useMutation({
-    mutationFn: () => unwrap(relay().bindSeat({ workspace: ws, id: room.id, role: role as never, agent, model: model.trim() })),
+    mutationFn: () => unwrap(ratchet().bindSeat({ workspace: ws, id: room.id, role: role as never, agent, model: model.trim() })),
     onSuccess: async () => {
       await queries.invalidateQueries({ queryKey: [ws] })
     },
@@ -547,7 +547,7 @@ function FreezeDialog({
   const freeze = useMutation({
     mutationFn: () =>
       unwrap<{ task: { id: string } }>(
-        relay().freezeRoom({
+        ratchet().freezeRoom({
           workspace: ws,
           id: room.id,
           by,
@@ -609,7 +609,7 @@ function CloseDialog({ ws, room, open, onClose }: { ws: string; room: Room; open
   const queries = useQueryClient()
   const [typed, setTyped] = useState('')
   const close = useMutation({
-    mutationFn: () => unwrap(relay().closeRoom({ workspace: ws, id: room.id })),
+    mutationFn: () => unwrap(ratchet().closeRoom({ workspace: ws, id: room.id })),
     onSuccess: () => {
       void queries.invalidateQueries({ queryKey: [ws] })
       onClose()

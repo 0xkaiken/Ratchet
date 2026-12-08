@@ -51,16 +51,16 @@ jobs:
       - name: Architecture
         run: cargo xtask arch
 
-      # The oracle integration tests need a RELAY_BIN; they run in the
-      # oracle jobs below. The suite's own unit tests run here.
+      # The oracle integration tests need a RATCHET_BIN; they run in the
+      # oracle job below. The suite's own unit tests run here.
       - name: Test
         shell: bash
         run: |
-          cargo test --workspace --exclude relay-e2e --locked
-          cargo test --package relay-e2e --lib --locked
+          cargo test --workspace --exclude ratchet-e2e --locked
+          cargo test --package ratchet-e2e --lib --locked
 
-  oracle-reference:
-    name: oracle / reference / ${{ matrix.os }}
+  oracle:
+    name: oracle / ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -79,68 +79,10 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
-
-      # Checks out utkuvibing/relay at the commit pinned in reference.toml.
-      - name: Run oracle suite against the reference
-        run: cargo xtask oracle --target reference
-
-      # The store's migration statements are generated from the pinned
-      # reference; fail when they drift (e.g. after a pin bump).
-      - name: Migrations match the reference
-        if: runner.os == 'Linux'
-        run: cargo xtask gen-migrations --check
-
-
-      - name: Upload reference artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: oracle-reference-${{ matrix.os }}
-          path: e2e/out/reference
-          if-no-files-found: error
-          retention-days: 14
-
-  oracle-rust:
-    name: oracle / rust + parity / ${{ matrix.os }}
-    needs: oracle-reference
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Rust toolchain
-        run: rustup toolchain install
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-
-      # Cross-implementation tests run the reference binary as well.
-      - name: Install uv
-        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
-
-      - name: Download reference artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: oracle-reference-${{ matrix.os }}
-          path: e2e/out/reference
-
-      # Tests beyond the Rust build's completed slice are skipped
-      # (relay_e2e::RUST_COMPLETED).
-      - name: Run oracle suite against the Rust build
+      - name: Run oracle suite against the native build
         run: cargo xtask oracle --target rust
 
-      - name: Parity
-        run: cargo xtask parity
-
-      - name: Upload rust artifacts
+      - name: Upload oracle artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -165,7 +107,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
 
-      # apps/desktop/src/shared/api is generated from relay-api.
+      # apps/desktop/src/shared/api is generated from ratchet-api.
       - name: Check generated TypeScript types
         run: cargo xtask ts-types --check
 
@@ -193,11 +135,11 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
 
-      # The sidecar the app and its tests drive, and the fake harness the
+      # The sidecar the app and its tests drive, and the fake runner the
       # screen tests build with.
-      - name: Build relay
+      - name: Build ratchet
         working-directory: .
-        run: cargo build -p relay-cli -p relay-e2e --bins --locked
+        run: cargo build -p ratchet-cli -p ratchet-e2e --bins --locked
 
       - name: Install Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

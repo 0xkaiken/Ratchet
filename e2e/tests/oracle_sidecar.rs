@@ -1,19 +1,19 @@
-//! Desktop sidecar mode (native-only, plan §5): `relay serve --sidecar`
+//! Desktop sidecar mode (native-only, plan §5): `ratchet serve --sidecar`
 //! reads its bearer token from the first line of stdin, binds an
 //! OS-assigned loopback port, announces it in one JSON ready line, and
-//! exits when stdin reaches EOF, taking running harness trees with it.
+//! exits when stdin reaches EOF, taking running runner trees with it.
 
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-use relay_e2e::scripts::codex_step;
-use relay_e2e::{Oracle, Slice, fake_harness_path, wait_until_dead, yaml_path};
+use ratchet_e2e::scripts::codex_step;
+use ratchet_e2e::{Oracle, Slice, fake_runner_path, wait_until_dead, yaml_path};
 use serde_json::json;
 
 const TOKEN: &str = "sidecar-oracle-token";
 
-/// One harness stage: the architect speaks first, so a hanging fake
-/// harness blocks the discussion inside the sidecar.
+/// One runner stage: the architect speaks first, so a hanging fake
+/// runner blocks the discussion inside the sidecar.
 const SOLO: &str = "name: solo
 version: \"1\"
 participants:
@@ -39,10 +39,10 @@ stages:
 completion: {require_synthesis: true}
 ";
 
-fn harness_config() -> String {
+fn runner_config() -> String {
     format!(
-        "agents:\n  hx:\n    backend: harness\n    adapter: codex_cli\n    model: oracle-model\n    harness:\n      executable_path: {exe}\n      timeout_seconds: 120\nroles:\n  architect: hx\n  moderator: hx\n",
-        exe = yaml_path(&fake_harness_path()),
+        "agents:\n  hx:\n    backend: runner\n    adapter: codex_cli\n    model: oracle-model\n    runner:\n      executable_path: {exe}\n      timeout_seconds: 120\nroles:\n  architect: hx\n  moderator: hx\n",
+        exe = yaml_path(&fake_runner_path()),
     )
 }
 
@@ -53,14 +53,14 @@ fn sidecar_ready_line_and_stdin_token() {
     let Some(mut o) = Oracle::native("sidecar_ready_line_and_stdin_token", Slice::R8(1)) else {
         return;
     };
-    let version = o.relay_exact(&["--version"]).stdout;
+    let version = o.ratchet_exact(&["--version"]).stdout;
     let version = version
         .trim()
-        .strip_prefix("relay ")
-        .expect("relay --version");
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    // `relay serve`'s variable does not apply to a sidecar.
-    o.set_env("RELAY_SERVER_TOKEN", "environment-token");
+        .strip_prefix("ratchet ")
+        .expect("ratchet --version");
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    // `ratchet serve`'s variable does not apply to a sidecar.
+    o.set_env("RATCHET_SERVER_TOKEN", "environment-token");
 
     let (mut sidecar, ready) = o.sidecar(TOKEN);
     let port = ready["port"].as_u64().expect("port");
@@ -101,7 +101,7 @@ fn sidecar_refusals() {
     let workspace = o.workspace().to_string_lossy().into_owned();
     let sidecar = ["serve", "--sidecar", "--workspace", workspace.as_str()];
     let refused = |o: &mut Oracle, stdin: &str, expected: &str| {
-        let step = o.relay_stdin(&sidecar, stdin);
+        let step = o.ratchet_stdin(&sidecar, stdin);
         assert_eq!(step.exit_code, 1, "{step:?}");
         assert_eq!(step.stdout.trim_end(), expected, "{step:?}");
     };
@@ -111,7 +111,7 @@ fn sidecar_refusals() {
         &format!("{TOKEN}\n"),
         "ERROR workspace is not initialized",
     );
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
     for stdin in ["", "\n", "\r\n"] {
         refused(
             &mut o,
@@ -121,7 +121,7 @@ fn sidecar_refusals() {
     }
     let missing = o.scratch("missing");
     let missing = missing.to_string_lossy().into_owned();
-    let step = o.relay_stdin(
+    let step = o.ratchet_stdin(
         &["serve", "--sidecar", "--workspace", missing.as_str()],
         &format!("{TOKEN}\n"),
     );
@@ -148,28 +148,28 @@ fn sidecar_refusals() {
             "127.0.0.1",
         ],
     ] {
-        let step = o.relay_stdin(args, &format!("{TOKEN}\n"));
+        let step = o.ratchet_stdin(args, &format!("{TOKEN}\n"));
         assert_eq!(step.exit_code, 2, "{args:?}: {step:?}");
     }
     o.finish();
 }
 
-/// Closing stdin while a harness turn runs kills the harness tree (the
+/// Closing stdin while a runner turn runs kills the runner tree (the
 /// fake's grandchild included) and exits; the interrupted run is left as
 /// after a crash.
 #[test]
-fn sidecar_stdin_eof_kills_harness_tree() {
-    let Some(mut o) = Oracle::native("sidecar_stdin_eof_kills_harness_tree", Slice::R8(1)) else {
+fn sidecar_stdin_eof_kills_runner_tree() {
+    let Some(mut o) = Oracle::native("sidecar_stdin_eof_kills_runner_tree", Slice::R8(1)) else {
         return;
     };
     let pidfile = o.scratch("grandchild.pid");
     let mut hang = codex_step("Architect: still thinking.");
     hang["spawn_grandchild"] = json!(pidfile);
     hang["sleep_ms"] = json!(110_000);
-    o.write("relay.yaml", &harness_config());
+    o.write("ratchet.yaml", &runner_config());
     o.write("protocols/solo.yaml", SOLO);
-    o.write(".fake-harness.json", &json!({"steps": [hang]}).to_string());
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    o.write(".fake-runner.json", &json!({"steps": [hang]}).to_string());
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
     let (mut sidecar, _) = o.sidecar(TOKEN);
     // Sent raw and never read: the request is still in flight at EOF.
@@ -191,7 +191,7 @@ fn sidecar_stdin_eof_kills_harness_tree() {
         {
             break pid;
         }
-        assert!(Instant::now() < deadline, "the harness never started");
+        assert!(Instant::now() < deadline, "the runner never started");
         std::thread::sleep(Duration::from_millis(50));
     };
 
@@ -199,11 +199,11 @@ fn sidecar_stdin_eof_kills_harness_tree() {
     assert_eq!(
         o.close_sidecar(&mut sidecar, Duration::from_secs(30)),
         Some(0),
-        "the sidecar must exit on stdin EOF while a harness runs"
+        "the sidecar must exit on stdin EOF while a runner runs"
     );
     assert!(
         started.elapsed() < Duration::from_secs(30),
-        "EOF must not wait for the harness"
+        "EOF must not wait for the runner"
     );
     assert!(
         wait_until_dead(grandchild, Duration::from_secs(10)),

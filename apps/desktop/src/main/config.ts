@@ -1,5 +1,5 @@
 // Agent setup for a workspace: which coding agents are installed on this
-// computer, and edits to the agents and role bindings in `relay.yaml`.
+// computer, and edits to the agents and role bindings in `ratchet.yaml`.
 // Only non-secret facts are ever written (SPEC App. B.3): a name, an
 // adapter and a grant. Comments and every other key in the file are kept.
 
@@ -9,19 +9,19 @@ import { delimiter, isAbsolute, join } from 'node:path'
 
 import { type Document, isMap, isScalar, parseDocument } from 'yaml'
 
-import type { AgentSetup, HarnessAdapter } from '../shared/ipc'
+import type { AgentSetup, RunnerAdapter } from '../shared/ipc'
 
-/** The coding agents Relay has adapters for, and the command each one runs. */
-export const HARNESSES: { adapter: HarnessAdapter; label: string; command: string; canEdit: boolean }[] = [
+/** The coding agents Ratchet has adapters for, and the command each one runs. */
+export const RUNNERS: { adapter: RunnerAdapter; label: string; command: string; canEdit: boolean }[] = [
   { adapter: 'claude_code', label: 'Claude Code', command: 'claude', canEdit: true },
   { adapter: 'codex_cli', label: 'Codex', command: 'codex', canEdit: true },
   // Its adapter refuses a write grant: the CLI has no per-run permission flag.
   { adapter: 'antigravity_cli', label: 'Antigravity', command: 'agy', canEdit: false },
 ]
 
-const CONFIG = 'relay.yaml'
+const CONFIG = 'ratchet.yaml'
 const HEADER =
-  '# Relay configuration - non-secret provider facts only (SPEC App. B.3).\n' +
+  '# Ratchet configuration - non-secret provider facts only (SPEC App. B.3).\n' +
   '# API keys come from the environment; never put them in this file.\n'
 
 /** A refusal the user can act on; its message is shown as is. */
@@ -49,11 +49,11 @@ function load(root: string): Document {
   const file = join(root, CONFIG)
   const doc = parseDocument(existsSync(file) ? readFileSync(file, 'utf8') : HEADER)
   const [error] = doc.errors
-  if (error) throw new ConfigRefusal(`relay.yaml could not be read: ${error.message}`)
+  if (error) throw new ConfigRefusal(`ratchet.yaml could not be read: ${error.message}`)
   for (const key of ['agents', 'roles']) {
     const node = doc.get(key, true)
     if (node !== undefined && !isMap(node) && !(isScalar(node) && node.value === null)) {
-      throw new ConfigRefusal(`relay.yaml: '${key}' is not a mapping, so it cannot be edited here.`)
+      throw new ConfigRefusal(`ratchet.yaml: '${key}' is not a mapping, so it cannot be edited here.`)
     }
   }
   return doc
@@ -83,10 +83,10 @@ export function readSetup(root: string, env: NodeJS.ProcessEnv = process.env): A
     roles: Object.fromEntries(
       entries(doc, 'roles').flatMap(([role, agent]) => (typeof agent === 'string' ? [[role, agent]] : [])),
     ),
-    harnesses: HARNESSES.map((harness) => ({
-      ...harness,
-      installed: onPath(harness.command, env),
-      configuredAs: agents.filter((agent) => agent.adapter === harness.adapter).map((agent) => agent.name),
+    runners: RUNNERS.map((runner) => ({
+      ...runner,
+      installed: onPath(runner.command, env),
+      configuredAs: agents.filter((agent) => agent.adapter === runner.adapter).map((agent) => agent.name),
     })),
   }
 }
@@ -119,7 +119,7 @@ function save(root: string, doc: Document): () => void {
 
 export function addAgent(
   root: string,
-  input: { name: string; adapter: HarnessAdapter; grant?: 'read_only' | 'workspace_write' },
+  input: { name: string; adapter: RunnerAdapter; grant?: 'read_only' | 'workspace_write' },
 ): () => void {
   const doc = load(root)
   if (doc.hasIn(['agents', input.name])) {
@@ -129,9 +129,9 @@ export function addAgent(
   doc.setIn(
     ['agents', input.name],
     doc.createNode({
-      backend: 'harness',
+      backend: 'runner',
       adapter: input.adapter,
-      ...(input.grant ? { harness: { grant: input.grant } } : {}),
+      ...(input.grant ? { runner: { grant: input.grant } } : {}),
     }),
   )
   return save(root, doc)
@@ -145,7 +145,7 @@ export function removeAgent(root: string, name: string): () => void {
     throw new ConfigRefusal(`'${name}' still holds a role (${roles.join(', ')}). Give that role to another agent first.`)
   }
   if (doc.get('reviewer') === name) {
-    throw new ConfigRefusal(`'${name}' is the build reviewer ('reviewer:' in relay.yaml). Change that first.`)
+    throw new ConfigRefusal(`'${name}' is the build reviewer ('reviewer:' in ratchet.yaml). Change that first.`)
   }
   doc.deleteIn(['agents', name])
   return save(root, doc)

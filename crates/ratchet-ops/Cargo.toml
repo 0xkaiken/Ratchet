@@ -1,0 +1,24 @@
+[package]
+name = "ratchet-ops"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ratchet-domain = { workspace = true }
+ratchet-store = { workspace = true }
+ratchet-config = { workspace = true }
+ratchet-runner = { workspace = true }
+ratchet-providers = { workspace = true }
+ratchet-engine = { workspace = true }
+ratchet-api = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[lints]
+workspace = true

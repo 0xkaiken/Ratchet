@@ -1,4 +1,4 @@
-# Releasing Relay
+# Releasing Ratchet
 
 A release is one `vX.Y.Z` tag on `main`. `.github/workflows/release.yml`
 turns it into a **draft** GitHub release; the owner reviews the draft and
@@ -9,8 +9,8 @@ publishes it. Publishing is what makes the desktop update feed live.
 | Job | What it checks or builds |
 | --- | --- |
 | `gate` | The tagged commit is reachable from `origin/main`. The tag equals `[workspace.package].version` in `Cargo.toml`, `version` in `apps/desktop/package.json` and both versions in its `package-lock.json`; a `-dev` version never releases. `CHANGELOG.md` has a dated `## [X.Y.Z] - YYYY-MM-DD` section, which becomes the release notes. |
-| `ci` | The whole `ci.yml` on the tagged commit: fmt, clippy, arch, tests, oracle suites on both targets, parity, ts-types drift, desktop typecheck, lint, unit and E2E tests. |
-| `cli` | `relay` for six targets (Windows, macOS, Linux on x64 and arm64), signed on Windows and macOS when the secrets exist, archived with README, LICENSE and CHANGELOG plus a `.sha256`, then smoke-tested from the unpacked archive (`--version`, `init`, `status` outside the checkout) on every target its runner can execute. |
+| `ci` | The whole `ci.yml` on the tagged commit: fmt, clippy, arch, tests, oracle E2E suite, ts-types drift, desktop typecheck, lint, unit and E2E tests. |
+| `cli` | `ratchet` for six targets (Windows, macOS, Linux on x64 and arm64), signed on Windows and macOS when the secrets exist, archived with README, LICENSE and CHANGELOG plus a `.sha256`, then smoke-tested from the unpacked archive (`--version`, `init`, `status` outside the checkout) on every target its runner can execute. |
 | `desktop` | Installers around those binaries: NSIS installers for x64, arm64 and both (the update feed lists all three) plus a portable exe per arch, a universal `.dmg` and `.zip` (the `.zip` is what the macOS updater downloads), AppImage and `.deb` per Linux arch; then the packaged smoke test (the built app reaches its bundled sidecar's `ready`). |
 | `publish` | Tag pushes only. Refuses if any artifact is unsigned, writes `SHA256SUMS`, creates or updates the draft release. Reruns converge. |
 
@@ -22,16 +22,16 @@ Every step also runs locally:
 
 ```bash
 cargo xtask release-check v0.2.0 --notes-out notes.md
-cargo build --release --locked -p relay-cli
-cargo xtask dist-cli --target x86_64-pc-windows-msvc --bin target/release/relay.exe --out dist
-cargo xtask smoke-cli dist/relay-v0.2.0-x86_64-pc-windows-msvc.zip
-cd apps/desktop && npm run dist && RELAY_PACKAGED_APP="$PWD/dist/win-unpacked/Relay.exe" npm run smoke:packaged
+cargo build --release --locked -p ratchet-cli
+cargo xtask dist-cli --target x86_64-pc-windows-msvc --bin target/release/ratchet.exe --out dist
+cargo xtask smoke-cli dist/ratchet-v0.2.0-x86_64-pc-windows-msvc.zip
+cd apps/desktop && npm run dist && RATCHET_PACKAGED_APP="$PWD/dist/win-unpacked/Ratchet.exe" npm run smoke:packaged
 ```
 
 `npm run dist` builds an installer for each arch staged by
-`scripts/stage-sidecar.mjs`: `RELAY_BIN_X64` / `RELAY_BIN_ARM64` name one
-binary per arch, `RELAY_BIN` the binary for this machine (a universal one
-on macOS), and the default is `target/release/relay`.
+`scripts/stage-sidecar.mjs`: `RATCHET_BIN_X64` / `RATCHET_BIN_ARM64` name one
+binary per arch, `RATCHET_BIN` the binary for this machine (a universal one
+on macOS), and the default is `target/release/ratchet`.
 
 ## Cutting a release
 
@@ -45,7 +45,7 @@ on macOS), and the default is `target/release/relay`.
 4. Tag the merge commit and push the tag:
 
    ```bash
-   git tag -a vX.Y.Z -m "Relay vX.Y.Z"
+   git tag -a vX.Y.Z -m "Ratchet vX.Y.Z"
    git push origin vX.Y.Z
    ```
 
@@ -77,18 +77,16 @@ decisions and cannot be done from code:
   run before the first release (Windows arm64 needs `clang-cl` for
   `aws-lc-sys`, which the workflow sets); the dry run is their first test.
 - **Actions minutes** for macOS and the three-OS matrices.
-- **Repository naming** (plan §12): keep `relay-rewrite` or rename to
-  `relay`. A rename changes the URLs in `electron-builder.config.cjs`
+- **Repository URLs** (`0xkaiken/Ratchet`): `electron-builder.config.cjs`
   (`publish`), `Cargo.toml` (`repository`), `package.json` (`homepage`),
-  `CHANGELOG.md` and `README.md`; the desktop updater follows GitHub's
-  redirect, but update them before the first release.
+  `CHANGELOG.md` and `README.md` all point at `0xkaiken/Ratchet`.
 - **Cut-over of the reference** (plan R9): a final README pointer in
   `utkuvibing/relay` to this repository, then archive it. Only after
   `v0.2.0` is published.
 
 ## Not in this release
 
-- The installer's offer to put `relay` on `PATH` (needs an
+- The installer's offer to put `ratchet` on `PATH` (needs an
   install/uninstall cycle on clean machines first).
 - Homebrew formula, winget manifest, shell/PowerShell install scripts and
   a static `x86_64-unknown-linux-musl` build (plan §7). The CLI ships as

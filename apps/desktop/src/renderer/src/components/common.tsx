@@ -160,7 +160,7 @@ export function RoleOrb({ name, size = 'md' }: { name: string; size?: 'sm' | 'md
     <span
       aria-hidden
       className={cn(
-        'relay-orb flex shrink-0 items-center justify-center rounded-full font-semibold text-white/95 uppercase',
+        'ratchet-orb flex shrink-0 items-center justify-center rounded-full font-semibold text-white/95 uppercase',
         dim,
       )}
       style={{ background: theme.bg, '--orb-glow': theme.glow } as CSSProperties}
@@ -170,7 +170,7 @@ export function RoleOrb({ name, size = 'md' }: { name: string; size?: 'sm' | 'md
   )
 }
 
-/** A sharp two-letter architectural project monogram stamp (`relay-rewrite` -> `RR`). */
+/** A sharp two-letter architectural project monogram stamp (`ratchet-core` -> `RC`). */
 export function WorkspaceMonogram({ name, className }: { name: string; className?: string }) {
   const parts = name.split(/[^a-zA-Z0-9]+/).filter(Boolean)
   const first = parts[0]

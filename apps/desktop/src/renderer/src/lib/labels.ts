@@ -14,6 +14,7 @@ const STATE: Record<string, string> = {
   done: 'Done',
   needs_human: 'Needs you',
   'not configured': 'Not configured',
+  'runner-owned auth': 'Signs in itself',
   'harness-owned auth': 'Signs in itself',
 }
 

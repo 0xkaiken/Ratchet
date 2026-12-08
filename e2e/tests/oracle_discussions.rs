@@ -1,16 +1,16 @@
-//! Bounded discussions (SPEC §27 P5.2–P5.4): `relay discuss` runs a
+//! Bounded discussions (SPEC §27 P5.2–P5.4): `ratchet discuss` runs a
 //! declarative protocol over the conversation bus inside a dedicated Room,
 //! records durable outcome observations and escalates what needs a human;
-//! `relay inspect-discussion` and `status` rebuild progress from the ledger
+//! `ratchet inspect-discussion` and `status` rebuild progress from the ledger
 //! without invoking anyone.
 //!
-//! Protocol participants may not carry harness `extra_args`, so API agents
-//! (served by the fake OpenAI server) take most seats, and the one harness
-//! seat reads its fake script from `.fake-harness.json` in the workspace.
+//! Protocol participants may not carry runner `extra_args`, so API agents
+//! (served by the fake OpenAI server) take most seats, and the one runner
+//! seat reads its fake script from `.fake-runner.json` in the workspace.
 
-use relay_e2e::fake_openai::{FakeOpenAi, FakeResponse};
-use relay_e2e::scripts::codex_step;
-use relay_e2e::{Oracle, Slice, fake_harness_path, sha256_hex, yaml_path};
+use ratchet_e2e::fake_openai::{FakeOpenAi, FakeResponse};
+use ratchet_e2e::scripts::codex_step;
+use ratchet_e2e::{Oracle, Slice, fake_runner_path, sha256_hex, yaml_path};
 use serde_json::{Map, Value, json};
 
 type Row = Map<String, Value>;
@@ -76,7 +76,7 @@ completion: {require_synthesis: true}
 
 fn quick_definition() -> Value {
     json!([
-        "relay.protocol.definition.v1",
+        "ratchet.protocol.definition.v1",
         "quick",
         "2",
         [
@@ -123,7 +123,7 @@ fn debate_definition() -> Value {
         ])
     };
     json!([
-        "relay.protocol.definition.v1",
+        "ratchet.protocol.definition.v1",
         "debate",
         "1",
         [
@@ -216,7 +216,7 @@ fn stage_key(
     digest(
         "stage:v1:",
         &compact(&json!([
-            "relay.stage.identity.v1",
+            "ratchet.stage.identity.v1",
             protocol.0,
             protocol.1,
             execution_key,
@@ -232,7 +232,7 @@ fn request_id(execution_id: &str, stage_key: &str, role: &str) -> String {
     digest(
         "protocol-request:v1:",
         &compact(&json!([
-            "relay.protocol.request.v1",
+            "ratchet.protocol.request.v1",
             execution_id,
             stage_key,
             role
@@ -244,7 +244,7 @@ fn api_fingerprint(agent: &str, base_url: &str, model: &str) -> String {
     digest(
         "participant-config:v1:",
         &compact(&json!([
-            "relay.protocol.participant-config.v1",
+            "ratchet.protocol.participant-config.v1",
             agent,
             "api",
             "openai_compatible",
@@ -260,9 +260,9 @@ fn api_fingerprint(agent: &str, base_url: &str, model: &str) -> String {
     )
 }
 
-/// A codex harness seat: every capability the adapter declares, sorted;
+/// A codex runner seat: every capability the adapter declares, sorted;
 /// `timeout_seconds` is a float; delivery always runs read-only.
-fn harness_fingerprint(agent: &str, workspace: &str) -> String {
+fn runner_fingerprint(agent: &str, workspace: &str) -> String {
     let mut caps = vec![
         "read_only_access",
         "workspace_write",
@@ -277,13 +277,13 @@ fn harness_fingerprint(agent: &str, workspace: &str) -> String {
     digest(
         "participant-config:v1:",
         &compact(&json!([
-            "relay.protocol.participant-config.v1",
+            "ratchet.protocol.participant-config.v1",
             agent,
-            "harness",
+            "runner",
             "codex_cli",
             "oracle-model",
             null,
-            fake_harness_path().to_string_lossy(),
+            fake_runner_path().to_string_lossy(),
             30.0,
             true,
             caps,
@@ -295,7 +295,7 @@ fn harness_fingerprint(agent: &str, workspace: &str) -> String {
 
 fn bindings(rows: &[(&str, &str, String)]) -> String {
     compact(&json!([
-        "relay.protocol.bindings.v1",
+        "ratchet.protocol.bindings.v1",
         rows.iter()
             .map(|(role, agent, fingerprint)| json!([role, agent, fingerprint]))
             .collect::<Vec<_>>()
@@ -364,7 +364,7 @@ fn check_execution(
         digest("protocol-definition:v1:", snapshot)
     );
     assert_eq!(text(execution, "bindings_snapshot"), expected_bindings);
-    assert_eq!(execution["runner_version"], "relay.protocol.runner.v1");
+    assert_eq!(execution["runner_version"], "ratchet.protocol.runner.v1");
 
     let protocol = (
         definition[1].as_str().expect("name"),
@@ -376,7 +376,7 @@ fn check_execution(
     let messages = o.ledger().rows("messages");
     let requests: Vec<&Row> = messages
         .iter()
-        .filter(|m| m["sender"] == "relay:protocol" && m["room_id"] == room)
+        .filter(|m| m["sender"] == "ratchet:protocol" && m["room_id"] == room)
         .collect();
     let mut expected = Vec::new();
     for (stage, occurrence, roles) in schedule {
@@ -396,7 +396,7 @@ fn check_execution(
             .filter(|m| m["reply_to_id"] == request["id"])
         {
             assert_eq!(reply["stage_key"], *skey, "replies stay in their stage");
-            assert_eq!(reply["recipient"], "relay:protocol");
+            assert_eq!(reply["recipient"], "ratchet:protocol");
         }
     }
 }
@@ -425,13 +425,13 @@ fn discuss_debate_completes() {
         return;
     };
     let base_url = server.base_url();
-    o.write("relay.yaml", &debate_config(&base_url, Some(22)));
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    o.write("ratchet.yaml", &debate_config(&base_url, Some(22)));
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
-    let run = o.relay_exact(&["discuss", TOPIC, "--json"]);
+    let run = o.ratchet_exact(&["discuss", TOPIC, "--json"]);
     assert_eq!(run.exit_code, 0, "{run:?}");
     let view = parse(&run.stdout);
-    assert_eq!(view["version"], "relay.discussion.v1");
+    assert_eq!(view["version"], "ratchet.discussion.v1");
     assert_eq!(view["protocol"], json!({"name": "debate", "version": "1"}));
     assert_eq!(view["progress"]["status"], "complete");
     assert_eq!(view["progress"]["completed_stages"], 8);
@@ -442,26 +442,26 @@ fn discuss_debate_completes() {
     assert!(view["escalation"].is_null());
     let id = view["execution_id"].as_str().expect("id").to_owned();
 
-    let listed = o.relay(&["inspect-discussion", &id[..8]]);
+    let listed = o.ratchet(&["inspect-discussion", &id[..8]]);
     assert_eq!(listed.exit_code, 0, "{listed:?}");
     assert!(
         listed.stdout.contains("synthesis [0] / mod / synthesis"),
         "{listed:?}"
     );
-    let inspected = o.relay_exact(&["inspect-discussion", &id, "--json"]);
+    let inspected = o.ratchet_exact(&["inspect-discussion", &id, "--json"]);
     assert_eq!(inspected.exit_code, 0, "{inspected:?}");
     assert_eq!(
         parse(&inspected.stdout),
         view,
         "inspection is the run's own view"
     );
-    let status = o.relay(&["status"]);
+    let status = o.ratchet(&["status"]);
     assert_eq!(status.exit_code, 0, "{status:?}");
     assert!(status.stdout.contains("Current Room:"), "{status:?}");
 
     // Resuming a complete discussion re-reads the ledger: no provider call,
     // no second (identical) observation.
-    let again = o.relay_exact(&["discuss", "--resume", &id[..8], "--json"]);
+    let again = o.ratchet_exact(&["discuss", "--resume", &id[..8], "--json"]);
     assert_eq!(again.exit_code, 0, "{again:?}");
 
     let requests = server.finish();
@@ -530,11 +530,11 @@ fn discuss_budget_escalation_and_resume() {
         return;
     };
     let base_url = server.base_url();
-    o.write("relay.yaml", &debate_config(&base_url, None));
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    o.write("ratchet.yaml", &debate_config(&base_url, None));
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
     // The default allowance is 16 turns; the debate needs 22.
-    let first = o.relay(&["discuss", TOPIC]);
+    let first = o.ratchet(&["discuss", TOPIC]);
     assert_eq!(first.exit_code, 1, "{first:?}");
     assert!(
         first
@@ -546,17 +546,17 @@ fn discuss_budget_escalation_and_resume() {
         .as_str()
         .expect("id")
         .to_owned();
-    let escalated = o.relay_exact(&["inspect-discussion", &id[..8], "--json"]);
+    let escalated = o.ratchet_exact(&["inspect-discussion", &id[..8], "--json"]);
     assert_eq!(escalated.exit_code, 0, "{escalated:?}");
     let view = parse(&escalated.stdout);
     assert_eq!(view["escalation"]["stop_reason"], "budget_exhausted");
     assert_eq!(view["escalation"]["budget_scope"], "aggregate");
     assert_eq!(view["escalation"]["budget_dimension"], "turn");
     assert_eq!(view["outputs"].as_array().map(Vec::len), Some(16));
-    assert_eq!(o.relay(&["status"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["status"]).exit_code, 0);
 
     // Resuming under the same allowance changes nothing.
-    let blocked = o.relay_exact(&["discuss", "--resume", &id, "--json"]);
+    let blocked = o.ratchet_exact(&["discuss", "--resume", &id, "--json"]);
     assert_eq!(blocked.exit_code, 1, "{blocked:?}");
     let room_id = only_row(&o, "rooms")["id"]
         .as_str()
@@ -565,8 +565,8 @@ fn discuss_budget_escalation_and_resume() {
     assert_eq!(observations(&o, &room_id).len(), 1);
 
     // An explicit allowance increase lets resume finish the schedule.
-    o.write("relay.yaml", &debate_config(&base_url, Some(22)));
-    let resumed = o.relay_exact(&["discuss", "--resume", &id[..8], "--json"]);
+    o.write("ratchet.yaml", &debate_config(&base_url, Some(22)));
+    let resumed = o.ratchet_exact(&["discuss", "--resume", &id[..8], "--json"]);
     assert_eq!(resumed.exit_code, 0, "{resumed:?}");
     let view = parse(&resumed.stdout);
     assert_eq!(view["progress"]["status"], "complete");
@@ -627,9 +627,9 @@ fn discuss_refusals() {
     };
     let base_url = server.base_url();
 
-    let early = o.relay_exact(&["discuss", TOPIC, "--json"]);
+    let early = o.ratchet_exact(&["discuss", TOPIC, "--json"]);
     assert_eq!(early.exit_code, 1, "{early:?}");
-    let early_inspect = o.relay_exact(&["inspect-discussion", "abc", "--json"]);
+    let early_inspect = o.ratchet_exact(&["inspect-discussion", "abc", "--json"]);
     assert_eq!(early_inspect.exit_code, 1, "{early_inspect:?}");
 
     let usage: &[&[&str]] = &[
@@ -649,13 +649,13 @@ fn discuss_refusals() {
         &["inspect-discussion", "--json"],
     ];
     for args in usage {
-        let step = o.relay_exact(args);
+        let step = o.ratchet_exact(args);
         assert_eq!(step.exit_code, 2, "{args:?}: {step:?}");
         let view = parse(&step.stdout);
         assert_eq!(view["error"]["code"], "usage", "{args:?}");
         assert!(view["execution_id"].is_null());
     }
-    let plain = o.relay(&["discuss"]);
+    let plain = o.ratchet(&["discuss"]);
     assert_eq!(plain.exit_code, 2, "{plain:?}");
     assert!(
         plain.stdout.starts_with("ERROR: Supply a topic"),
@@ -666,12 +666,12 @@ fn discuss_refusals() {
     let mut config = String::from("agents:\n");
     config.push_str(&api_agent("gpt", &base_url, "oracle-model"));
     config.push_str(&format!(
-        "  hx:\n    backend: harness\n    adapter: codex_cli\n    model: oracle-model\n    harness:\n      executable_path: {exe}\n      extra_args: ['--verbose']\n      timeout_seconds: 30\n",
-        exe = yaml_path(&fake_harness_path())
+        "  hx:\n    backend: runner\n    adapter: codex_cli\n    model: oracle-model\n    runner:\n      executable_path: {exe}\n      extra_args: ['--verbose']\n      timeout_seconds: 30\n",
+        exe = yaml_path(&fake_runner_path())
     ));
-    o.write("relay.yaml", &config);
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    let no_roles = o.relay_exact(&["discuss", TOPIC, "--json"]);
+    o.write("ratchet.yaml", &config);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    let no_roles = o.ratchet_exact(&["discuss", TOPIC, "--json"]);
     assert_eq!(no_roles.exit_code, 1, "{no_roles:?}");
     assert!(
         no_roles.stdout.contains("Add roles: bindings"),
@@ -681,22 +681,22 @@ fn discuss_refusals() {
     config.push_str(
         "roles:\n  architect: gpt\n  critic: gpt\n  repository_expert: hx\n  moderator: gpt\n",
     );
-    o.write("relay.yaml", &config);
-    // A harness seat with raw extra_args cannot be pinned as non-secret.
-    let extra_args = o.relay_exact(&["discuss", TOPIC, "--json"]);
+    o.write("ratchet.yaml", &config);
+    // A runner seat with raw extra_args cannot be pinned as non-secret.
+    let extra_args = o.ratchet_exact(&["discuss", TOPIC, "--json"]);
     assert_eq!(extra_args.exit_code, 1, "{extra_args:?}");
     assert!(
         extra_args.stdout.contains("Cannot open discussion"),
         "{extra_args:?}"
     );
 
-    let unknown = o.relay_exact(&["discuss", "--resume", "nope", "--json"]);
+    let unknown = o.ratchet_exact(&["discuss", "--resume", "nope", "--json"]);
     assert_eq!(unknown.exit_code, 1, "{unknown:?}");
     assert!(
         unknown.stdout.contains("Discussion does not exist."),
         "{unknown:?}"
     );
-    let unknown_inspect = o.relay(&["inspect-discussion", "nope"]);
+    let unknown_inspect = o.ratchet(&["inspect-discussion", "nope"]);
     assert_eq!(unknown_inspect.exit_code, 1, "{unknown_inspect:?}");
 
     // Custom protocol files: strict loading, schedule admission, bindings.
@@ -719,7 +719,7 @@ fn discuss_refusals() {
     );
     o.write("protocols/quick.yaml", QUICK);
     config = config.replace("  repository_expert: hx\n", "");
-    o.write("relay.yaml", &config);
+    o.write("ratchet.yaml", &config);
     for file in [
         "protocols/dup.yaml",
         "protocols/extra.yaml",
@@ -729,7 +729,7 @@ fn discuss_refusals() {
         // architect requires read_only_access, which an API seat lacks
         "protocols/quick.yaml",
     ] {
-        let step = o.relay_exact(&["discuss", TOPIC, "--protocol", file, "--json"]);
+        let step = o.ratchet_exact(&["discuss", TOPIC, "--protocol", file, "--json"]);
         assert_eq!(step.exit_code, 1, "{file}: {step:?}");
         assert_eq!(
             parse(&step.stdout)["error"]["code"],
@@ -737,7 +737,7 @@ fn discuss_refusals() {
             "{file}"
         );
     }
-    let nonote = o.relay_exact(&[
+    let nonote = o.ratchet_exact(&[
         "discuss",
         TOPIC,
         "--protocol",
@@ -750,7 +750,7 @@ fn discuss_refusals() {
         "policy_refused",
         "{nonote:?}"
     );
-    let text_refusal = o.relay(&["discuss", TOPIC, "--protocol", "protocols/nonote.yaml"]);
+    let text_refusal = o.ratchet(&["discuss", TOPIC, "--protocol", "protocols/nonote.yaml"]);
     assert_eq!(text_refusal.exit_code, 1, "{text_refusal:?}");
 
     assert_eq!(server.finish().as_array().map(Vec::len), Some(0));
@@ -762,9 +762,9 @@ fn discuss_refusals() {
 }
 
 #[test]
-fn discuss_custom_protocol_with_harness_seat() {
+fn discuss_custom_protocol_with_runner_seat() {
     let Some((mut o, server)) = start(
-        "discuss_custom_protocol_with_harness_seat",
+        "discuss_custom_protocol_with_runner_seat",
         vec![
             FakeResponse::completion("Critic: caching adds a failure mode.", 10, 5),
             FakeResponse::completion("Synthesis: adopt Redis behind a flag.", 10, 5),
@@ -774,28 +774,28 @@ fn discuss_custom_protocol_with_harness_seat() {
     };
     let base_url = server.base_url();
     let config = format!(
-        "agents:\n  hx:\n    backend: harness\n    adapter: codex_cli\n    model: oracle-model\n    harness:\n      executable_path: {exe}\n      timeout_seconds: 30\n{crit}{mod_}roles:\n  architect: hx\n  critic: crit\n  moderator: mod\n",
-        exe = yaml_path(&fake_harness_path()),
+        "agents:\n  hx:\n    backend: runner\n    adapter: codex_cli\n    model: oracle-model\n    runner:\n      executable_path: {exe}\n      timeout_seconds: 30\n{crit}{mod_}roles:\n  architect: hx\n  critic: crit\n  moderator: mod\n",
+        exe = yaml_path(&fake_runner_path()),
         crit = api_agent("crit", &base_url, "oracle-model"),
         mod_ = api_agent("mod", &base_url, "oracle-model"),
     );
-    o.write("relay.yaml", &config);
+    o.write("ratchet.yaml", &config);
     o.write("protocols/quick.yaml", QUICK);
     o.write(
-        ".fake-harness.json",
+        ".fake-runner.json",
         &json!({"steps": [codex_step("Architect: a read-through cache fits.")]}).to_string(),
     );
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
     let topic = "Önbellek için Redis mi?";
-    let run = o.relay(&["discuss", topic, "--protocol", "protocols/quick.yaml"]);
+    let run = o.ratchet(&["discuss", topic, "--protocol", "protocols/quick.yaml"]);
     assert_eq!(run.exit_code, 0, "{run:?}");
     assert!(run.stdout.contains("Protocol: quick v2"), "{run:?}");
     let id = only_row(&o, "protocol_executions")["id"]
         .as_str()
         .expect("id")
         .to_owned();
-    let inspected = o.relay_exact(&["inspect-discussion", &id, "--json"]);
+    let inspected = o.ratchet_exact(&["inspect-discussion", &id, "--json"]);
     assert_eq!(inspected.exit_code, 0, "{inspected:?}");
     let view = parse(&inspected.stdout);
     assert_eq!(view["topic"], topic);
@@ -805,7 +805,7 @@ fn discuss_custom_protocol_with_harness_seat() {
             .map(Vec::len),
         Some(1)
     );
-    assert_eq!(o.relay(&["status"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["status"]).exit_code, 0);
 
     let requests = server.finish();
     assert_eq!(requests.as_array().map(Vec::len), Some(2));
@@ -815,7 +815,7 @@ fn discuss_custom_protocol_with_harness_seat() {
     let execution = only_row(&o, "protocol_executions");
     let workspace = o.workspace().to_string_lossy().into_owned();
     let expected_bindings = bindings(&[
-        ("architect", "hx", harness_fingerprint("hx", &workspace)),
+        ("architect", "hx", runner_fingerprint("hx", &workspace)),
         (
             "critic",
             "crit",
@@ -865,10 +865,10 @@ fn discuss_request_failure_and_drift() {
     // Without a read-only capability requirement, API seats qualify.
     let protocol = QUICK.replacen("\n    required_capabilities: [read_only_access]", "", 1);
     o.write("protocols/quick.yaml", &protocol);
-    o.write("relay.yaml", &config("oracle-model"));
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    o.write("ratchet.yaml", &config("oracle-model"));
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
-    let failed = o.relay_exact(&[
+    let failed = o.ratchet_exact(&[
         "discuss",
         TOPIC,
         "--protocol",
@@ -882,7 +882,7 @@ fn discuss_request_failure_and_drift() {
     let id = view["execution_id"].as_str().expect("id").to_owned();
 
     // A failed request is never retried.
-    let again = o.relay(&["discuss", "--resume", &id]);
+    let again = o.ratchet(&["discuss", "--resume", &id]);
     assert_eq!(again.exit_code, 1, "{again:?}");
     assert!(
         again.stdout.contains("Human action needed: request_failed"),
@@ -890,8 +890,8 @@ fn discuss_request_failure_and_drift() {
     );
 
     // Changing a pinned participant's configuration refuses the resume.
-    o.write("relay.yaml", &config("other-model"));
-    let drift = o.relay_exact(&["discuss", "--resume", &id[..8], "--json"]);
+    o.write("ratchet.yaml", &config("other-model"));
+    let drift = o.ratchet_exact(&["discuss", "--resume", &id[..8], "--json"]);
     assert_eq!(drift.exit_code, 1, "{drift:?}");
     let view = parse(&drift.stdout);
     assert_eq!(view["last_observation"]["stop_reason"], "input_refused");
@@ -902,9 +902,9 @@ fn discuss_request_failure_and_drift() {
     assert_eq!(view["observations"].as_array().map(Vec::len), Some(2));
 
     // A new discussion on the same topic gets its own, disambiguated Room.
-    let second = o.relay(&["discuss", TOPIC, "--protocol", "protocols/quick.yaml"]);
+    let second = o.ratchet(&["discuss", TOPIC, "--protocol", "protocols/quick.yaml"]);
     assert_eq!(second.exit_code, 0, "{second:?}");
-    let status = o.relay(&["status"]);
+    let status = o.ratchet(&["status"]);
     assert_eq!(status.exit_code, 0, "{status:?}");
     assert!(
         status.stdout.contains(&format!("{TOPIC} (2)")),

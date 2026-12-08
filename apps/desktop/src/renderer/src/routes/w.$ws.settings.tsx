@@ -10,7 +10,7 @@ import { ModelSelect } from '@/components/model-select'
 import { Button } from '@/components/ui/button'
 import { Segmented } from '@/components/ui/segmented'
 import { useAgents, useSettings, useStatus } from '@/lib/queries'
-import { relay, unwrap } from '@/lib/relay'
+import { ratchet, unwrap } from '@/lib/ratchet'
 import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/w/$ws/settings')({ component: SettingsScreen })
@@ -54,7 +54,7 @@ function SettingsForm({ ws }: { ws: string }) {
           value.trim() ? [[agent, value.trim()]] : [],
         ),
       )
-      return unwrap(relay().setSettings({
+      return unwrap(ratchet().setSettings({
         identity: identity || null,
         theme,
         ...(modelsDirty ? { roomModels: { workspace: ws, models } } : {}),

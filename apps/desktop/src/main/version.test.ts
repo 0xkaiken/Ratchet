@@ -1,4 +1,4 @@
-// The desktop app and the relay binary it bundles release as one version
+// The desktop app and the ratchet binary it bundles release as one version
 // (plan §10: the tag must match Cargo.toml and package.json).
 
 import { readFileSync } from 'node:fs'

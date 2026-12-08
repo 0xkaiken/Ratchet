@@ -128,8 +128,8 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      - name: Build relay
-        run: cargo build --release --locked -p relay-cli --target ${{ matrix.target }}
+      - name: Build ratchet
+        run: cargo build --release --locked -p ratchet-cli --target ${{ matrix.target }}
 
       # Linux binaries are not signed; Windows and macOS ones are when the
       # secrets exist. `signed` names the artifacts.
@@ -148,10 +148,10 @@ jobs:
             echo "suffix=-unsigned" >> "$GITHUB_OUTPUT"
             echo "::warning::No signing secrets: unsigned build, never publish it."
           fi
-          exe=relay; [ "$RUNNER_OS" = Windows ] && exe=relay.exe
+          exe=ratchet; [ "$RUNNER_OS" = Windows ] && exe=ratchet.exe
           echo "bin=target/${{ matrix.target }}/release/$exe" >> "$GITHUB_OUTPUT"
 
-      - name: Sign relay.exe (Azure Trusted Signing)
+      - name: Sign ratchet.exe (Azure Trusted Signing)
         if: runner.os == 'Windows' && env.AZURE_TRUSTED_SIGNING_ENDPOINT != ''
         uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
         with:
@@ -165,7 +165,7 @@ jobs:
           file-digest: SHA256
           timestamp-digest: SHA256
 
-      - name: Sign relay.exe (certificate)
+      - name: Sign ratchet.exe (certificate)
         if: runner.os == 'Windows' && env.AZURE_TRUSTED_SIGNING_ENDPOINT == '' && env.WIN_CSC_LINK != ''
         shell: pwsh
         run: |
@@ -180,7 +180,7 @@ jobs:
 
       # Developer ID + hardened runtime, then notarized. A bare binary can't
       # be stapled; Gatekeeper checks the notarization online.
-      - name: Sign and notarize relay (macOS)
+      - name: Sign and notarize ratchet (macOS)
         if: runner.os == 'macOS' && env.CSC_LINK != '' && env.APPLE_ID != ''
         shell: bash
         run: |
@@ -212,13 +212,13 @@ jobs:
         shell: bash
         run: |
           ext=tar.gz; [ "$RUNNER_OS" = Windows ] && ext=zip
-          cargo xtask smoke-cli dist/relay-v*-${{ matrix.target }}.$ext
+          cargo xtask smoke-cli dist/ratchet-v*-${{ matrix.target }}.$ext
 
       - name: Upload archive
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cli-${{ matrix.target }}${{ steps.signing.outputs.suffix }}
-          path: dist/relay-v*
+          path: dist/ratchet-v*
           if-no-files-found: error
           retention-days: 30
 
@@ -243,20 +243,20 @@ jobs:
           - name: windows
             os: windows-latest
             sidecars: x86_64-pc-windows-msvc:x64 aarch64-pc-windows-msvc:arm64
-            app: dist/win-unpacked/Relay.exe
+            app: dist/win-unpacked/Ratchet.exe
           # A universal app around a lipo'd universal sidecar.
           - name: macos
             os: macos-latest
             sidecars: x86_64-apple-darwin:x64 aarch64-apple-darwin:arm64
-            app: dist/mac-universal/Relay.app/Contents/MacOS/Relay
+            app: dist/mac-universal/Ratchet.app/Contents/MacOS/Ratchet
           - name: linux-x64
             os: ubuntu-latest
             sidecars: x86_64-unknown-linux-gnu:x64
-            app: dist/linux-unpacked/relay-desktop
+            app: dist/linux-unpacked/ratchet-desktop
           - name: linux-arm64
             os: ubuntu-24.04-arm
             sidecars: aarch64-unknown-linux-gnu:arm64
-            app: dist/linux-arm64-unpacked/relay-desktop
+            app: dist/linux-arm64-unpacked/ratchet-desktop
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -290,7 +290,7 @@ jobs:
           path: ${{ runner.temp }}/sidecars
 
       # Linux is signed by nobody, so it always counts as signed. The
-      # updater runs only in RELAY_SIGNED_BUILD builds.
+      # updater runs only in RATCHET_SIGNED_BUILD builds.
       - name: Signing mode and sidecars
         id: signing
         shell: bash
@@ -302,23 +302,23 @@ jobs:
             Linux) signed=1 ;;
           esac
           if [ "${signed:-}" = 1 ]; then
-            echo "RELAY_SIGNED_BUILD=1" >> "$GITHUB_ENV"
+            echo "RATCHET_SIGNED_BUILD=1" >> "$GITHUB_ENV"
             echo "suffix=" >> "$GITHUB_OUTPUT"
           else
             echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
             echo "suffix=-unsigned" >> "$GITHUB_OUTPUT"
             echo "::warning::No signing secrets: unsigned build, never publish it."
           fi
-          exe=relay; [ "$RUNNER_OS" = Windows ] && exe=relay.exe
+          exe=ratchet; [ "$RUNNER_OS" = Windows ] && exe=ratchet.exe
           if [ "$RUNNER_OS" = macOS ]; then
-            lipo -create -output "$RUNNER_TEMP/relay" \
-              "$RUNNER_TEMP/sidecars/sidecar-x86_64-apple-darwin/relay" \
-              "$RUNNER_TEMP/sidecars/sidecar-aarch64-apple-darwin/relay"
-            echo "RELAY_BIN=$RUNNER_TEMP/relay" >> "$GITHUB_ENV"
+            lipo -create -output "$RUNNER_TEMP/ratchet" \
+              "$RUNNER_TEMP/sidecars/sidecar-x86_64-apple-darwin/ratchet" \
+              "$RUNNER_TEMP/sidecars/sidecar-aarch64-apple-darwin/ratchet"
+            echo "RATCHET_BIN=$RUNNER_TEMP/ratchet" >> "$GITHUB_ENV"
           else
             for pair in ${{ matrix.sidecars }}; do
               target="${pair%%:*}"; arch="${pair##*:}"
-              echo "RELAY_BIN_${arch^^}=$RUNNER_TEMP/sidecars/sidecar-$target/$exe" >> "$GITHUB_ENV"
+              echo "RATCHET_BIN_${arch^^}=$RUNNER_TEMP/sidecars/sidecar-$target/$exe" >> "$GITHUB_ENV"
             done
           fi
 
@@ -347,16 +347,16 @@ jobs:
         shell: bash
         run: |
           npm run dist
-          rm -f "dist/Relay-Portable-$(node -p "require('./package.json').version").exe"
+          rm -f "dist/Ratchet-Portable-$(node -p "require('./package.json').version").exe"
 
       - name: Packaged smoke test
         shell: bash
         run: |
           app="$PWD/${{ matrix.app }}"
           if [ "$RUNNER_OS" = "Linux" ]; then
-            RELAY_PACKAGED_APP="$app" xvfb-run --auto-servernum npm run smoke:packaged
+            RATCHET_PACKAGED_APP="$app" xvfb-run --auto-servernum npm run smoke:packaged
           else
-            RELAY_PACKAGED_APP="$app" npm run smoke:packaged
+            RATCHET_PACKAGED_APP="$app" npm run smoke:packaged
           fi
 
       - name: Upload installers
@@ -423,6 +423,6 @@ jobs:
           else
             prerelease=""; case "$TAG" in *-*) prerelease="--prerelease" ;; esac
             gh release create "$TAG" --draft --verify-tag $prerelease \
-              --title "Relay $TAG" --notes-file artifacts/release-notes/notes.md
+              --title "Ratchet $TAG" --notes-file artifacts/release-notes/notes.md
           fi
           gh release upload "$TAG" release/* --clobber

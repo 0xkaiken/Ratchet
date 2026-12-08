@@ -1,22 +1,22 @@
-//! Decision provenance (SPEC §27 P8): `relay why` explains one canonical
+//! Decision provenance (SPEC §27 P8): `ratchet why` explains one canonical
 //! decision from persisted records only — its promotion exchange, authoring
 //! runs, delivery binding, citations, supersession and every link the ledger
-//! does not hold — as text or the `relay.decision.provenance.v1` envelope.
+//! does not hold — as text or the `ratchet.decision.provenance.v1` envelope.
 //! It opens the ledger read-only and refuses records that contradict their
 //! own provenance.
 
 use std::path::{Path, PathBuf};
 
-use relay_e2e::scripts::{codex_edit, codex_step, plan_step, review_pass, signal};
-use relay_e2e::{Oracle, Slice, fake_harness_path, yaml_path};
+use ratchet_e2e::scripts::{codex_edit, codex_step, plan_step, review_pass, signal};
+use ratchet_e2e::{Oracle, Slice, fake_runner_path, yaml_path};
 use serde_json::{Value, json};
 
 const PLAN: &str = "## Goal\nGreet.\n## Steps\n1. Write hello.txt\n## Files\nhello.txt\n## Verification\nhello.txt contains hello";
 
-fn harness(name: &str, script: &Path, grant: &str) -> String {
+fn runner(name: &str, script: &Path, grant: &str) -> String {
     format!(
-        "  {name}:\n    backend: harness\n    adapter: codex_cli\n    harness:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: {grant}\n      timeout_seconds: 30\n",
-        exe = yaml_path(&fake_harness_path()),
+        "  {name}:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: {grant}\n      timeout_seconds: 30\n",
+        exe = yaml_path(&fake_runner_path()),
         script = yaml_path(script),
     )
 }
@@ -45,9 +45,9 @@ fn ids(o: &Oracle, table: &str) -> Vec<String> {
         .collect()
 }
 
-/// `relay why <id> --json`, parsed.
+/// `ratchet why <id> --json`, parsed.
 fn why_json(o: &mut Oracle, id: &str) -> Value {
-    let step = o.relay_exact(&["why", id, "--json"]);
+    let step = o.ratchet_exact(&["why", id, "--json"]);
     assert_eq!(step.exit_code, 0, "{step:?}");
     serde_json::from_str(step.stdout.trim()).expect("provenance json")
 }
@@ -72,7 +72,7 @@ fn why_build_decision() {
         return;
     };
     let decision = json!({
-        "schema_version": "relay.planner_decision.v1",
+        "schema_version": "ratchet.planner_decision.v1",
         "outcome": "accept",
         "plan_effect": "supersede",
         "statement": "Greet politely.",
@@ -95,24 +95,24 @@ fn why_build_decision() {
         ],
     );
     let planner = write_script(&o, "planner.json", vec![codex_step(&decision.to_string())]);
-    let exe = yaml_path(&fake_harness_path());
-    o.write(".gitignore", ".relay/\n");
+    let exe = yaml_path(&fake_runner_path());
+    o.write(".gitignore", ".ratchet/\n");
     o.write("README.md", "# demo\n");
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         &format!(
             "agents:\n{}{}verification:\n  program: {exe}\n  args: ['--fake-check', 'hello.txt', 'hello']\n  timeout_seconds: 30\nroles:\n  planner: pl\n",
-            harness("codex", &codex, "workspace_write"),
-            harness("pl", &planner, "read_only"),
+            runner("codex", &codex, "workspace_write"),
+            runner("pl", &planner, "read_only"),
         ),
     );
     o.git_commit_all("initial");
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    let build = o.relay(&["build", "Create hello.txt", "--agent", "codex"]);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    let build = o.ratchet(&["build", "Create hello.txt", "--agent", "codex"]);
     assert_eq!(build.exit_code, 0, "{build:?}");
 
     let id = ids(&o, "decisions")[0].clone();
-    let text = o.relay(&["why", &id[..8]]);
+    let text = o.ratchet(&["why", &id[..8]]);
     assert_eq!(text.exit_code, 0, "{text:?}");
     for expected in [
         "[accepted]: Greet politely.",
@@ -126,7 +126,7 @@ fn why_build_decision() {
         assert!(text.stdout.contains(expected), "{expected}: {text:?}");
     }
     let view = why_json(&mut o, &id);
-    assert_eq!(view["version"], "relay.decision.provenance.v1");
+    assert_eq!(view["version"], "ratchet.decision.provenance.v1");
     assert_eq!(view["exchange"]["proposal_type"], "challenge");
     assert_eq!(view["exchange"]["runs"]["proposal"]["agent"], "codex");
     assert_eq!(view["exchange"]["runs"]["reply"]["agent"], "pl");
@@ -138,7 +138,7 @@ fn why_build_decision() {
 
 fn decision_reply(outcome: &str, statement: &str, extra: &Value) -> Value {
     let mut payload = json!({
-        "schema_version": "relay.room_decision.v1",
+        "schema_version": "ratchet.room_decision.v1",
         "outcome": outcome,
         "statement": statement,
     });
@@ -156,19 +156,19 @@ fn why_room_decisions() {
         return;
     };
     let script = write_script(&o, "script.json", vec![codex_step(PLAN)]);
-    o.write(".gitignore", ".relay/\n");
+    o.write(".gitignore", ".ratchet/\n");
     o.write("README.md", "# demo\n");
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         &format!(
             "agents:\n{}{}roles:\n  planner: pl\n  implementer: codex\n",
-            harness("pl", &script, "read_only"),
-            harness("codex", &script, "workspace_write"),
+            runner("pl", &script, "read_only"),
+            runner("codex", &script, "workspace_write"),
         ),
     );
     o.git_commit_all("initial");
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    assert_eq!(o.relay(&["room", "create", "Build Room"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["room", "create", "Build Room"]).exit_code, 0);
     let ask = [
         "room",
         "ask",
@@ -177,7 +177,7 @@ fn why_room_decisions() {
         "--by",
         "utku",
     ];
-    assert_eq!(o.relay(&ask).exit_code, 0);
+    assert_eq!(o.ratchet(&ask).exit_code, 0);
     let question = rows_where(&o, "messages", "sender", "human:utku")[0].clone();
     let plan_reply = rows_where(&o, "messages", "sender", "pl")[0].clone();
     let freeze = [
@@ -189,12 +189,12 @@ fn why_room_decisions() {
         "--from-message",
         &plan_reply,
     ];
-    assert_eq!(o.relay(&freeze).exit_code, 0);
+    assert_eq!(o.ratchet(&freeze).exit_code, 0);
     let plan = rows_where(&o, "artifacts", "kind", "plan")[0].clone();
 
     let decide = |o: &mut Oracle, step: Value, question: &str| {
         write_script(o, "script.json", vec![step]);
-        let decided = o.relay(&["room", "decide", "@planner", question, "--by", "utku"]);
+        let decided = o.ratchet(&["room", "decide", "@planner", question, "--by", "utku"]);
         assert_eq!(decided.exit_code, 0, "{decided:?}");
         ids(o, "decisions").last().cloned().expect("decision")
     };
@@ -225,7 +225,7 @@ fn why_room_decisions() {
         "Polite?",
     );
 
-    let superseded = o.relay(&["why", &first]);
+    let superseded = o.ratchet(&["why", &first]);
     assert_eq!(superseded.exit_code, 0, "{superseded:?}");
     for expected in [
         "[superseded]: Keep the greeting short.",
@@ -245,7 +245,7 @@ fn why_room_decisions() {
     assert_eq!(view["supersession"]["successor_id"], json!(successor));
     assert_eq!(view["events"]["delivery_binding_type"], "message_delivered");
 
-    let rejection = o.relay(&["why", &rejected]);
+    let rejection = o.ratchet(&["why", &rejected]);
     assert_eq!(rejection.exit_code, 0, "{rejection:?}");
     assert!(
         rejection.stdout.contains("Accepted by: not applicable"),
@@ -256,7 +256,7 @@ fn why_room_decisions() {
 
     // Graph nodes sort by id, so every cross-record citation lives in
     // `why_missing_historical_links`, where ids are fixed.
-    let text = o.relay(&["why", &successor[..8]]);
+    let text = o.ratchet(&["why", &successor[..8]]);
     assert_eq!(text.exit_code, 0, "{text:?}");
     let view = why_json(&mut o, &successor);
     assert_eq!(view["supersession"]["predecessor_id"], json!(first));
@@ -281,12 +281,12 @@ fn decision_row(id: &str, statement: &str, status: &str, columns: &str, values: 
 fn event_row(room: &str, kind: &str, references: &[String]) -> String {
     format!(
         "INSERT INTO event_log (room_id, sender, type, content, references_json, created_at) \
-         VALUES ('{room}', 'relay:legacy', '{kind}', 'legacy {kind}', '{}', '{TS}');",
+         VALUES ('{room}', 'ratchet:legacy', '{kind}', 'legacy {kind}', '{}', '{TS}');",
         serde_json::to_string(references).expect("references"),
     )
 }
 
-/// Decisions an older Relay recorded without their exchange: canonical
+/// Decisions an older Ratchet recorded without their exchange: canonical
 /// fields on the row, no events, or events that name the exchange without a
 /// `source_reply_id`. Every missing link is reported as a gap.
 #[test]
@@ -295,11 +295,11 @@ fn why_missing_historical_links() {
         return;
     };
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         "agents:\n  pl:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: http://127.0.0.1:9/v1\nroles:\n  planner: pl\n  implementer: pl\n",
     );
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    assert_eq!(o.relay(&["room", "create", "Design"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["room", "create", "Design"]).exit_code, 0);
     let room = ids(&o, "rooms")[0].clone();
 
     // Fixed ids: graph nodes and edges sort by id.
@@ -372,7 +372,7 @@ fn why_missing_historical_links() {
     ]
     .concat());
 
-    let text = o.relay(&["why", &legacy]);
+    let text = o.ratchet(&["why", &legacy]);
     assert_eq!(text.exit_code, 0, "{text:?}");
     for expected in [
         "Recorded on Decision:",
@@ -399,7 +399,7 @@ fn why_missing_historical_links() {
         json!([format!("decision:{rejected}")])
     );
 
-    let text = o.relay(&["why", &recovered]);
+    let text = o.ratchet(&["why", &recovered]);
     assert_eq!(text.exit_code, 0, "{text:?}");
     assert!(
         text.stdout.contains("Proposal: Adopt architecture B."),
@@ -409,7 +409,7 @@ fn why_missing_historical_links() {
     assert_eq!(view["exchange"]["reply_message_id"], json!(reply));
     assert_eq!(view["gaps"], json!(["reply_run"]));
 
-    let text = o.relay(&["why", &rejected]);
+    let text = o.ratchet(&["why", &rejected]);
     assert_eq!(text.exit_code, 0, "{text:?}");
     assert!(
         text.stdout.contains("Proposed by: not recorded"),
@@ -426,7 +426,7 @@ fn why_refusals() {
     let Some(mut o) = Oracle::start("why_refusals", Slice::R7(1)) else {
         return;
     };
-    let uninitialized = o.relay(&["why", "abc"]);
+    let uninitialized = o.ratchet(&["why", "abc"]);
     assert_eq!(uninitialized.exit_code, 1, "{uninitialized:?}");
     assert!(
         uninitialized
@@ -435,18 +435,18 @@ fn why_refusals() {
         "{uninitialized:?}"
     );
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         "agents:\n  pl:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: http://127.0.0.1:9/v1\nroles:\n  planner: pl\n  implementer: pl\n",
     );
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    assert_eq!(o.relay(&["room", "create", "Design"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["room", "create", "Design"]).exit_code, 0);
     let room = ids(&o, "rooms")[0].clone();
     for args in [
         vec!["why", "abc"],
         vec!["why", ""],
         vec!["why", "abc", "--json"],
     ] {
-        let step = o.relay(&args);
+        let step = o.ratchet(&args);
         assert_eq!(step.exit_code, 1, "{step:?}");
         assert!(
             step.stderr
@@ -492,7 +492,7 @@ fn why_refusals() {
     ];
     let mut sql = format!(
         "INSERT INTO tasks (id, title, state, created_at, updated_at) VALUES ('{task}', 'scope', 'created', '{TS}', '{TS}');\
-         INSERT INTO evidence_records (id, kind, task_id, produced_by, created_at) VALUES ('{evidence}', 'tests_passed', '{task}', 'relay:verification', '{TS}');"
+         INSERT INTO evidence_records (id, kind, task_id, produced_by, created_at) VALUES ('{evidence}', 'tests_passed', '{task}', 'ratchet:verification', '{TS}');"
     );
     for (prefix, statement, status, columns, values) in &cases {
         sql.push_str(&decision_row(
@@ -517,7 +517,7 @@ fn why_refusals() {
     }
     o.ledger_sql(&sql);
 
-    let ambiguous = o.relay(&["why", ""]);
+    let ambiguous = o.ratchet(&["why", ""]);
     assert_eq!(ambiguous.exit_code, 1, "{ambiguous:?}");
     for (prefix, expected) in [
         (
@@ -529,19 +529,19 @@ fn why_refusals() {
         ("4d", "superseded decision has no successor"),
         ("5e", "invalid evidence provenance for 'evidence:"),
     ] {
-        let step = o.relay(&["why", &prefix.repeat(16), "--json"]);
+        let step = o.ratchet(&["why", &prefix.repeat(16), "--json"]);
         assert_eq!(step.exit_code, 1, "{prefix}: {step:?}");
         assert!(step.stderr.contains(expected), "{expected}: {step:?}");
         assert!(step.stdout.is_empty(), "{step:?}");
     }
 
     o.ledger_sql("PRAGMA user_version = 8;");
-    let outdated = o.relay(&["why", &"1a".repeat(16)]);
+    let outdated = o.ratchet(&["why", &"1a".repeat(16)]);
     assert_eq!(outdated.exit_code, 1, "{outdated:?}");
     assert!(
         outdated
             .stderr
-            .contains("ERROR ledger schema v8 requires v9; migrate with a normal Relay command"),
+            .contains("ERROR ledger schema v8 requires v9; migrate with a normal Ratchet command"),
         "{outdated:?}"
     );
     o.finish();

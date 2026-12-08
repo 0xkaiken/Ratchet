@@ -1,16 +1,16 @@
-//! Oracle suite harness.
+//! Oracle suite runner.
 //!
-//! Every oracle test drives a `relay` executable through its public surface
+//! Every oracle test drives a `ratchet` executable through its public surface
 //! only (argv, stdout/stderr, exit code, REST/WebSocket, files, the SQLite
 //! ledger), then writes one normalized JSON artifact to
-//! `$RELAY_ORACLE_OUT/<test>.json`.
+//! `$RATCHET_ORACLE_OUT/<test>.json`.
 //! `cargo xtask parity` requires the reference and Rust artifacts of each
 //! test to be identical.
 //!
 //! Environment (set by `cargo xtask oracle`):
-//! * `RELAY_BIN` — the executable under test (required);
-//! * `RELAY_TARGET` — `reference` or `rust`;
-//! * `RELAY_ORACLE_OUT` — artifact directory (optional).
+//! * `RATCHET_BIN` — the executable under test (required);
+//! * `RATCHET_TARGET` — `reference` or `rust`;
+//! * `RATCHET_ORACLE_OUT` — artifact directory (optional).
 
 pub mod fake_openai;
 pub mod http;
@@ -67,7 +67,7 @@ pub struct Step {
     pub stderr: String,
 }
 
-/// A running `relay serve` for the oracle's workspace; killed on drop. Its
+/// A running `ratchet serve` for the oracle's workspace; killed on drop. Its
 /// log output is not observed (uvicorn's lines are not a contract).
 #[derive(Debug)]
 pub struct Server {
@@ -99,7 +99,7 @@ pub struct WsSession {
 pub struct Oracle {
     name: String,
     target: String,
-    relay_bin: PathBuf,
+    ratchet_bin: PathBuf,
     reference_bin: Option<PathBuf>,
     _root: tempfile::TempDir,
     root: PathBuf,
@@ -124,11 +124,11 @@ impl Oracle {
     /// Like [`Oracle::start`], with a custom workspace directory name
     /// (e.g. non-ASCII names).
     pub fn start_in(name: &str, slice: Slice, workspace_dir: &str) -> Option<Oracle> {
-        let relay_bin = PathBuf::from(
-            std::env::var_os("RELAY_BIN")
-                .expect("RELAY_BIN is not set; run the suite through `cargo xtask oracle`"),
+        let ratchet_bin = PathBuf::from(
+            std::env::var_os("RATCHET_BIN")
+                .expect("RATCHET_BIN is not set; run the suite through `cargo xtask oracle`"),
         );
-        let target = std::env::var("RELAY_TARGET").unwrap_or_else(|_| "reference".to_owned());
+        let target = std::env::var("RATCHET_TARGET").unwrap_or_else(|_| "reference".to_owned());
         if target == "rust" && RUST_COMPLETED.is_none_or(|done| slice > done) {
             println!("oracle {name}: skipped on rust until slice {slice:?}");
             return None;
@@ -153,12 +153,12 @@ impl Oracle {
         normalizer.path(&workspace, "<workspace>");
         normalizer.path(&home, "<home>");
         normalizer.path(&root, "<root>");
-        normalizer.path(&fake_harness_path(), "<fake-harness>");
+        normalizer.path(&fake_runner_path(), "<fake-runner>");
 
         let mut oracle = Oracle {
             name: name.to_owned(),
             target,
-            relay_bin,
+            ratchet_bin,
             reference_bin: None,
             _root: tmp,
             env: BTreeMap::new(),
@@ -179,7 +179,7 @@ impl Oracle {
     /// sidecar mode and endpoint additions). Skipped on the reference
     /// target; its artifact is marked `native_only` and parity skips it.
     pub fn native(name: &str, slice: Slice) -> Option<Oracle> {
-        if std::env::var("RELAY_TARGET").as_deref() != Ok("rust") {
+        if std::env::var("RATCHET_TARGET").as_deref() != Ok("rust") {
             println!("oracle {name}: native-only test, runs on the rust target only");
             return None;
         }
@@ -189,15 +189,15 @@ impl Oracle {
     }
 
     /// Start a cross-implementation test: runs only on the Rust target and
-    /// needs `RELAY_REFERENCE_BIN` (set by `cargo xtask oracle --target rust`).
+    /// needs `RATCHET_REFERENCE_BIN` (set by `cargo xtask oracle --target rust`).
     /// Cross tests assert directly and write no artifact.
     pub fn cross(name: &str, slice: Slice) -> Option<Oracle> {
-        if std::env::var("RELAY_TARGET").as_deref() != Ok("rust") {
+        if std::env::var("RATCHET_TARGET").as_deref() != Ok("rust") {
             println!("oracle {name}: cross-implementation test, runs on the rust target only");
             return None;
         }
-        let reference = std::env::var_os("RELAY_REFERENCE_BIN").expect(
-            "RELAY_REFERENCE_BIN is not set; run through `cargo xtask oracle --target rust`",
+        let reference = std::env::var_os("RATCHET_REFERENCE_BIN").expect(
+            "RATCHET_REFERENCE_BIN is not set; run through `cargo xtask oracle --target rust`",
         );
         let mut oracle = Self::start(name, slice)?;
         oracle.reference_bin = Some(PathBuf::from(reference));
@@ -253,7 +253,7 @@ impl Oracle {
         self.git(&["commit", "-q", "--allow-empty", "-m", message]);
     }
 
-    /// Set an environment variable for all following `relay` invocations.
+    /// Set an environment variable for all following `ratchet` invocations.
     pub fn set_env(&mut self, key: &str, value: impl Into<OsString>) {
         self.env.insert(key.to_owned(), value.into());
     }
@@ -268,17 +268,17 @@ impl Oracle {
         self.normalizer.literal(literal, placeholder);
     }
 
-    /// Run `relay <args>` in the workspace; human-readable output.
-    pub fn relay(&mut self, args: &[&str]) -> Step {
-        self.relay_mode(args, OutputMode::Text)
+    /// Run `ratchet <args>` in the workspace; human-readable output.
+    pub fn ratchet(&mut self, args: &[&str]) -> Step {
+        self.ratchet_mode(args, OutputMode::Text)
     }
 
-    /// Run `relay <args>` whose stdout is machine output (JSON).
-    pub fn relay_exact(&mut self, args: &[&str]) -> Step {
-        self.relay_mode(args, OutputMode::Exact)
+    /// Run `ratchet <args>` whose stdout is machine output (JSON).
+    pub fn ratchet_exact(&mut self, args: &[&str]) -> Step {
+        self.ratchet_mode(args, OutputMode::Exact)
     }
 
-    /// Run `relay <args>` with the reference implementation (cross tests).
+    /// Run `ratchet <args>` with the reference implementation (cross tests).
     pub fn reference(&mut self, args: &[&str]) -> Step {
         let bin = self
             .reference_bin
@@ -287,14 +287,14 @@ impl Oracle {
         self.run_bin(&bin, args, OutputMode::Text)
     }
 
-    fn relay_mode(&mut self, args: &[&str], mode: OutputMode) -> Step {
-        let bin = self.relay_bin.clone();
+    fn ratchet_mode(&mut self, args: &[&str], mode: OutputMode) -> Step {
+        let bin = self.ratchet_bin.clone();
         self.run_bin(&bin, args, mode)
     }
 
-    /// Run `relay <args>` with `stdin` as its whole standard input.
-    pub fn relay_stdin(&mut self, args: &[&str], stdin: &str) -> Step {
-        let bin = self.relay_bin.clone();
+    /// Run `ratchet <args>` with `stdin` as its whole standard input.
+    pub fn ratchet_stdin(&mut self, args: &[&str], stdin: &str) -> Step {
+        let bin = self.ratchet_bin.clone();
         self.run_bin_with(&bin, args, OutputMode::Text, Some(stdin))
     }
 
@@ -351,28 +351,28 @@ impl Oracle {
             .extend(relative.iter().map(|s| (*s).to_owned()));
     }
 
-    /// Attach extra observed data (fake server requests, harness records).
+    /// Attach extra observed data (fake server requests, runner records).
     pub fn attach(&mut self, key: &str, value: Value) {
         self.extra.insert(key.to_owned(), value);
     }
 
     /// Read-only view of the workspace ledger.
     pub fn ledger(&self) -> ledger::Ledger {
-        ledger::Ledger::open(&self.workspace.join(".relay").join("relay.sqlite3"))
+        ledger::Ledger::open(&self.workspace.join(".ratchet").join("ratchet.sqlite3"))
     }
 
     /// Write `sql` straight into the workspace ledger. Only for rows no
-    /// current command writes: records an older Relay left behind (decisions
+    /// current command writes: records an older Ratchet left behind (decisions
     /// without their exchange) or a damaged ledger's contradictions.
     pub fn ledger_sql(&self, sql: &str) {
-        let path = self.workspace.join(".relay").join("relay.sqlite3");
+        let path = self.workspace.join(".ratchet").join("ratchet.sqlite3");
         let conn = rusqlite::Connection::open(&path)
             .unwrap_or_else(|err| panic!("open ledger {}: {err}", path.display()));
         conn.execute_batch(sql)
             .unwrap_or_else(|err| panic!("{sql}: {err}"));
     }
 
-    /// Start `relay serve --port <free port> <args>` in the workspace with
+    /// Start `ratchet serve --port <free port> <args>` in the workspace with
     /// the current environment and wait until it accepts connections. The
     /// port becomes the `<server-port>` placeholder.
     pub fn serve(&mut self, args: &[&str]) -> Server {
@@ -381,7 +381,7 @@ impl Oracle {
             .map(|address| address.port())
             .expect("pick a free port");
         self.placeholder(&port.to_string(), "<server-port>");
-        let mut child = Command::new(&self.relay_bin)
+        let mut child = Command::new(&self.ratchet_bin)
             .args(["serve", "--port", &port.to_string()])
             .args(args)
             .current_dir(&self.workspace)
@@ -391,13 +391,13 @@ impl Oracle {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .expect("start relay serve");
+            .expect("start ratchet serve");
         let deadline = Instant::now() + Duration::from_secs(60);
         while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-            if let Some(status) = child.try_wait().expect("poll relay serve") {
-                panic!("relay serve exited before listening: {status}");
+            if let Some(status) = child.try_wait().expect("poll ratchet serve") {
+                panic!("ratchet serve exited before listening: {status}");
             }
-            assert!(Instant::now() < deadline, "relay serve never listened");
+            assert!(Instant::now() < deadline, "ratchet serve never listened");
             std::thread::sleep(Duration::from_millis(50));
         }
         Server {
@@ -407,14 +407,14 @@ impl Oracle {
         }
     }
 
-    /// Start `relay serve --sidecar --workspace <workspace>`, write `token`
+    /// Start `ratchet serve --sidecar --workspace <workspace>`, write `token`
     /// as the first line of its stdin (kept open), and wait for the ready
     /// line, which is recorded as a step and returned parsed. The port
     /// becomes the `<server-port>` placeholder.
     pub fn sidecar(&mut self, token: &str) -> (Server, Value) {
         let workspace = self.workspace.to_string_lossy().into_owned();
         let args = ["serve", "--sidecar", "--workspace", workspace.as_str()];
-        let mut child = Command::new(&self.relay_bin)
+        let mut child = Command::new(&self.ratchet_bin)
             .args(args)
             .current_dir(&self.root)
             .env_clear()
@@ -423,7 +423,7 @@ impl Oracle {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .expect("start relay serve --sidecar");
+            .expect("start ratchet serve --sidecar");
         let mut stdin = child.stdin.take().expect("sidecar stdin");
         writeln!(stdin, "{token}").expect("write sidecar token");
         stdin.flush().expect("flush sidecar token");
@@ -586,7 +586,7 @@ impl Oracle {
 
     /// Normalize everything observed and write the artifact.
     pub fn finish(mut self) {
-        let ledger_path = self.workspace.join(".relay").join("relay.sqlite3");
+        let ledger_path = self.workspace.join(".ratchet").join("ratchet.sqlite3");
         let ledger = if ledger_path.exists() {
             ledger::Ledger::open(&ledger_path).dump()
         } else {
@@ -629,7 +629,7 @@ impl Oracle {
             artifact["native_only"] = Value::Bool(true);
         }
 
-        if let Some(out) = std::env::var_os("RELAY_ORACLE_OUT") {
+        if let Some(out) = std::env::var_os("RATCHET_ORACLE_OUT") {
             let out = PathBuf::from(out);
             std::fs::create_dir_all(&out).expect("create oracle out dir");
             let text = serde_json::to_string_pretty(&artifact).expect("serialize artifact");
@@ -749,7 +749,7 @@ fn workspace_listing(workspace: &Path) -> Vec<String> {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
-                // Git internals (object ids embed commit times) are not Relay's output.
+                // Git internals (object ids embed commit times) are not Ratchet's output.
                 if entry.file_name() != ".git" {
                     pending.push(path);
                 }
@@ -782,21 +782,21 @@ fn target_dir() -> PathBuf {
         .expect("test binary lives in <target>/<profile>/deps")
 }
 
-/// Path of the fake harness binary cargo builds next to the test binaries.
-pub fn fake_harness_path() -> PathBuf {
+/// Path of the fake runner binary cargo builds next to the test binaries.
+pub fn fake_runner_path() -> PathBuf {
     let exe = std::env::current_exe().expect("current test executable");
     let profile_dir = exe.ancestors().nth(2).expect("<target>/<profile>");
     let name = if cfg!(windows) {
-        "fake-harness.exe"
+        "fake-runner.exe"
     } else {
-        "fake-harness"
+        "fake-runner"
     };
     canonical(&profile_dir.join(name))
 }
 
-/// Same as [`fake_harness_path`], as a string for configs.
-pub fn fake_harness() -> String {
-    fake_harness_path().to_string_lossy().into_owned()
+/// Same as [`fake_runner_path`], as a string for configs.
+pub fn fake_runner() -> String {
+    fake_runner_path().to_string_lossy().into_owned()
 }
 
 /// Quote a path for a single-quoted YAML scalar.

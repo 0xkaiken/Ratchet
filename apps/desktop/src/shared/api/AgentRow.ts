@@ -6,11 +6,11 @@
  */
 export type AgentRow = { name: string, backend: string, adapter: string, 
 /**
- * Model, or `-`; harness agents with a `harness:` block append
+ * Model, or `-`; runner agents with a `runner:` block append
  * ` · grant:<grant|default>`.
  */
 model_display: string, 
 /**
- * `configured`, `not configured` or `harness-owned auth`.
+ * `configured`, `not configured` or `runner-owned auth`.
  */
 auth: string, configured_model?: string, };

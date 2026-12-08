@@ -6,14 +6,17 @@ import { ErrorBox } from '@/components/common'
 import { Button } from '@/components/ui/button'
 import { Field, Select } from '@/components/ui/field'
 import { useAgents, useSettings } from '@/lib/queries'
-import { relay, unwrap } from '@/lib/relay'
+import { ratchet, unwrap } from '@/lib/ratchet'
 
 const MCP_ADAPTERS = ['codex_cli', 'codex', 'claude_code']
 
 export function McpSettings({ workspace }: { workspace: string }) {
   const agents = useAgents(workspace)
   const [agent, setAgent] = useState('')
-  const eligible = agents.data?.filter((item) => item.backend === 'harness' && MCP_ADAPTERS.includes(item.adapter)) ?? []
+  const eligible =
+    agents.data?.filter(
+      (item) => (item.backend === 'runner' || item.backend === 'harness') && MCP_ADAPTERS.includes(item.adapter),
+    ) ?? []
   const selected = eligible.find((item) => item.name === agent)?.name ?? eligible[0]?.name
   return (
     <section
@@ -52,7 +55,7 @@ function AgentServers({ workspace, agent }: { workspace: string; agent: string }
   const [draft, setDraft] = useState<string[] | null>(null)
   const registry = useQuery({
     queryKey: ['mcp-servers', workspace, agent],
-    queryFn: () => unwrap<McpServerOption[]>(relay().agentMcpServers({ workspace, agent })),
+    queryFn: () => unwrap<McpServerOption[]>(ratchet().agentMcpServers({ workspace, agent })),
     staleTime: 30_000,
     retry: false,
   })
@@ -60,7 +63,7 @@ function AgentServers({ workspace, agent }: { workspace: string; agent: string }
   const checked = draft ?? saved ?? []
   const dirty = !saved || checked.length !== saved.length || checked.some((name) => !saved.includes(name))
   const save = useMutation({
-    mutationFn: () => unwrap(relay().setSettings({ mcpSelection: { workspace, agent, servers: checked } })),
+    mutationFn: () => unwrap(ratchet().setSettings({ mcpSelection: { workspace, agent, servers: checked } })),
     onSuccess: (value) => {
       queries.setQueryData(['settings'], value)
       setDraft(null)

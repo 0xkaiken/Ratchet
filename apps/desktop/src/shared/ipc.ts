@@ -1,10 +1,10 @@
-// The IPC contract: every `window.relay` method's input schema (validated
+// The IPC contract: every `window.ratchet` method's input schema (validated
 // in the main process before anything reaches the sidecar) and the REST
 // request it maps to (plan §5, §6; endpoints in docs/plans).
 
 import { z } from 'zod'
 
-import type { AppMethod, RelayMethod } from './methods'
+import type { AppMethod, RatchetMethod } from './methods'
 
 /** The main process's key for an open workspace. */
 const workspace = z.string().regex(/^[0-9a-f]{16}$/, 'unknown workspace key')
@@ -40,17 +40,17 @@ const role = z.enum([
 
 const messageType = z.string().min(1).max(64)
 
-/** A relay.yaml agent name the app will write: a plain word. */
+/** A ratchet.yaml agent name the app will write: a plain word. */
 const agentName = z
   .string()
   .regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/, 'letters, digits, - and _, starting with a letter')
-const harnessAdapter = z.enum(['claude_code', 'codex_cli', 'antigravity_cli'])
-export type HarnessAdapter = z.infer<typeof harnessAdapter>
+const runnerAdapter = z.enum(['claude_code', 'codex_cli', 'antigravity_cli'])
+export type RunnerAdapter = z.infer<typeof runnerAdapter>
 
 const onlyWorkspace = z.object({ workspace }).strict()
 const withId = z.object({ workspace, id }).strict()
 
-export const relaySchemas = {
+export const ratchetSchemas = {
   status: onlyWorkspace,
   statusReport: onlyWorkspace,
   agentModels: z.object({ workspace, agent: z.string().min(1).max(200) }).strict(),
@@ -139,9 +139,9 @@ export const relaySchemas = {
     .strict(),
   operations: onlyWorkspace,
   operation: withId,
-} satisfies Record<RelayMethod, z.ZodType>
+} satisfies Record<RatchetMethod, z.ZodType>
 
-export type RelayInput<M extends RelayMethod> = z.input<(typeof relaySchemas)[M]>
+export type RatchetInput<M extends RatchetMethod> = z.input<(typeof ratchetSchemas)[M]>
 
 export interface HttpRequest {
   method: 'GET' | 'POST'
@@ -157,10 +157,10 @@ const post = (path: string, body: Record<string, unknown> = {}): HttpRequest => 
   body,
 })
 
-type Parsed<M extends RelayMethod> = z.output<(typeof relaySchemas)[M]>
+type Parsed<M extends RatchetMethod> = z.output<(typeof ratchetSchemas)[M]>
 
 /** The REST request for each method (validated input in, request out). */
-export const relayRequests: { [M in RelayMethod]: (input: Parsed<M>) => HttpRequest } = {
+export const ratchetRequests: { [M in RatchetMethod]: (input: Parsed<M>) => HttpRequest } = {
   status: () => get('/v1/status'),
   statusReport: () => get('/v1/status/report'),
   agentModels: (i) => get(`/v1/agents/${seg(i.agent)}/models`),
@@ -243,7 +243,7 @@ export const relayRequests: { [M in RelayMethod]: (input: Parsed<M>) => HttpRequ
   operation: (i) => get(`/v1/operations/${seg(i.id)}`),
 }
 
-/** What every `window.relay` call resolves to; IPC never throws. */
+/** What every `window.ratchet` call resolves to; IPC never throws. */
 export type ApiResult<T = unknown> =
   | { ok: true; status: number; data: T }
   | { ok: false; status: number; code: string; message: string }
@@ -274,7 +274,7 @@ export const appSchemas = {
     .object({
       workspace,
       name: agentName,
-      adapter: harnessAdapter,
+      adapter: runnerAdapter,
       grant: z.enum(['read_only', 'workspace_write']).optional(),
     })
     .strict(),
@@ -317,13 +317,13 @@ export interface Settings {
   mcpServers: z.infer<typeof mcpServers>
 }
 
-/** The Agents screen's view of relay.yaml and of this computer. */
+/** The Agents screen's view of ratchet.yaml and of this computer. */
 export interface AgentSetup {
   agents: { name: string; adapter: string }[]
   /** Role → agent name, as bound under `roles:`. */
   roles: Record<string, string>
-  harnesses: {
-    adapter: HarnessAdapter
+  runners: {
+    adapter: RunnerAdapter
     label: string
     command: string
     /** Whether its adapter accepts a grant that lets it change files. */
@@ -339,7 +339,7 @@ export interface SidecarStateEvent {
   state: SidecarState
 }
 
-export interface RelayEvent {
+export interface RatchetEvent {
   workspace: string
   event: Record<string, unknown> & { sequence: number; type: string }
 }

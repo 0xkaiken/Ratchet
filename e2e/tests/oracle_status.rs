@@ -1,6 +1,6 @@
-//! `relay status`: not-initialized hint, agent table, key presence.
+//! `ratchet status`: not-initialized hint, agent table, key presence.
 
-use relay_e2e::{Oracle, Slice, fake_harness_path, yaml_path};
+use ratchet_e2e::{Oracle, Slice, fake_runner_path, yaml_path};
 
 #[test]
 fn status_uninitialized() {
@@ -8,10 +8,10 @@ fn status_uninitialized() {
         return;
     };
 
-    let step = o.relay(&["status"]);
+    let step = o.ratchet(&["status"]);
     assert!(step.stdout.contains("not initialized"), "{step:?}");
     assert!(
-        !o.workspace().join(".relay").exists(),
+        !o.workspace().join(".ratchet").exists(),
         "status must not initialize"
     );
 
@@ -25,7 +25,7 @@ fn status_reports_agents_and_key_presence() {
     };
 
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         &format!(
             "agents:\n\
              \x20 gpt:\n\
@@ -33,21 +33,21 @@ fn status_reports_agents_and_key_presence() {
              \x20   adapter: openai\n\
              \x20   model: gpt-4o-mini\n\
              \x20 codex:\n\
-             \x20   backend: harness\n\
+             \x20   backend: runner\n\
              \x20   adapter: codex_cli\n\
-             \x20   harness:\n\
+             \x20   runner:\n\
              \x20     executable_path: {}\n\
              \x20     grant: workspace_write\n\
              \x20 claude:\n\
-             \x20   backend: harness\n\
+             \x20   backend: runner\n\
              \x20   adapter: claude_code\n",
-            yaml_path(&fake_harness_path())
+            yaml_path(&fake_runner_path())
         ),
     );
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
     o.remove_env("OPENAI_API_KEY");
-    let without_key = o.relay(&["status"]);
+    let without_key = o.ratchet(&["status"]);
     assert_eq!(without_key.exit_code, 0, "{without_key:?}");
     assert!(
         without_key.stdout.contains("not configured"),
@@ -55,14 +55,14 @@ fn status_reports_agents_and_key_presence() {
     );
 
     o.set_env("OPENAI_API_KEY", "sk-oracle-test-key");
-    let with_key = o.relay(&["status"]);
+    let with_key = o.ratchet(&["status"]);
     assert_eq!(with_key.exit_code, 0, "{with_key:?}");
     assert!(
         !with_key.stdout.contains("sk-oracle-test-key"),
         "status must never print keys"
     );
     assert!(
-        with_key.stdout.contains("harness-owned auth"),
+        with_key.stdout.contains("runner-owned auth"),
         "{with_key:?}"
     );
 

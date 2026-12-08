@@ -24,7 +24,7 @@ declare module '@tanstack/react-router' {
 // Follow the OS theme until Settings say otherwise (design §5).
 const dark = window.matchMedia('(prefers-color-scheme: dark)')
 const applyTheme = (): void => {
-  void window.relay.getSettings().then((result) => {
+  void window.ratchet.getSettings().then((result) => {
     const theme = result.ok ? result.data.theme : 'system'
     const isDark = theme === 'dark' || (theme === 'system' && dark.matches)
     document.documentElement.classList.toggle('dark', isDark)

@@ -16,7 +16,7 @@ import { startUpdates } from './updater'
 import { Workspaces } from './workspaces'
 
 // Tests and development point the app at a scratch profile and binary.
-if (process.env.RELAY_DESKTOP_USER_DATA) app.setPath('userData', process.env.RELAY_DESKTOP_USER_DATA)
+if (process.env.RATCHET_DESKTOP_USER_DATA) app.setPath('userData', process.env.RATCHET_DESKTOP_USER_DATA)
 
 const devUrl = (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) || undefined
 const rendererDir = join(__dirname, '../renderer')
@@ -25,10 +25,10 @@ protocol.registerSchemesAsPrivileged([
   { scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ])
 
-/** The bundled `relay` binary (plan §6 Packaging), or a development build. */
-function relayBinary(): string {
-  const exe = process.platform === 'win32' ? 'relay.exe' : 'relay'
-  if (process.env.RELAY_BIN) return process.env.RELAY_BIN
+/** The bundled `ratchet` binary (plan §6 Packaging), or a development build. */
+function ratchetBinary(): string {
+  const exe = process.platform === 'win32' ? 'ratchet.exe' : 'ratchet'
+  if (process.env.RATCHET_BIN) return process.env.RATCHET_BIN
   if (app.isPackaged) return join(process.resourcesPath, 'bin', exe)
   return join(app.getAppPath(), '..', '..', 'target', 'debug', exe)
 }
@@ -91,7 +91,7 @@ function createWindow(): BrowserWindow {
     minWidth: 960,
     minHeight: 640,
     show: false,
-    title: 'Relay',
+    title: 'Ratchet',
     backgroundColor: chrome().color,
     ...(overlaysTitleBar
       ? { titleBarStyle: 'hidden' as const, titleBarOverlay: { ...chrome(), height: TITLE_BAR_HEIGHT } }
@@ -124,13 +124,13 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   const settings = new SettingsStore(app.getPath('userData'))
-  const workspaces = new Workspaces(relayBinary(), settings.file)
+  const workspaces = new Workspaces(ratchetBinary(), settings.file)
   workspaces.on('event', (workspace, event) => broadcast(EVENT_CHANNEL, { workspace, event }))
   workspaces.on('state', (workspace, state) => broadcast(SIDECAR_CHANNEL, { workspace, state }))
 
-  if (process.env.RELAY_DESKTOP_TEST === '1') {
+  if (process.env.RATCHET_DESKTOP_TEST === '1') {
     Object.assign(globalThis, {
-      __relayTest: {
+      __ratchetTest: {
         sidecarPids: () => workspaces.pids(),
       },
     })
@@ -156,7 +156,7 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc(workspaces, settings, devUrl)
     createWindow()
     startUpdates()
-    const initial = process.env.RELAY_DESKTOP_OPEN
+    const initial = process.env.RATCHET_DESKTOP_OPEN
     if (initial) {
       try {
         settings.remember((await workspaces.open(initial)).path)

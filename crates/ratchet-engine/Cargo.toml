@@ -1,0 +1,22 @@
+[package]
+name = "ratchet-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ratchet-domain = { workspace = true }
+ratchet-store = { workspace = true }
+ratchet-config = { workspace = true }
+ratchet-runner = { workspace = true }
+rusqlite = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

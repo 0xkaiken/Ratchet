@@ -1,4 +1,4 @@
-//! Regenerate `crates/relay-store/src/migrations_generated.rs` from the
+//! Regenerate `crates/ratchet-store/src/migrations_generated.rs` from the
 //! pinned reference's `relay/storage/db.py` (`--check`: fail on drift).
 
 use std::process::Command;
@@ -43,7 +43,7 @@ pub fn run(args: &[String]) -> Result<()> {
 
     let target = repo_root()
         .join("crates")
-        .join("relay-store")
+        .join("ratchet-store")
         .join("src")
         .join("migrations_generated.rs");
     let current = std::fs::read_to_string(&target).unwrap_or_default();

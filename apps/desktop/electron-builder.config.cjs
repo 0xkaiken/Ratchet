@@ -1,4 +1,4 @@
-// Packaging (plan §6 Packaging, R8.6, R9). One `relay` binary per arch is
+// Packaging (plan §6 Packaging, R8.6, R9). One `ratchet` binary per arch is
 // staged into resources/bin/<arch> (scripts/stage-sidecar.mjs) and ships in
 // extraResources/bin, where the app resolves it from process.resourcesPath.
 // Windows and Linux build an installer for every arch that is staged;
@@ -8,7 +8,7 @@
 // * Windows: Azure Trusted Signing when AZURE_TRUSTED_SIGNING_ENDPOINT is
 //   set, else signtool with WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD (a
 //   certificate file; CSC_LINK when only Windows is signed). Both the
-//   Electron exe and the bundled relay.exe are signed.
+//   Electron exe and the bundled ratchet.exe are signed.
 // * macOS: Developer ID from CSC_LINK, hardened runtime, notarized with
 //   APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID; the sidecar is
 //   signed as a nested binary.
@@ -30,18 +30,18 @@ const { existsSync } = require('node:fs')
 const { join } = require('node:path')
 
 const staged = ['x64', 'arm64'].filter((arch) => existsSync(join(__dirname, 'resources', 'bin', arch)))
-if (staged.length === 0) throw new Error('no relay binary staged; run `npm run stage`')
+if (staged.length === 0) throw new Error('no ratchet binary staged; run `npm run stage`')
 
 /** @type {import('electron-builder').Configuration} */
 module.exports = {
-  appId: 'com.utkuvibing.relay',
-  productName: 'Relay',
+  appId: 'com.0xkaiken.ratchet',
+  productName: 'Ratchet',
   copyright: 'Copyright © Utku Şahin',
   directories: { output: 'dist', buildResources: 'build' },
   files: ['out/**', 'package.json'],
-  extraResources: [{ from: 'resources/bin/${arch}', to: 'bin', filter: ['relay', 'relay.exe'] }],
+  extraResources: [{ from: 'resources/bin/${arch}', to: 'bin', filter: ['ratchet', 'ratchet.exe'] }],
   asar: true,
-  publish: [{ provider: 'github', owner: 'utkuvibing', repo: 'relay-rewrite', releaseType: 'draft' }],
+  publish: [{ provider: 'github', owner: '0xkaiken', repo: 'Ratchet', releaseType: 'draft' }],
   win: {
     // With both archs staged, NSIS builds an installer per arch plus one
     // for both, all listed in latest.yml (the updater picks the machine's
@@ -71,7 +71,7 @@ module.exports = {
     hardenedRuntime: true,
     notarize: Boolean(process.env.APPLE_ID && process.env.APPLE_APP_SPECIFIC_PASSWORD && process.env.APPLE_TEAM_ID),
     // The staged sidecar is already a universal (lipo) binary.
-    x64ArchFiles: 'Contents/Resources/bin/relay',
+    x64ArchFiles: 'Contents/Resources/bin/ratchet',
   },
   linux: {
     target: [
@@ -79,7 +79,7 @@ module.exports = {
       { target: 'deb', arch: staged },
     ],
     category: 'Development',
-    executableName: 'relay-desktop',
+    executableName: 'ratchet-desktop',
     maintainer: 'Utku Şahin <utku1551@gmail.com>',
   },
 }

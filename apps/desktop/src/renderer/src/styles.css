@@ -319,7 +319,7 @@ body {
 }
 
 /* Luminous glass-rimmed plasma orb (pure circle contrasting with sharp architectural planes). */
-.relay-orb {
+.ratchet-orb {
   position: relative;
   box-shadow:
     inset 0 1.5px 2px rgb(255 255 255 / 0.54),
@@ -328,7 +328,7 @@ body {
 }
 
 /* Native select chevron refined for dark obsidian & light paper surfaces. */
-select.relay-select {
+select.ratchet-select {
   appearance: none;
   padding-right: 28px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237b839a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");

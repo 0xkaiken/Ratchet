@@ -1,4 +1,4 @@
-//! Read-only access to a workspace ledger (`.relay/relay.sqlite3`).
+//! Read-only access to a workspace ledger (`.ratchet/ratchet.sqlite3`).
 
 use std::path::Path;
 

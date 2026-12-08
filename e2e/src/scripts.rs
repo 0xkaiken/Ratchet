@@ -1,4 +1,4 @@
-//! Fake-harness script steps shared by the build and signal oracles: codex
+//! Fake-runner script steps shared by the build and signal oracles: codex
 //! `exec --json` transcripts, workspace edits and the stage outputs a build
 //! consumes (plan, review verdicts, stage signals).
 
@@ -26,9 +26,9 @@ pub fn codex_edit(text: &str, files: &[(&str, &str)]) -> Value {
     step
 }
 
-/// A harness run that fails (non-zero exit, no transcript).
+/// A runner run that fails (non-zero exit, no transcript).
 pub fn failing_step() -> Value {
-    json!({"stderr": "fake harness failure", "exit_code": 1})
+    json!({"stderr": "fake runner failure", "exit_code": 1})
 }
 
 pub fn plan_step() -> Value {
@@ -39,7 +39,7 @@ pub fn plan_step() -> Value {
 
 pub fn review_pass() -> Value {
     codex_step(
-        &json!({"schema_version": "relay.review.v1", "verdict": "pass", "summary": "Looks right.", "findings": []})
+        &json!({"schema_version": "ratchet.review.v1", "verdict": "pass", "summary": "Looks right.", "findings": []})
             .to_string(),
     )
 }
@@ -47,7 +47,7 @@ pub fn review_pass() -> Value {
 pub fn review_findings() -> Value {
     codex_step(
         &json!({
-            "schema_version": "relay.review.v1",
+            "schema_version": "ratchet.review.v1",
             "verdict": "findings",
             "summary": "Greeting is not polite enough.",
             "findings": [{
@@ -64,10 +64,10 @@ pub fn review_findings() -> Value {
     )
 }
 
-/// A `relay.stage_signal.v1` object as a run's whole output.
+/// A `ratchet.stage_signal.v1` object as a run's whole output.
 pub fn signal(kind: &str, to_role: &str, body: &str) -> String {
     json!({
-        "schema_version": "relay.stage_signal.v1",
+        "schema_version": "ratchet.stage_signal.v1",
         "kind": kind,
         "to_role": to_role,
         "body": body,

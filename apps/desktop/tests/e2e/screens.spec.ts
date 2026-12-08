@@ -15,8 +15,8 @@ import { type ElectronApplication, type Page, _electron as electron, expect, tes
 
 const debug = resolve(__dirname, '../../../../target/debug')
 const exe = (name: string) => join(debug, process.platform === 'win32' ? `${name}.exe` : name)
-const binary = process.env.RELAY_BIN ?? exe('relay')
-const fakeHarness = exe('fake-harness')
+const binary = process.env.RATCHET_BIN ?? exe('ratchet')
+const fakeRunner = exe('fake-runner')
 const yaml = (path: string) => `'${path.replaceAll('\\', '/')}'`
 /** Screenshots of each screen, kept with the test results for review. */
 const shot = (page: Page, name: string) =>
@@ -27,7 +27,7 @@ let running: ElectronApplication | null = null
 let fake: Server | null = null
 
 test.beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'relay-desktop-screens-'))
+  root = mkdtempSync(join(tmpdir(), 'ratchet-desktop-screens-'))
 })
 
 test.afterEach(async () => {
@@ -89,9 +89,9 @@ async function open(dir: string, baseUrl?: string, env?: Record<string, string>)
     args: [resolve(__dirname, '../..')],
     env: {
       ...process.env,
-      RELAY_BIN: binary,
-      RELAY_DESKTOP_USER_DATA: join(root, 'profile'),
-      RELAY_DESKTOP_OPEN: dir,
+      RATCHET_BIN: binary,
+      RATCHET_DESKTOP_USER_DATA: join(root, 'profile'),
+      RATCHET_DESKTOP_OPEN: dir,
       OPENAI_API_KEY: 'sk-e2e-test-key',
       ...(baseUrl ? { OPENAI_BASE_URL: baseUrl } : {}),
       ...env,
@@ -130,21 +130,21 @@ test('a build parks for approval and a deliberate approval closes it', async () 
       steps: [
         codexStep('## Goal\nGreet.\n## Steps\n1. Write hello.txt\n## Files\nhello.txt\n## Verification\nhello.txt contains hello'),
         codexStep('wrote hello.txt', { 'hello.txt': 'hello world\n' }),
-        codexStep(JSON.stringify({ schema_version: 'relay.review.v1', verdict: 'pass', summary: 'Looks right.', findings: [] })),
+        codexStep(JSON.stringify({ schema_version: 'ratchet.review.v1', verdict: 'pass', summary: 'Looks right.', findings: [] })),
       ],
     }),
   )
   const dir = workspace(
     {
-      '.gitignore': '.relay/\n',
+      '.gitignore': '.ratchet/\n',
       'README.md': '# demo\n',
-      'relay.yaml': [
+      'ratchet.yaml': [
         'agents:',
         '  codex:',
-        '    backend: harness',
+        '    backend: runner',
         '    adapter: codex_cli',
-        '    harness:',
-        `      executable_path: ${yaml(fakeHarness)}`,
+        '    runner:',
+        `      executable_path: ${yaml(fakeRunner)}`,
         `      extra_args: ['--fake-script', ${yaml(script)}]`,
         '      grant: workspace_write',
         '      timeout_seconds: 30',
@@ -157,7 +157,7 @@ test('a build parks for approval and a deliberate approval closes it', async () 
         '  planner: api',
         '  implementer: codex',
         'verification:',
-        `  program: ${yaml(fakeHarness)}`,
+        `  program: ${yaml(fakeRunner)}`,
         "  args: ['--fake-check', 'hello.txt', 'hello']",
         '  timeout_seconds: 30',
         '',
@@ -205,7 +205,7 @@ test('a build parks for approval and a deliberate approval closes it', async () 
 test('your name is set once from the title bar', async () => {
   const page = await open(
     workspace({
-      'relay.yaml': ['agents:', '  gpt: { backend: api, adapter: openai, model: m }', 'roles:', '  planner: gpt', ''].join(
+      'ratchet.yaml': ['agents:', '  gpt: { backend: api, adapter: openai, model: m }', 'roles:', '  planner: gpt', ''].join(
         '\n',
       ),
     }),
@@ -251,10 +251,10 @@ test('the saved theme is applied and survives a reload', async () => {
 test('a coding agent found on this computer is added, given a role and removed', async () => {
   const bin = join(root, 'bin')
   mkdirSync(bin)
-  copyFileSync(fakeHarness, join(bin, process.platform === 'win32' ? 'codex.exe' : 'codex'))
-  // `relay init` writes the default relay.yaml: one API agent, no coding agent.
+  copyFileSync(fakeRunner, join(bin, process.platform === 'win32' ? 'codex.exe' : 'codex'))
+  // `ratchet init` writes the default ratchet.yaml: one API agent, no coding agent.
   const dir = workspace({})
-  const config = () => readFileSync(join(dir, 'relay.yaml'), 'utf8')
+  const config = () => readFileSync(join(dir, 'ratchet.yaml'), 'utf8')
   const page = await open(dir, undefined, { PATH: `${bin}${delimiter}${process.env.PATH}` })
 
   // With no role bound, a Room has no seats: the dialog says where to fix that.
@@ -279,9 +279,9 @@ test('a coding agent found on this computer is added, given a role and removed',
   await expect(codex.getByRole('button', { name: 'Remove codex' })).toBeDisabled()
   await shot(page, 'agents-setup')
 
-  // Written to relay.yaml, with the rest of the file kept.
+  // Written to ratchet.yaml, with the rest of the file kept.
   expect(config()).toContain('# API keys come from the environment; never put them in this file.')
-  expect(config()).toContain(['    adapter: codex_cli', '    harness:', '      grant: workspace_write'].join('\n'))
+  expect(config()).toContain(['    adapter: codex_cli', '    runner:', '      grant: workspace_write'].join('\n'))
   expect(config()).toContain(['roles:', '  implementer: codex'].join('\n'))
 
   // The engine reads the new file: a new Room seats the implementer.
@@ -301,7 +301,7 @@ test('a coding agent found on this computer is added, given a role and removed',
 
 test('a discussion says which roles it still needs, and the engine\'s refusal is shown', async () => {
   const dir = workspace({
-    'relay.yaml': ['agents:', '  gpt: { backend: api, adapter: openai, model: m }', 'roles:', '  planner: gpt', ''].join(
+    'ratchet.yaml': ['agents:', '  gpt: { backend: api, adapter: openai, model: m }', 'roles:', '  planner: gpt', ''].join(
       '\n',
     ),
     'protocols/debate.yaml': readFileSync(resolve(__dirname, '../../../../protocols/debate.yaml'), 'utf8'),
@@ -337,8 +337,8 @@ test('a discussion says which roles it still needs, and the engine\'s refusal is
 test('Settings keeps the selected MCP servers for each agent', async () => {
   const registry = join(root, 'registry')
   mkdirSync(registry)
-  copyFileSync(fakeHarness, join(registry, process.platform === 'win32' ? 'codex.exe' : 'codex'))
-  writeFileSync(join(registry, 'relay-test-mcp.json'), JSON.stringify([
+  copyFileSync(fakeRunner, join(registry, process.platform === 'win32' ? 'codex.exe' : 'codex'))
+  writeFileSync(join(registry, 'ratchet-test-mcp.json'), JSON.stringify([
     { name: 'solidworks', enabled: true },
     { name: 'other', enabled: true },
     { name: 'codex_app', enabled: false },
@@ -350,15 +350,15 @@ test('Settings keeps the selected MCP servers for each agent', async () => {
   const record = join(root, 'record.json')
   writeFileSync(script, JSON.stringify({ ...codexStep('Checked MCP selection.'), record }))
   const dir = workspace({
-    'relay.yaml': [
+    'ratchet.yaml': [
       'agents:',
       '  codex:',
-      '    backend: harness',
+      '    backend: runner',
       '    adapter: codex_cli',
-      '    harness:',
+      '    runner:',
       '      grant: workspace_write',
       `      extra_args: ['--fake-script', ${yaml(script)}]`,
-      '  claude: { backend: harness, adapter: claude_code }',
+      '  claude: { backend: runner, adapter: claude_code }',
       'roles:',
       '  planner: codex',
       '',
@@ -421,7 +421,7 @@ test('an agent answers Ask and a Room seat answers in the feed', async () => {
   const agent = (name: string) =>
     [`  ${name}:`, '    backend: api', '    adapter: openai_compatible', '    model: e2e-model', `    base_url: ${baseUrl}`]
   const dir = workspace({
-    'relay.yaml': ['agents:', ...agent('pl'), ...agent('codex'), 'roles:', '  planner: pl', '  implementer: codex', ''].join(
+    'ratchet.yaml': ['agents:', ...agent('pl'), ...agent('codex'), 'roles:', '  planner: pl', '  implementer: codex', ''].join(
       '\n',
     ),
   })

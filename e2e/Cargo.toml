@@ -1,6 +1,6 @@
 [package]
-name = "relay-e2e"
-description = "Black-box oracle suite: runs a `relay` executable (RELAY_BIN) and records normalized artifacts."
+name = "ratchet-e2e"
+description = "Black-box oracle suite: runs a `ratchet` executable (RATCHET_BIN) and records normalized artifacts."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "fake-harness"
-path = "src/bin/fake-harness.rs"
+name = "fake-runner"
+path = "src/bin/fake-runner.rs"
 
 [dependencies]
 regex = { workspace = true }

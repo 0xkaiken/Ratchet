@@ -1,5 +1,5 @@
 //! Regenerate the desktop app's TypeScript wire types
-//! (`apps/desktop/src/shared/api/`) from the `relay-api` DTOs through
+//! (`apps/desktop/src/shared/api/`) from the `ratchet-api` DTOs through
 //! ts-rs (`--check`: fail on drift).
 
 use std::collections::BTreeMap;
@@ -21,7 +21,7 @@ pub fn run(args: &[String]) -> Result<()> {
     // tests run.
     run_checked(
         cargo()
-            .args(["test", "--quiet", "-p", "relay-api"])
+            .args(["test", "--quiet", "-p", "ratchet-api"])
             .env("TS_RS_EXPORT_DIR", &out),
     )?;
     let generated = read_dir(&out)?;

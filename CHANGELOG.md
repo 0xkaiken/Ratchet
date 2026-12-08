@@ -1,11 +1,25 @@
 # Changelog
 
-All notable changes to Relay's native build. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
-uses [Semantic Versioning](https://semver.org/). A release's section is its
-GitHub release notes (`cargo xtask release-check --notes-out`).
+All notable changes to Ratchet (formerly Relay's native rewrite). The format
+follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
+project uses [Semantic Versioning](https://semver.org/). A release's section
+is its GitHub release notes (`cargo xtask release-check --notes-out`).
 
 ## [Unreleased]
+
+### Changed
+
+- Rebranded the project from **Relay** to **Ratchet**:
+  - Renamed Rust crates (`ratchet-*`, including `ratchet-runner` and
+    `ratchet-e2e`), CLI binary (`ratchet`), workspace layout (`.ratchet/`,
+    `ratchet.yaml`, `.ratchet/ratchet.sqlite3`), schemas (`ratchet.*.v1`),
+    system actor prefix (`ratchet:*`), and environment variables (`RATCHET_*`).
+  - Rebranded the Electron desktop app to **Ratchet** (`ratchet-desktop`,
+    `app://ratchet`, `window.ratchet`, `com.0xkaiken.ratchet`).
+  - Replaced `harness` terminology with `runner` across code, UI, docs, and
+    `ratchet.yaml` (`backend: runner`, `runner:` block), keeping
+    backward-compatibility aliases for legacy `backend: harness` and
+    `harness:` config blocks.
 
 ## [0.2.0] - 2026-11-21
 
@@ -63,5 +77,5 @@ executable and Relay Desktop, replacing the Python implementation
   native build does not reproduce (for example rich markup in model output
   is printed verbatim instead of being interpreted).
 
-[Unreleased]: https://github.com/utkuvibing/relay-rewrite/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/utkuvibing/relay-rewrite/releases/tag/v0.2.0
+[Unreleased]: https://github.com/0xkaiken/Ratchet/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/0xkaiken/Ratchet/releases/tag/v0.2.0

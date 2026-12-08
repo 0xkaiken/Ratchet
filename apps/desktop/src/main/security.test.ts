@@ -17,7 +17,7 @@ describe('security baseline', () => {
   })
 
   it('navigates only within the app', () => {
-    expect(isAppUrl('app://relay/w/abc', undefined)).toBe(true)
+    expect(isAppUrl('app://ratchet/w/abc', undefined)).toBe(true)
     expect(isAppUrl('https://example.com/', undefined)).toBe(false)
     expect(isAppUrl('http://localhost:5173/', undefined)).toBe(false)
     expect(isAppUrl('http://localhost:5173/x', 'http://localhost:5173')).toBe(true)
@@ -25,7 +25,7 @@ describe('security baseline', () => {
   })
 
   it('opens only allow-listed external links', () => {
-    expect(isAllowedExternal('https://github.com/utkuvibing/relay-rewrite')).toBe(true)
+    expect(isAllowedExternal('https://github.com/0xkaiken/Ratchet')).toBe(true)
     expect(isAllowedExternal('https://github.com/someone-else/x')).toBe(false)
     expect(isAllowedExternal('file:///etc/passwd')).toBe(false)
   })

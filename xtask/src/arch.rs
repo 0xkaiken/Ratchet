@@ -1,7 +1,7 @@
 //! Crate dependency directions (docs/plans/native-rewrite-plan.md §2).
 //!
 //! Every workspace crate may depend only on the internal crates listed for
-//! it here. The oracle suite (`relay-e2e`) and `xtask` depend on no relay
+//! it here. The oracle suite (`ratchet-e2e`) and `xtask` depend on no ratchet
 //! crate at all: the oracle stays black-box by construction.
 
 use std::collections::BTreeSet;
@@ -11,39 +11,47 @@ use serde::Deserialize;
 use crate::{Result, cargo};
 
 const ALLOWED: &[(&str, &[&str])] = &[
-    ("relay-domain", &[]),
-    ("relay-store", &["relay-domain"]),
-    ("relay-config", &["relay-domain"]),
-    ("relay-harness", &["relay-domain"]),
-    ("relay-providers", &["relay-domain"]),
+    ("ratchet-domain", &[]),
+    ("ratchet-store", &["ratchet-domain"]),
+    ("ratchet-config", &["ratchet-domain"]),
+    ("ratchet-runner", &["ratchet-domain"]),
+    ("ratchet-providers", &["ratchet-domain"]),
     (
-        "relay-engine",
+        "ratchet-engine",
         &[
-            "relay-domain",
-            "relay-store",
-            "relay-config",
-            "relay-harness",
+            "ratchet-domain",
+            "ratchet-store",
+            "ratchet-config",
+            "ratchet-runner",
         ],
     ),
-    ("relay-api", &["relay-domain"]),
+    ("ratchet-api", &["ratchet-domain"]),
     (
-        "relay-ops",
+        "ratchet-ops",
         &[
-            "relay-domain",
-            "relay-store",
-            "relay-config",
-            "relay-harness",
-            "relay-providers",
-            "relay-engine",
-            "relay-api",
+            "ratchet-domain",
+            "ratchet-store",
+            "ratchet-config",
+            "ratchet-runner",
+            "ratchet-providers",
+            "ratchet-engine",
+            "ratchet-api",
         ],
     ),
-    ("relay-server", &["relay-domain", "relay-api", "relay-ops"]),
     (
-        "relay-cli",
-        &["relay-domain", "relay-api", "relay-ops", "relay-server"],
+        "ratchet-server",
+        &["ratchet-domain", "ratchet-api", "ratchet-ops"],
     ),
-    ("relay-e2e", &[]),
+    (
+        "ratchet-cli",
+        &[
+            "ratchet-domain",
+            "ratchet-api",
+            "ratchet-ops",
+            "ratchet-server",
+        ],
+    ),
+    ("ratchet-e2e", &[]),
     ("xtask", &[]),
 ];
 

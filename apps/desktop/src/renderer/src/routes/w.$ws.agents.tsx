@@ -13,12 +13,13 @@ import { Table, Td, Th } from '@/components/ui/table'
 import { humanize } from '@/lib/labels'
 import { useAgents } from '@/lib/queries'
 import { DEBATE_ROLES } from '@/lib/roles'
-import { relay, unwrap } from '@/lib/relay'
+import { ratchet, unwrap } from '@/lib/ratchet'
 
 export const Route = createFileRoute('/w/$ws/agents')({ component: Agents })
 
 const BACKEND: Record<string, string> = {
   api: 'Model API',
+  runner: 'Coding agent',
   harness: 'Coding agent',
 }
 
@@ -31,7 +32,7 @@ const MAIN_ROLES = [
 
 const OTHER_ROLES = ['adversarial_reviewer', 'researcher', 'domain_expert', 'participant']
 
-type Harness = AgentSetup['harnesses'][number]
+type Runner = AgentSetup['runners'][number]
 
 const setupKey = (ws: string) => ['agent-setup', ws]
 
@@ -53,10 +54,10 @@ function Agents() {
   const agents = useAgents(ws)
   const setup = useQuery({
     queryKey: setupKey(ws),
-    queryFn: () => unwrap<AgentSetup>(relay().agentSetup({ workspace: ws })),
+    queryFn: () => unwrap<AgentSetup>(ratchet().agentSetup({ workspace: ws })),
   })
-  const [adding, setAdding] = useState<Harness | null>(null)
-  const remove = useSetupEdit(ws, (name: string) => unwrap<AgentSetup>(relay().removeAgent({ workspace: ws, name })))
+  const [adding, setAdding] = useState<Runner | null>(null)
+  const remove = useSetupEdit(ws, (name: string) => unwrap<AgentSetup>(ratchet().removeAgent({ workspace: ws, name })))
   if (agents.isPending) return <Loading />
   if (agents.isError) return <ErrorBox error={agents.error} />
   const rolesOf = (name: string) =>
@@ -65,7 +66,7 @@ function Agents() {
     <div className="flex max-w-5xl flex-col gap-8">
       <PageHeader
         title="Agents"
-        meta="The agents this workspace can call. They are saved in relay.yaml. Keys stay in your environment and are never shown here."
+        meta="The agents this workspace can call. They are saved in ratchet.yaml. Keys stay in your environment and are never shown here."
       />
 
       <Section title="In this workspace" count={agents.data.length}>
@@ -147,37 +148,37 @@ function Agents() {
         <ErrorBox error={setup.error} />
         {setup.data && (
           <ul className="divide-y divide-border border-y border-border">
-            {setup.data.harnesses.map((harness) => (
+            {setup.data.runners.map((runner) => (
               <li
-                key={harness.adapter}
-                style={{ '--strip-glow': roleGlowColor(harness.command) } as CSSProperties}
+                key={runner.adapter}
+                style={{ '--strip-glow': roleGlowColor(runner.command) } as CSSProperties}
                 className="plane-strip flex min-h-16 items-center gap-4 px-4 py-3.5"
               >
-                <RoleOrb name={harness.command} size="lg" />
+                <RoleOrb name={runner.command} size="lg" />
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium text-foreground">{harness.label}</p>
+                  <p className="font-medium text-foreground">{runner.label}</p>
                   <p className="mt-0.5 text-pretty text-[12px] text-muted">
-                    {harness.installed ? (
+                    {runner.installed ? (
                       <>
-                        Found as <span className="font-mono text-foreground/85">{harness.command}</span>. It signs in with its own
+                        Found as <span className="font-mono text-foreground/85">{runner.command}</span>. It signs in with its own
                         account.
                       </>
                     ) : (
                       <>
-                        <span className="font-mono">{harness.command}</span> is not on your PATH. Install it and sign
+                        <span className="font-mono">{runner.command}</span> is not on your PATH. Install it and sign
                         in with it, then check again.
                       </>
                     )}
                   </p>
                 </div>
-                {harness.configuredAs.length > 0 && (
+                {runner.configuredAs.length > 0 && (
                   <span className="rounded-[4px] border border-border bg-well px-2 py-0.5 font-mono text-[11.5px] text-muted">
-                    In this workspace as {harness.configuredAs.join(', ')}
+                    In this workspace as {runner.configuredAs.join(', ')}
                   </span>
                 )}
-                {harness.installed ? (
-                  <Button size="sm" onClick={() => setAdding(harness)}>
-                    <Plus size={14} aria-hidden /> Add {harness.label}
+                {runner.installed ? (
+                  <Button size="sm" onClick={() => setAdding(runner)}>
+                    <Plus size={14} aria-hidden /> Add {runner.label}
                   </Button>
                 ) : (
                   <StateBadge state="not found" tone="neutral" />
@@ -193,7 +194,7 @@ function Agents() {
       )}
 
       {adding && setup.data && (
-        <AddAgentDialog ws={ws} harness={adding} taken={setup.data.agents.map((a) => a.name)} onClose={() => setAdding(null)} />
+        <AddAgentDialog ws={ws} runner={adding} taken={setup.data.agents.map((a) => a.name)} onClose={() => setAdding(null)} />
       )}
     </div>
   )
@@ -202,7 +203,7 @@ function Agents() {
 /** Who answers in each role. New Rooms take their seats from here. */
 function Roles({ ws, setup, names }: { ws: string; setup: AgentSetup; names: string[] }) {
   const bind = useSetupEdit(ws, (input: { role: string; agent: string | null }) =>
-    unwrap<AgentSetup>(relay().setRole({ workspace: ws, role: input.role as never, agent: input.agent })),
+    unwrap<AgentSetup>(ratchet().setRole({ workspace: ws, role: input.role as never, agent: input.agent })),
   )
   const row = (role: string, body?: string) => (
     <li key={role} className="flex min-h-14 items-center gap-3.5 px-2 py-2.5">
@@ -270,24 +271,24 @@ function freeName(base: string, taken: string[]): string {
 
 function AddAgentDialog({
   ws,
-  harness,
+  runner,
   taken,
   onClose,
 }: {
   ws: string
-  harness: Harness
+  runner: Runner
   taken: string[]
   onClose: () => void
 }) {
-  const [name, setName] = useState(() => freeName(harness.command, taken))
+  const [name, setName] = useState(() => freeName(runner.command, taken))
   const [grant, setGrant] = useState<(typeof ACCESS)[number]['value']>('workspace_write')
   const add = useSetupEdit(ws, () =>
     unwrap<AgentSetup>(
-      relay().addAgent({
+      ratchet().addAgent({
         workspace: ws,
         name: name.trim(),
-        adapter: harness.adapter,
-        ...(harness.canEdit ? { grant } : {}),
+        adapter: runner.adapter,
+        ...(runner.canEdit ? { grant } : {}),
       }),
     ),
   )
@@ -297,8 +298,8 @@ function AddAgentDialog({
     <Dialog
       open
       onClose={onClose}
-      title={`Add ${harness.label}`}
-      description="Adds it to this workspace's relay.yaml. It keeps using its own sign-in; Relay stores no key."
+      title={`Add ${runner.label}`}
+      description="Adds it to this workspace's ratchet.yaml. It keeps using its own sign-in; Ratchet stores no key."
     >
       <form
         className="flex flex-col gap-4"
@@ -320,7 +321,7 @@ function AddAgentDialog({
         >
           <Input value={name} onChange={(event) => setName(event.target.value)} name="agent-name" aria-invalid={!valid || duplicate} />
         </Field>
-        {harness.canEdit ? (
+        {runner.canEdit ? (
           <div className="flex flex-col gap-1.5">
             <span className="text-[12px] font-medium text-foreground/90">Access</span>
             <Segmented label="Access" value={grant} onChange={setGrant} options={ACCESS} />
@@ -332,7 +333,7 @@ function AddAgentDialog({
           </div>
         ) : (
           <p className="border-l-2 border-border-strong bg-well/60 px-3.5 py-2.5 text-pretty text-muted">
-            {harness.label} can read the workspace and answer. It cannot be given write access yet, so it cannot run
+            {runner.label} can read the workspace and answer. It cannot be given write access yet, so it cannot run
             builds.
           </p>
         )}

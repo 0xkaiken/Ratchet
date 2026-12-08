@@ -82,7 +82,7 @@ export class Workspaces extends EventEmitter<{
     return { key, path: entry.path, name: entry.name, state: entry.sidecar.state }
   }
 
-  /** `relay init` in `path` with the bundled binary, then open it. */
+  /** `ratchet init` in `path` with the bundled binary, then open it. */
   async init(path: string): Promise<WorkspaceInfo> {
     try {
       await run(this.binary, ['init'], { cwd: path, windowsHide: true })

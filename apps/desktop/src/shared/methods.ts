@@ -1,8 +1,8 @@
-// The relay-ops methods `window.relay` exposes, one IPC channel each
-// (`relay:<name>`). Kept free of dependencies: the sandboxed preload
+// The ratchet-ops methods `window.ratchet` exposes, one IPC channel each
+// (`ratchet:<name>`). Kept free of dependencies: the sandboxed preload
 // imports only this list.
 
-export const RELAY_METHODS = [
+export const RATCHET_METHODS = [
   // P9 (R7.2)
   'status',
   'agents',
@@ -41,7 +41,7 @@ export const RELAY_METHODS = [
   'operation',
 ] as const
 
-export type RelayMethod = (typeof RELAY_METHODS)[number]
+export type RatchetMethod = (typeof RATCHET_METHODS)[number]
 
 /** App-level methods handled by the main process itself. */
 export const APP_METHODS = [
@@ -53,7 +53,7 @@ export const APP_METHODS = [
   'sidecarInfo',
   'getSettings',
   'setSettings',
-  // Agent setup: edits to the workspace's relay.yaml
+  // Agent setup: edits to the workspace's ratchet.yaml
   'agentSetup',
   'addAgent',
   'removeAgent',
@@ -64,8 +64,8 @@ export const APP_METHODS = [
 export type AppMethod = (typeof APP_METHODS)[number]
 
 /** Main → renderer push channels. */
-export const EVENT_CHANNEL = 'relay:event'
-export const SIDECAR_CHANNEL = 'relay:sidecar'
+export const EVENT_CHANNEL = 'ratchet:event'
+export const SIDECAR_CHANNEL = 'ratchet:sidecar'
 
-export const relayChannel = (method: RelayMethod): string => `relay:${method}`
+export const ratchetChannel = (method: RatchetMethod): string => `ratchet:${method}`
 export const appChannel = (method: AppMethod): string => `app:${method}`

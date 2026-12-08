@@ -1,14 +1,14 @@
-//! Targeted Room exchanges (SPEC §27 P7.2/P7.4): `relay room ask` sends a
+//! Targeted Room exchanges (SPEC §27 P7.2/P7.4): `ratchet room ask` sends a
 //! human question to one persisted seat and saves the canonical
 //! request/reply pair. The seat receives a participant context rebuilt from
-//! canonical Room records; a harness seat that persists its session handle
-//! resumes it, and a handle the harness rejects falls back once to a fresh
+//! canonical Room records; a runner seat that persists its session handle
+//! resumes it, and a handle the runner rejects falls back once to a fresh
 //! run.
 
 use std::path::Path;
 
-use relay_e2e::fake_openai::{FakeOpenAi, FakeResponse};
-use relay_e2e::{Oracle, Slice, fake_harness_path, yaml_path};
+use ratchet_e2e::fake_openai::{FakeOpenAi, FakeResponse};
+use ratchet_e2e::{Oracle, Slice, fake_runner_path, yaml_path};
 use serde_json::{Value, json};
 
 const TEST_KEY: &str = "sk-oracle-test-key";
@@ -55,15 +55,15 @@ fn room_ask_api_seat_and_refusals() {
             api_agent("codex", &base_url),
         )
     };
-    o.write("relay.yaml", &config(&api_agent("rev", &base_url)));
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    o.write("ratchet.yaml", &config(&api_agent("rev", &base_url)));
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
-    let no_room = o.relay(&ask("What first?", &[]));
+    let no_room = o.ratchet(&ask("What first?", &[]));
     assert_eq!(no_room.exit_code, 1, "{no_room:?}");
     assert!(no_room.stdout.contains("no active Room"), "{no_room:?}");
 
-    assert_eq!(o.relay(&["room", "create", "Design"]).exit_code, 0);
-    let first = o.relay(&ask("What first?", &[]));
+    assert_eq!(o.ratchet(&["room", "create", "Design"]).exit_code, 0);
+    let first = o.ratchet(&ask("What first?", &[]));
     assert_eq!(first.exit_code, 0, "{first:?}");
     assert!(first.stdout.contains("Seat @planner -> pl"), "{first:?}");
     assert!(
@@ -75,7 +75,7 @@ fn room_ask_api_seat_and_refusals() {
         "{first:?}"
     );
     // The second ask sees the first exchange in its reconstructed context.
-    let second = o.relay(&ask("And then?", &["--room", "design"]));
+    let second = o.ratchet(&ask("And then?", &["--room", "design"]));
     assert_eq!(second.exit_code, 0, "{second:?}");
 
     for (args, expected) in [
@@ -102,19 +102,19 @@ fn room_ask_api_seat_and_refusals() {
             "does not exist in this workspace",
         ),
     ] {
-        let refused = o.relay(&args);
+        let refused = o.ratchet(&args);
         assert_eq!(refused.exit_code, 1, "{refused:?}");
         assert!(refused.stdout.contains(expected), "{expected}: {refused:?}");
     }
 
     // A seat whose agent left the configuration is refused before sending.
     assert_eq!(
-        o.relay(&["room", "bind", "Design", "reviewer", "rev"])
+        o.ratchet(&["room", "bind", "Design", "reviewer", "rev"])
             .exit_code,
         0
     );
-    o.write("relay.yaml", &config(""));
-    let unknown = o.relay(&["room", "ask", "@reviewer", "x", "--by", "utku"]);
+    o.write("ratchet.yaml", &config(""));
+    let unknown = o.ratchet(&["room", "ask", "@reviewer", "x", "--by", "utku"]);
     assert_eq!(unknown.exit_code, 1, "{unknown:?}");
     assert!(
         unknown
@@ -124,7 +124,7 @@ fn room_ask_api_seat_and_refusals() {
     );
 
     // A failed delivery leaves the request without a reply.
-    let failed = o.relay(&ask("Still there?", &[]));
+    let failed = o.ratchet(&ask("Still there?", &[]));
     assert_eq!(failed.exit_code, 1, "{failed:?}");
     assert!(
         failed.stdout.contains("ERROR incomplete Room exchange:"),
@@ -132,8 +132,8 @@ fn room_ask_api_seat_and_refusals() {
     );
 
     // A closed Room refuses the exchange before anything is sent.
-    assert_eq!(o.relay(&["room", "close", "Design"]).exit_code, 0);
-    let closed = o.relay(&ask("Hello?", &["--room", "Design"]));
+    assert_eq!(o.ratchet(&["room", "close", "Design"]).exit_code, 0);
+    let closed = o.ratchet(&ask("Hello?", &["--room", "Design"]));
     assert_eq!(closed.exit_code, 1, "{closed:?}");
     assert!(
         closed
@@ -141,7 +141,7 @@ fn room_ask_api_seat_and_refusals() {
             .contains("ERROR Room exchange refused: room 'Design' is closed"),
         "{closed:?}"
     );
-    assert_eq!(o.relay(&["room", "resume", "Design"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["room", "resume", "Design"]).exit_code, 0);
 
     let requests = server.finish();
     assert_eq!(requests.as_array().map(Vec::len), Some(3));
@@ -199,21 +199,21 @@ fn room_ask_resumes_and_falls_back() {
     ]});
     std::fs::write(&script, steps.to_string()).expect("write script");
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         &format!(
-            "agents:\n  pl:\n    backend: harness\n    adapter: claude_code\n    harness:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      timeout_seconds: 30\n      persist_session_ref: true\nroles:\n  planner: pl\n",
-            exe = yaml_path(&fake_harness_path()),
+            "agents:\n  pl:\n    backend: runner\n    adapter: claude_code\n    runner:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      timeout_seconds: 30\n      persist_session_ref: true\nroles:\n  planner: pl\n",
+            exe = yaml_path(&fake_runner_path()),
             script = yaml_path(&script),
         ),
     );
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    assert_eq!(o.relay(&["room", "create", "Design"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["room", "create", "Design"]).exit_code, 0);
 
-    let first = o.relay(&ask("What first?", &[]));
+    let first = o.ratchet(&ask("What first?", &[]));
     assert_eq!(first.exit_code, 0, "{first:?}");
     assert!(!argv(&read_record(&records[0])).contains(&"--resume".to_owned()));
 
-    let second = o.relay(&ask("What next?", &[]));
+    let second = o.ratchet(&ask("What next?", &[]));
     assert_eq!(second.exit_code, 0, "{second:?}");
     let resumed = read_record(&records[1]);
     let resumed_argv = argv(&resumed);
@@ -225,12 +225,12 @@ fn room_ask_resumes_and_falls_back() {
     assert!(
         resumed["stdin"]
             .as_str()
-            .is_some_and(|s| s.contains(&format!("[relay:continuity resumed:{SESSION_1}]"))),
+            .is_some_and(|s| s.contains(&format!("[ratchet:continuity resumed:{SESSION_1}]"))),
         "{resumed}"
     );
 
-    // The harness rejects the newest handle: one fresh fallback run answers.
-    let third = o.relay(&ask("Confirm?", &[]));
+    // The runner rejects the newest handle: one fresh fallback run answers.
+    let third = o.ratchet(&ask("Confirm?", &[]));
     assert_eq!(third.exit_code, 0, "{third:?}");
     assert!(
         third.stdout.contains("pl: Fresh: measure next."),
@@ -242,7 +242,7 @@ fn room_ask_resumes_and_falls_back() {
     assert!(
         fallback["stdin"]
             .as_str()
-            .is_some_and(|s| s.contains("[relay:continuity resume-rejected]")),
+            .is_some_and(|s| s.contains("[ratchet:continuity resume-rejected]")),
         "{fallback}"
     );
 
@@ -255,13 +255,13 @@ fn room_ask_resumes_and_falls_back() {
     assert!(kinds.contains(&"run_session_resume_rejected".to_owned()));
     assert!(kinds.contains(&"message_delivery_fallback".to_owned()));
     let records: Vec<Value> = records.iter().map(|path| read_record(path)).collect();
-    o.attach("harness_records", json!(records));
+    o.attach("runner_records", json!(records));
     o.finish();
 }
 
 fn decision(outcome: &str, statement: &str, extra: &Value) -> FakeResponse {
     let mut payload = json!({
-        "schema_version": "relay.room_decision.v1",
+        "schema_version": "ratchet.room_decision.v1",
         "outcome": outcome,
         "statement": statement,
     });
@@ -285,8 +285,8 @@ fn ids(o: &Oracle, table: &str) -> Vec<String> {
         .collect()
 }
 
-/// `relay room decide` asks the planner seat for a strict
-/// `relay.room_decision.v1` reply and promotes a valid one into a canonical
+/// `ratchet room decide` asks the planner seat for a strict
+/// `ratchet.room_decision.v1` reply and promotes a valid one into a canonical
 /// Room decision; anything else promotes nothing.
 #[test]
 fn room_decide_promotes_decisions() {
@@ -304,7 +304,7 @@ fn room_decide_promotes_decisions() {
     let serve = |o: &mut Oracle, responses: Vec<FakeResponse>, label: &str| {
         let server = FakeOpenAi::start(responses);
         o.placeholder(&server.port().to_string(), label);
-        o.write("relay.yaml", &config(&server.base_url()));
+        o.write("ratchet.yaml", &config(&server.base_url()));
         server
     };
 
@@ -313,11 +313,11 @@ fn room_decide_promotes_decisions() {
         vec![FakeResponse::completion("Cache reads, not writes.", 10, 5)],
         "<port-1>",
     );
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    assert_eq!(o.relay(&["room", "create", "Design"]).exit_code, 0);
-    assert_eq!(o.relay(&ask("Where do we cache?", &[])).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["room", "create", "Design"]).exit_code, 0);
+    assert_eq!(o.ratchet(&ask("Where do we cache?", &[])).exit_code, 0);
     let asked = ids(&o, "messages")[0].clone();
-    let wrong_seat = o.relay(&["room", "decide", "@implementer", "x", "--by", "utku"]);
+    let wrong_seat = o.ratchet(&["room", "decide", "@implementer", "x", "--by", "utku"]);
     assert_eq!(wrong_seat.exit_code, 1, "{wrong_seat:?}");
     assert!(
         wrong_seat
@@ -349,7 +349,7 @@ fn room_decide_promotes_decisions() {
         ],
         "<port-2>",
     );
-    let accepted = o.relay(&decide("Read-through or write-through?", &[]));
+    let accepted = o.ratchet(&decide("Read-through or write-through?", &[]));
     assert_eq!(accepted.exit_code, 0, "{accepted:?}");
     assert!(
         accepted
@@ -364,7 +364,7 @@ fn room_decide_promotes_decisions() {
         ("Ghost?", 1),
         ("Both?", 1),
     ] {
-        let step = o.relay(&decide(question, &["--room", "design"]));
+        let step = o.ratchet(&decide(question, &["--room", "design"]));
         assert_eq!(step.exit_code, outcome, "{question}: {step:?}");
         if outcome == 1 {
             assert!(
@@ -392,18 +392,18 @@ fn room_decide_promotes_decisions() {
         ],
         "<port-3>",
     );
-    let superseding = o.relay(&decide("Switch to write-through?", &[]));
+    let superseding = o.ratchet(&decide("Switch to write-through?", &[]));
     assert_eq!(superseding.exit_code, 0, "{superseding:?}");
-    let stale = o.relay(&decide("Again?", &[]));
+    let stale = o.ratchet(&decide("Again?", &[]));
     assert_eq!(stale.exit_code, 1, "{stale:?}");
     // The planner's next context lists the live accepted decisions.
-    assert_eq!(o.relay(&ask("What did we decide?", &[])).exit_code, 0);
-    let feed = o.relay(&["room", "resume", "Design"]);
+    assert_eq!(o.ratchet(&ask("What did we decide?", &[])).exit_code, 0);
+    let feed = o.ratchet(&["room", "resume", "Design"]);
     assert_eq!(feed.exit_code, 0, "{feed:?}");
     for expected in [
         "decision_accepted pl: accepted: Adopt a read-through cache.",
         "decision_rejected pl: rejected: Shard the cache now.",
-        "decision_superseded relay:rooms: superseded by",
+        "decision_superseded ratchet:rooms: superseded by",
     ] {
         assert!(feed.stdout.contains(expected), "{expected}: {feed:?}");
     }

@@ -8,11 +8,11 @@
 //!   release notes. Without a tag the workspace version is checked as if
 //!   it were tagged.
 //! * `dist-cli --target <triple> --bin <path> --out <dir>` — the CLI
-//!   archive for one target (`relay-vX.Y.Z-<triple>.zip` on Windows,
+//!   archive for one target (`ratchet-vX.Y.Z-<triple>.zip` on Windows,
 //!   `.tar.gz` elsewhere) with README, LICENSE and CHANGELOG, plus its
 //!   `.sha256` file.
 //! * `smoke-cli <archive>` — unpack an archive into a temp directory and
-//!   run the installed `relay --version`, `init` and `status` in an empty
+//!   run the installed `ratchet --version`, `init` and `status` in an empty
 //!   workspace, outside the checkout.
 
 use std::path::{Path, PathBuf};
@@ -81,13 +81,13 @@ pub fn dist_cli(args: &[String]) -> Result<()> {
     let root = repo_root();
     let version = Versions::read(&root)?.workspace;
     let windows = target.contains("windows");
-    let name = format!("relay-v{version}-{target}");
+    let name = format!("ratchet-v{version}-{target}");
     let stage = out.join(&name);
     let _ = std::fs::remove_dir_all(&stage);
     std::fs::create_dir_all(&stage).map_err(|err| format!("{}: {err}", stage.display()))?;
     copy(
         &bin,
-        &stage.join(if windows { "relay.exe" } else { "relay" }),
+        &stage.join(if windows { "ratchet.exe" } else { "ratchet" }),
     )?;
     for doc in ARCHIVE_DOCS {
         copy(&root.join(doc), &stage.join(doc))?;
@@ -129,7 +129,7 @@ pub fn smoke_cli(args: &[String]) -> Result<()> {
         .ok_or("archive must be a .zip or .tar.gz")?;
     let version = Versions::read(&repo_root())?.workspace;
 
-    let temp = std::env::temp_dir().join(format!("relay-smoke-{}", std::process::id()));
+    let temp = std::env::temp_dir().join(format!("ratchet-smoke-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp);
     let unpacked = temp.join("unpacked");
     let workspace = temp.join("workspace");
@@ -144,22 +144,22 @@ pub fn smoke_cli(args: &[String]) -> Result<()> {
                 return Err(format!("{file_name} has no {doc}"));
             }
         }
-        let relay = dir.join(if file_name.ends_with(".zip") {
-            "relay.exe"
+        let ratchet = dir.join(if file_name.ends_with(".zip") {
+            "ratchet.exe"
         } else {
-            "relay"
+            "ratchet"
         });
-        let printed = output(Command::new(&relay).arg("--version"))?;
+        let printed = output(Command::new(&ratchet).arg("--version"))?;
         if !printed.contains(&version) {
             return Err(format!(
-                "`relay --version` printed {printed:?}, expected {version}"
+                "`ratchet --version` printed {printed:?}, expected {version}"
             ));
         }
         for command in ["init", "status"] {
-            output(Command::new(&relay).arg(command).current_dir(&workspace))?;
+            output(Command::new(&ratchet).arg(command).current_dir(&workspace))?;
         }
-        if !workspace.join(".relay").is_dir() {
-            return Err("`relay init` created no .relay directory".to_owned());
+        if !workspace.join(".ratchet").is_dir() {
+            return Err("`ratchet init` created no .ratchet directory".to_owned());
         }
         println!("smoke-cli: {file_name}: --version, init and status ok");
         Ok(())

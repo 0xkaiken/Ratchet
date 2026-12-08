@@ -12,7 +12,7 @@ import { SettingsStore } from './settings'
 
 const dirs: string[] = []
 function profile(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'relay-desktop-settings-'))
+  const dir = mkdtempSync(join(tmpdir(), 'ratchet-desktop-settings-'))
   dirs.push(dir)
   return dir
 }

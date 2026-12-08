@@ -7,7 +7,7 @@
 import { app, session, shell } from 'electron'
 
 export const APP_SCHEME = 'app'
-export const APP_ORIGIN = `${APP_SCHEME}://relay`
+export const APP_ORIGIN = `${APP_SCHEME}://ratchet`
 
 /**
  * The production CSP; the renderer has no network access at all. Inline
@@ -44,7 +44,7 @@ export function devCsp(devUrl: string): string {
 }
 
 /** External links the app may hand to the OS browser. */
-const EXTERNAL_ALLOW = [/^https:\/\/github\.com\/utkuvibing\//]
+const EXTERNAL_ALLOW = [/^https:\/\/github\.com\/0xkaiken\//]
 
 export function isAllowedExternal(url: string): boolean {
   return EXTERNAL_ALLOW.some((pattern) => pattern.test(url))
@@ -54,7 +54,7 @@ export function isAppUrl(url: string, devUrl: string | undefined): boolean {
   try {
     const parsed = new URL(url)
     // Node gives non-special schemes an opaque origin ("null"): compare parts.
-    if (parsed.protocol === `${APP_SCHEME}:` && parsed.host === 'relay') return true
+    if (parsed.protocol === `${APP_SCHEME}:` && parsed.host === 'ratchet') return true
     return devUrl !== undefined && parsed.origin === new URL(devUrl).origin
   } catch {
     return false

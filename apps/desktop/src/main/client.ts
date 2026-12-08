@@ -1,4 +1,4 @@
-// RelayClient and EventBridge (plan §6): the only code that talks to a
+// RatchetClient and EventBridge (plan §6): the only code that talks to a
 // sidecar. Requests carry the bearer token; the renderer never sees the
 // token, the port or the socket.
 

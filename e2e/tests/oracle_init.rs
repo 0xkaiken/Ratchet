@@ -1,6 +1,6 @@
-//! `relay init`: workspace discovery, profile/config files, workspace row.
+//! `ratchet init`: workspace discovery, profile/config files, workspace row.
 
-use relay_e2e::{Oracle, Slice};
+use ratchet_e2e::{Oracle, Slice};
 
 #[test]
 fn init_fresh_folder() {
@@ -8,16 +8,21 @@ fn init_fresh_folder() {
         return;
     };
 
-    let step = o.relay(&["init"]);
+    let step = o.ratchet(&["init"]);
     assert_eq!(step.exit_code, 0, "init failed: {step:?}");
-    assert!(o.workspace().join("relay.yaml").is_file());
-    assert!(o.workspace().join(".relay").join("profile.yaml").is_file());
+    assert!(o.workspace().join("ratchet.yaml").is_file());
+    assert!(
+        o.workspace()
+            .join(".ratchet")
+            .join("profile.yaml")
+            .is_file()
+    );
 
     let workspaces = o.ledger().rows("workspaces");
     assert_eq!(workspaces.len(), 1);
     assert_eq!(workspaces[0]["kind"], "folder");
 
-    o.capture_files(&["relay.yaml", ".relay/profile.yaml"]);
+    o.capture_files(&["ratchet.yaml", ".ratchet/profile.yaml"]);
     o.finish();
 }
 
@@ -48,10 +53,10 @@ fn init_discovers_project_facts() {
     o.write("src/lib.rs", "\n");
     o.write("node_modules/ignored/index.go", "package ignored\n");
 
-    let step = o.relay(&["init"]);
+    let step = o.ratchet(&["init"]);
     assert_eq!(step.exit_code, 0, "init failed: {step:?}");
 
-    let profile = std::fs::read_to_string(o.workspace().join(".relay").join("profile.yaml"))
+    let profile = std::fs::read_to_string(o.workspace().join(".ratchet").join("profile.yaml"))
         .expect("read profile");
     assert!(profile.contains("default_branch: trunk"), "{profile}");
     assert!(
@@ -60,7 +65,7 @@ fn init_discovers_project_facts() {
     );
     assert_eq!(o.ledger().rows("workspaces")[0]["kind"], "git_repo");
 
-    o.capture_files(&[".relay/profile.yaml"]);
+    o.capture_files(&[".ratchet/profile.yaml"]);
     o.finish();
 }
 
@@ -71,13 +76,13 @@ fn init_is_idempotent_and_keeps_config() {
     };
 
     let custom = "agents:\n  local:\n    backend: api\n    adapter: openai_compatible\n    model: tiny\n    base_url: http://127.0.0.1:9/v1\n";
-    o.write("relay.yaml", custom);
+    o.write("ratchet.yaml", custom);
 
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
     let first_id = o.ledger().rows("workspaces")[0]["id"].clone();
 
     o.write("AGENTS.md", "# added after the first init\n");
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
     let workspaces = o.ledger().rows("workspaces");
     assert_eq!(
@@ -86,19 +91,19 @@ fn init_is_idempotent_and_keeps_config() {
         "re-init must not duplicate the workspace row"
     );
     assert_eq!(workspaces[0]["id"], first_id);
-    let config = std::fs::read_to_string(o.workspace().join("relay.yaml")).expect("read config");
+    let config = std::fs::read_to_string(o.workspace().join("ratchet.yaml")).expect("read config");
     assert_eq!(
         config, custom,
-        "init must never overwrite an existing relay.yaml"
+        "init must never overwrite an existing ratchet.yaml"
     );
-    let profile = std::fs::read_to_string(o.workspace().join(".relay").join("profile.yaml"))
+    let profile = std::fs::read_to_string(o.workspace().join(".ratchet").join("profile.yaml"))
         .expect("read profile");
     assert!(
         profile.contains("AGENTS.md"),
         "re-init must refresh the profile: {profile}"
     );
 
-    o.capture_files(&["relay.yaml", ".relay/profile.yaml"]);
+    o.capture_files(&["ratchet.yaml", ".ratchet/profile.yaml"]);
     o.finish();
 }
 
@@ -112,12 +117,12 @@ fn init_non_ascii_names() {
     o.write(".git/HEAD", "ref: refs/heads/özellik/ş-1\n");
     o.write("docs/AGENTS.md", "# agents\n");
 
-    let step = o.relay(&["init"]);
+    let step = o.ratchet(&["init"]);
     assert_eq!(step.exit_code, 0, "init failed: {step:?}");
     let workspaces = o.ledger().rows("workspaces");
     assert_eq!(workspaces[0]["name"], "İş Alanı");
 
-    o.capture_files(&[".relay/profile.yaml"]);
+    o.capture_files(&[".ratchet/profile.yaml"]);
     o.finish();
 }
 
@@ -128,13 +133,13 @@ fn init_yaml_scalars_that_need_quoting() {
         return;
     };
     o.write(".git/HEAD", "ref: refs/heads/1.0\n");
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    o.capture_files(&[".relay/profile.yaml"]);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    o.capture_files(&[".ratchet/profile.yaml"]);
 
     for branch in ["yes", "null", "0x1F", "#hash", "- dash", "a: b"] {
         o.write(".git/HEAD", &format!("ref: refs/heads/{branch}\n"));
-        assert_eq!(o.relay(&["init"]).exit_code, 0);
-        let profile = std::fs::read_to_string(o.workspace().join(".relay").join("profile.yaml"))
+        assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+        let profile = std::fs::read_to_string(o.workspace().join(".ratchet").join("profile.yaml"))
             .expect("read profile");
         o.attach(
             &format!("profile for branch {branch:?}"),

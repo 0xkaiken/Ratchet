@@ -1,7 +1,7 @@
 //! The pinned reference implementation (`reference.toml`).
 //!
 //! Default location is `<repo>/.reference`, which xtask owns and moves to
-//! the pinned commit freely. `RELAY_REFERENCE_DIR` points at an existing
+//! the pinned commit freely. `RATCHET_REFERENCE_DIR` points at an existing
 //! checkout instead; that one is only verified, never modified.
 
 use std::path::PathBuf;
@@ -32,7 +32,9 @@ pub struct Installed {
 
 pub fn ensure() -> Result<Installed> {
     let pin = read_pin()?;
-    let (dir, managed) = match std::env::var_os("RELAY_REFERENCE_DIR") {
+    let (dir, managed) = match std::env::var_os("RATCHET_REFERENCE_DIR")
+        .or_else(|| std::env::var_os("RELAY_REFERENCE_DIR"))
+    {
         Some(dir) => (PathBuf::from(dir), false),
         None => (repo_root().join(".reference"), true),
     };
@@ -40,7 +42,7 @@ pub fn ensure() -> Result<Installed> {
     if !dir.join(".git").exists() {
         if !managed {
             return Err(format!(
-                "RELAY_REFERENCE_DIR {} is not a git checkout",
+                "RATCHET_REFERENCE_DIR {} is not a git checkout",
                 dir.display()
             ));
         }
@@ -55,7 +57,7 @@ pub fn ensure() -> Result<Installed> {
     if head(&dir)? != pin.commit {
         if !managed {
             return Err(format!(
-                "RELAY_REFERENCE_DIR {} is not at the pinned commit {}",
+                "RATCHET_REFERENCE_DIR {} is not at the pinned commit {}",
                 dir.display(),
                 pin.commit
             ));

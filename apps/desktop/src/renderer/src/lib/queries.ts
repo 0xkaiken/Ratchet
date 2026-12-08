@@ -1,12 +1,12 @@
-// Query hooks over `window.relay`, keyed `[workspace, kind, ...]` so the
-// event stream can invalidate them (lib/relay.ts), and `useOperation` for
+// Query hooks over `window.ratchet`, keyed `[workspace, kind, ...]` so the
+// event stream can invalidate them (lib/ratchet.ts), and `useOperation` for
 // the 202 operations: start, poll until settled, then refresh.
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import type { RelayInput, Settings } from '../../../shared/ipc'
+import type { RatchetInput, Settings } from '../../../shared/ipc'
 import type { ModelOption } from '../../../shared/api/ModelOption'
-import { relay, unwrap } from './relay'
+import { ratchet, unwrap } from './ratchet'
 import type {
   AgentRow,
   DiscussionView,
@@ -26,17 +26,17 @@ import type {
 const POLL_MS = 500
 
 export const useStatus = (ws: string) =>
-  useQuery({ queryKey: [ws, 'status'], queryFn: () => unwrap<Status>(relay().status({ workspace: ws })) })
+  useQuery({ queryKey: [ws, 'status'], queryFn: () => unwrap<Status>(ratchet().status({ workspace: ws })) })
 
 /**
- * The configured agents as `relay status` reports them: model and auth
+ * The configured agents as `ratchet status` reports them: model and auth
  * statement included (`GET /v1/agents` carries neither).
  */
 export const useAgents = (ws: string) =>
   useQuery({
     queryKey: [ws, 'agents'],
     queryFn: async () => {
-      const report = await unwrap<StatusReport>(relay().statusReport({ workspace: ws }))
+      const report = await unwrap<StatusReport>(ratchet().statusReport({ workspace: ws }))
       return report.state === 'ready' ? report.agents : ([] as AgentRow[])
     },
   })
@@ -44,63 +44,63 @@ export const useAgents = (ws: string) =>
 export const useAgentModels = (ws: string, agent: string) =>
   useQuery({
     queryKey: ['agent-models', ws, agent],
-    queryFn: () => unwrap<ModelOption[]>(relay().agentModels({ workspace: ws, agent })),
+    queryFn: () => unwrap<ModelOption[]>(ratchet().agentModels({ workspace: ws, agent })),
     enabled: !!agent,
     staleTime: 5 * 60_000,
     retry: false,
   })
 
 export const useRooms = (ws: string) =>
-  useQuery({ queryKey: [ws, 'rooms'], queryFn: () => unwrap<RoomState[]>(relay().rooms({ workspace: ws })) })
+  useQuery({ queryKey: [ws, 'rooms'], queryFn: () => unwrap<RoomState[]>(ratchet().rooms({ workspace: ws })) })
 
 export const useRoom = (ws: string, id: string) =>
   useQuery({
     queryKey: [ws, 'room', id],
-    queryFn: () => unwrap<{ room: Room; feed: FeedEntry[] }>(relay().room({ workspace: ws, id })),
+    queryFn: () => unwrap<{ room: Room; feed: FeedEntry[] }>(ratchet().room({ workspace: ws, id })),
   })
 
 export const useRoomGraph = (ws: string, id: string) =>
   useQuery({
     queryKey: [ws, 'room-graph', id],
-    queryFn: () => unwrap<RoomGraph>(relay().roomGraph({ workspace: ws, id })),
+    queryFn: () => unwrap<RoomGraph>(ratchet().roomGraph({ workspace: ws, id })),
   })
 
 export const useDiscussions = (ws: string) =>
   useQuery({
     queryKey: [ws, 'discussions'],
-    queryFn: () => unwrap<DiscussionView[]>(relay().discussions({ workspace: ws })),
+    queryFn: () => unwrap<DiscussionView[]>(ratchet().discussions({ workspace: ws })),
   })
 
 export const useDiscussion = (ws: string, id: string) =>
   useQuery({
     queryKey: [ws, 'discussion', id],
-    queryFn: () => unwrap<DiscussionView>(relay().discussion({ workspace: ws, id })),
+    queryFn: () => unwrap<DiscussionView>(ratchet().discussion({ workspace: ws, id })),
   })
 
 export const useTask = (ws: string, id: string) =>
-  useQuery({ queryKey: [ws, 'task', id], queryFn: () => unwrap<TaskLedger>(relay().task({ workspace: ws, id })) })
+  useQuery({ queryKey: [ws, 'task', id], queryFn: () => unwrap<TaskLedger>(ratchet().task({ workspace: ws, id })) })
 
 export const useHistory = (ws: string, limit = 50) =>
   useQuery({
     queryKey: [ws, 'history', limit],
-    queryFn: () => unwrap<Run[]>(relay().history({ workspace: ws, limit })),
+    queryFn: () => unwrap<Run[]>(ratchet().history({ workspace: ws, limit })),
   })
 
 export const useRun = (ws: string, id: string) =>
-  useQuery({ queryKey: [ws, 'run', id], queryFn: () => unwrap<RunDetail>(relay().run({ workspace: ws, id })) })
+  useQuery({ queryKey: [ws, 'run', id], queryFn: () => unwrap<RunDetail>(ratchet().run({ workspace: ws, id })) })
 
 export const useWhy = (ws: string, id: string) =>
-  useQuery({ queryKey: [ws, 'why', id], queryFn: () => unwrap<Provenance>(relay().why({ workspace: ws, id })) })
+  useQuery({ queryKey: [ws, 'why', id], queryFn: () => unwrap<Provenance>(ratchet().why({ workspace: ws, id })) })
 
 export const useOperations = (ws: string) =>
   useQuery({
     queryKey: [ws, 'operations'],
-    queryFn: () => unwrap<Operation[]>(relay().operations({ workspace: ws })),
+    queryFn: () => unwrap<Operation[]>(ratchet().operations({ workspace: ws })),
     refetchInterval: (query) => (query.state.data?.some((op) => op.status === 'running') ? POLL_MS : false),
   })
 
 export const useSettings = () =>
-  useQuery({ queryKey: ['settings'], queryFn: () => unwrap<Settings>(relay().getSettings()) })
+  useQuery({ queryKey: ['settings'], queryFn: () => unwrap<Settings>(ratchet().getSettings()) })
 
 type Starter =
   | 'startAsk'
@@ -120,13 +120,13 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 export function useOperation<M extends Starter>(method: M) {
   const queries = useQueryClient()
   return useMutation({
-    mutationFn: async (input: RelayInput<M>): Promise<Operation> => {
-      const start = relay()[method] as (input: RelayInput<M>) => ReturnType<Window['relay']['startAsk']>
+    mutationFn: async (input: RatchetInput<M>): Promise<Operation> => {
+      const start = ratchet()[method] as (input: RatchetInput<M>) => ReturnType<Window['ratchet']['startAsk']>
       const started = await unwrap<{ operation_id: string }>(start(input))
       const ws = input.workspace
       void queries.invalidateQueries({ queryKey: [ws, 'operations'] })
       for (;;) {
-        const op = await unwrap<Operation>(relay().operation({ workspace: ws, id: started.operation_id }))
+        const op = await unwrap<Operation>(ratchet().operation({ workspace: ws, id: started.operation_id }))
         if (op.status !== 'running') {
           await queries.invalidateQueries({ queryKey: [ws] })
           return op

@@ -9,7 +9,7 @@ import { useDiscussion, useOperation } from '@/lib/queries'
 
 export const Route = createFileRoute('/w/$ws/discussions/$id')({ component: DiscussionScreen })
 
-/** The `relay.discussion.v1` view: stages, outputs, escalation, resume. */
+/** The `ratchet.discussion.v1` view: stages, outputs, escalation, resume. */
 function DiscussionScreen() {
   const { ws, id } = Route.useParams()
   const discussion = useDiscussion(ws, id)

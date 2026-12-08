@@ -9,7 +9,7 @@ import { shortId } from '@/lib/utils'
 export const Route = createFileRoute('/w/$ws/decisions/$id')({ component: WhyScreen })
 
 /**
- * `relay why`: the decision, the exchange that produced it, the provenance
+ * `ratchet why`: the decision, the exchange that produced it, the provenance
  * graph, and every link the ledger did not record, named as such.
  */
 function WhyScreen() {

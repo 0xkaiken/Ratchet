@@ -1,11 +1,11 @@
-//! CLI server mode (SPEC §27 P9): with `RELAY_SERVER_URL` set, `status`,
+//! CLI server mode (SPEC §27 P9): with `RATCHET_SERVER_URL` set, `status`,
 //! `task-create`, `message-send`, `approve`, `room graph` and `discuss`
-//! call a running `relay serve` over REST instead of opening the ledger;
+//! call a running `ratchet serve` over REST instead of opening the ledger;
 //! every other command still runs locally.
 
-use relay_e2e::fake_openai::{FakeOpenAi, FakeResponse};
-use relay_e2e::scripts::{codex_edit, codex_step, plan_step, review_pass};
-use relay_e2e::{Oracle, Slice, fake_harness_path, yaml_path};
+use ratchet_e2e::fake_openai::{FakeOpenAi, FakeResponse};
+use ratchet_e2e::scripts::{codex_edit, codex_step, plan_step, review_pass};
+use ratchet_e2e::{Oracle, Slice, fake_runner_path, yaml_path};
 use serde_json::{Value, json};
 
 const TOKEN: &str = "oracle-server-token";
@@ -15,9 +15,9 @@ fn parse(stdout: &str) -> Value {
 }
 
 fn config(script: &std::path::Path) -> String {
-    let exe = yaml_path(&fake_harness_path());
+    let exe = yaml_path(&fake_runner_path());
     format!(
-        "agents:\n  codex:\n    backend: harness\n    adapter: codex_cli\n    harness:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: workspace_write\n      timeout_seconds: 30\n  api:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: http://127.0.0.1:9/v1\nroles:\n  planner: api\n  implementer: codex\nverification:\n  program: {exe}\n  args: ['--fake-check', 'hello.txt', 'hello']\n  timeout_seconds: 30\n",
+        "agents:\n  codex:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: workspace_write\n      timeout_seconds: 30\n  api:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: http://127.0.0.1:9/v1\nroles:\n  planner: api\n  implementer: codex\nverification:\n  program: {exe}\n  args: ['--fake-check', 'hello.txt', 'hello']\n  timeout_seconds: 30\n",
         script = yaml_path(script),
     )
 }
@@ -36,33 +36,33 @@ fn server_mode_commands() {
         review_pass(),
     ];
     std::fs::write(&script, json!({ "steps": steps }).to_string()).expect("write script");
-    o.write(".gitignore", ".relay/\n");
+    o.write(".gitignore", ".ratchet/\n");
     o.write("README.md", "# demo\n");
-    o.write("relay.yaml", &config(&script));
+    o.write("ratchet.yaml", &config(&script));
     o.git_commit_all("initial");
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    assert_eq!(o.relay(&["room", "create", "Design"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    assert_eq!(o.ratchet(&["room", "create", "Design"]).exit_code, 0);
 
-    o.set_env("RELAY_SERVER_TOKEN", TOKEN);
+    o.set_env("RATCHET_SERVER_TOKEN", TOKEN);
     let server = o.serve(&[]);
     o.set_env(
-        "RELAY_SERVER_URL",
+        "RATCHET_SERVER_URL",
         format!("http://127.0.0.1:{}/", server.port),
     );
 
     // Builds stay local; approval goes over the wire.
-    let build = o.relay(&["build", "Create hello.txt", "--agent", "codex"]);
+    let build = o.ratchet(&["build", "Create hello.txt", "--agent", "codex"]);
     assert_eq!(build.exit_code, 0, "{build:?}");
     let gated = o.ledger().rows("tasks")[0]["id"]
         .as_str()
         .expect("task id")
         .to_owned();
 
-    let status = o.relay_exact(&["status"]);
+    let status = o.ratchet_exact(&["status"]);
     assert_eq!(status.exit_code, 0, "{status:?}");
     assert_eq!(parse(&status.stdout)["tasks"][0]["id"], json!(gated));
 
-    let created = o.relay_exact(&["task-create", "Write the docs \u{2014} all of them"]);
+    let created = o.ratchet_exact(&["task-create", "Write the docs \u{2014} all of them"]);
     assert_eq!(created.exit_code, 0, "{created:?}");
     let draft = parse(&created.stdout)["id"]
         .as_str()
@@ -146,7 +146,7 @@ fn server_mode_commands() {
             1,
         ),
     ] {
-        let step = o.relay_exact(&args);
+        let step = o.ratchet_exact(&args);
         assert_eq!(step.exit_code, code, "{args:?}: {step:?}");
         if code == 1 {
             assert!(step.stdout.starts_with("ERROR "), "{step:?}");
@@ -161,45 +161,45 @@ fn server_mode_commands() {
         (&gated[..8], "utku", 0),
         (gated.as_str(), "utku", 1),
     ] {
-        let step = o.relay(&["approve", task, "--by", by]);
+        let step = o.ratchet(&["approve", task, "--by", by]);
         assert_eq!(step.exit_code, code, "{task} {by}: {step:?}");
     }
     assert_eq!(o.ledger().rows("tasks")[0]["state"], "done");
 
-    let graph = o.relay_exact(&["room", "graph", "design"]);
+    let graph = o.ratchet_exact(&["room", "graph", "design"]);
     assert_eq!(graph.exit_code, 0, "{graph:?}");
-    assert_eq!(parse(&graph.stdout)["version"], "relay.room.graph.v1");
-    let missing = o.relay_exact(&["room", "graph", "Nowhere", "--json"]);
+    assert_eq!(parse(&graph.stdout)["version"], "ratchet.room.graph.v1");
+    let missing = o.ratchet_exact(&["room", "graph", "Nowhere", "--json"]);
     assert_eq!(missing.exit_code, 1, "{missing:?}");
 
     // Commands without a server path still run locally.
-    let history = o.relay_exact(&["history", "--json"]);
+    let history = o.ratchet_exact(&["history", "--json"]);
     assert_eq!(history.exit_code, 0, "{history:?}");
 
     // The client's own failures.
-    o.set_env("RELAY_SERVER_TOKEN", "wrong-token");
-    let wrong = o.relay(&["status"]);
+    o.set_env("RATCHET_SERVER_TOKEN", "wrong-token");
+    let wrong = o.ratchet(&["status"]);
     assert_eq!(wrong.exit_code, 1, "{wrong:?}");
     assert!(wrong.stdout.contains("ERROR invalid token"), "{wrong:?}");
-    o.remove_env("RELAY_SERVER_TOKEN");
-    let tokenless = o.relay(&["task-create", "Nope"]);
+    o.remove_env("RATCHET_SERVER_TOKEN");
+    let tokenless = o.ratchet(&["task-create", "Nope"]);
     assert_eq!(tokenless.exit_code, 1, "{tokenless:?}");
     assert!(
         tokenless
             .stdout
-            .contains("ERROR RELAY_SERVER_TOKEN must be set"),
+            .contains("ERROR RATCHET_SERVER_TOKEN must be set"),
         "{tokenless:?}"
     );
-    o.set_env("RELAY_SERVER_TOKEN", TOKEN);
+    o.set_env("RATCHET_SERVER_TOKEN", TOKEN);
     drop(server);
-    let down = o.relay(&["status"]);
+    let down = o.ratchet(&["status"]);
     assert_eq!(down.exit_code, 1, "{down:?}");
     assert!(
         down.stdout.contains("ERROR server request failed"),
         "{down:?}"
     );
-    o.set_env("RELAY_SERVER_URL", "");
-    let local = o.relay(&["status"]);
+    o.set_env("RATCHET_SERVER_URL", "");
+    let local = o.ratchet(&["status"]);
     assert_eq!(local.exit_code, 0, "{local:?}");
     o.finish();
 }
@@ -238,7 +238,7 @@ fn api_agent(name: &str, base_url: &str) -> String {
     )
 }
 
-/// `relay discuss` in server mode starts discussions only, with a
+/// `ratchet discuss` in server mode starts discussions only, with a
 /// workspace-relative protocol; the server runs them.
 #[test]
 fn server_mode_discuss() {
@@ -255,28 +255,28 @@ fn server_mode_discuss() {
     o.set_env("OPENAI_API_KEY", "sk-oracle-test-key");
     let base_url = fake.base_url();
     o.write(
-        "relay.yaml",
+        "ratchet.yaml",
         &format!(
-            "agents:\n  hx:\n    backend: harness\n    adapter: codex_cli\n    model: oracle-model\n    harness:\n      executable_path: {exe}\n      timeout_seconds: 30\n{crit}{mod_}roles:\n  architect: hx\n  critic: crit\n  moderator: mod\n",
-            exe = yaml_path(&fake_harness_path()),
+            "agents:\n  hx:\n    backend: runner\n    adapter: codex_cli\n    model: oracle-model\n    runner:\n      executable_path: {exe}\n      timeout_seconds: 30\n{crit}{mod_}roles:\n  architect: hx\n  critic: crit\n  moderator: mod\n",
+            exe = yaml_path(&fake_runner_path()),
             crit = api_agent("crit", &base_url),
             mod_ = api_agent("mod", &base_url),
         ),
     );
     o.write("protocols/quick.yaml", QUICK);
     o.write(
-        ".fake-harness.json",
+        ".fake-runner.json",
         &json!({"steps": [
             codex_step("Architect: a read-through cache fits."),
             codex_step("Architect: still a read-through cache."),
         ]})
         .to_string(),
     );
-    assert_eq!(o.relay(&["init"]).exit_code, 0);
-    o.set_env("RELAY_SERVER_TOKEN", TOKEN);
+    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
+    o.set_env("RATCHET_SERVER_TOKEN", TOKEN);
     let server = o.serve(&[]);
     o.set_env(
-        "RELAY_SERVER_URL",
+        "RATCHET_SERVER_URL",
         format!("http://127.0.0.1:{}", server.port),
     );
 
@@ -290,17 +290,17 @@ fn server_mode_discuss() {
         (vec!["discuss", "Cache?", "--json"], true),
     ] {
         let step = if json_mode {
-            o.relay_exact(&args)
+            o.ratchet_exact(&args)
         } else {
-            o.relay(&args)
+            o.ratchet(&args)
         };
         assert_eq!(step.exit_code, 1, "{args:?}: {step:?}");
     }
 
-    let text = o.relay(&["discuss", "Redis?", "--protocol", "protocols/quick.yaml"]);
+    let text = o.ratchet(&["discuss", "Redis?", "--protocol", "protocols/quick.yaml"]);
     assert_eq!(text.exit_code, 0, "{text:?}");
     assert!(text.stdout.contains("Protocol: quick v2"), "{text:?}");
-    let view = o.relay_exact(&[
+    let view = o.ratchet_exact(&[
         "discuss",
         "Redis again?",
         "--protocol",

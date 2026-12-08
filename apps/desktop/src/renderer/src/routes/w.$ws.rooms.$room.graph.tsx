@@ -6,7 +6,7 @@ import { cn, shortId } from '@/lib/utils'
 
 export const Route = createFileRoute('/w/$ws/rooms/$room/graph')({ component: RoomGraphScreen })
 
-/** `relay.room.graph.v1` as indented lists (design §4: no free canvas). */
+/** `ratchet.room.graph.v1` as indented lists (design §4: no free canvas). */
 function RoomGraphScreen() {
   const { ws, room: id } = Route.useParams()
   const graph = useRoomGraph(ws, id)

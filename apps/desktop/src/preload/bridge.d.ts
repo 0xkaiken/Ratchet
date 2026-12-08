@@ -1,21 +1,21 @@
-// The renderer's view of `window.relay` (see src/preload/index.ts).
+// The renderer's view of `window.ratchet` (see src/preload/index.ts).
 
 import type {
   AgentSetup,
   ApiResult,
   AppInput,
-  RelayEvent,
-  RelayInput,
+  RatchetEvent,
+  RatchetInput,
   SidecarInfo,
   SidecarStateEvent,
   Settings,
   WorkspaceInfo,
 } from '../shared/ipc'
-import type { RelayMethod } from '../shared/methods'
+import type { RatchetMethod } from '../shared/methods'
 
-type RelayCalls = { [M in RelayMethod]: (input: RelayInput<M>) => Promise<ApiResult> }
+type RatchetCalls = { [M in RatchetMethod]: (input: RatchetInput<M>) => Promise<ApiResult> }
 
-export interface RelayBridge extends RelayCalls {
+export interface RatchetBridge extends RatchetCalls {
   listWorkspaces(input?: AppInput<'listWorkspaces'>): Promise<ApiResult<WorkspaceInfo[]>>
   openWorkspace(input?: AppInput<'openWorkspace'>): Promise<ApiResult<WorkspaceInfo>>
   initWorkspace(input?: AppInput<'initWorkspace'>): Promise<ApiResult<WorkspaceInfo>>
@@ -29,12 +29,12 @@ export interface RelayBridge extends RelayCalls {
   removeAgent(input: AppInput<'removeAgent'>): Promise<ApiResult<AgentSetup>>
   setAgentModel(input: AppInput<'setAgentModel'>): Promise<ApiResult<AgentSetup>>
   setRole(input: AppInput<'setRole'>): Promise<ApiResult<AgentSetup>>
-  onEvent(listener: (payload: RelayEvent) => void): () => void
+  onEvent(listener: (payload: RatchetEvent) => void): () => void
   onSidecarState(listener: (payload: SidecarStateEvent) => void): () => void
 }
 
 declare global {
   interface Window {
-    relay: RelayBridge
+    ratchet: RatchetBridge
   }
 }

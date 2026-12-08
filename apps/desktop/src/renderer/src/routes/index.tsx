@@ -6,7 +6,7 @@ import { type CSSProperties, useEffect, useState } from 'react'
 import type { Settings, SidecarState, WorkspaceInfo } from '../../../shared/ipc'
 import { ErrorBox, List, Section, When, WorkspaceMonogram, rowLink } from '@/components/common'
 import { Button } from '@/components/ui/button'
-import { ApiError, relay, unwrap } from '@/lib/relay'
+import { ApiError, ratchet, unwrap } from '@/lib/ratchet'
 import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/')({ component: WorkspacePicker })
@@ -26,12 +26,12 @@ function WorkspacePicker() {
   const navigate = useNavigate()
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const settings = useQuery({ queryKey: ['settings'], queryFn: () => unwrap<Settings>(relay().getSettings()) })
-  const open = useQuery({ queryKey: ['workspaces'], queryFn: () => unwrap<WorkspaceInfo[]>(relay().listWorkspaces()) })
+  const settings = useQuery({ queryKey: ['settings'], queryFn: () => unwrap<Settings>(ratchet().getSettings()) })
+  const open = useQuery({ queryKey: ['workspaces'], queryFn: () => unwrap<WorkspaceInfo[]>(ratchet().listWorkspaces()) })
   const queries = useQueryClient()
   // A workspace opened by the main process (startup) appears here.
   useEffect(
-    () => relay().onSidecarState(() => void queries.invalidateQueries({ queryKey: ['workspaces'] })),
+    () => ratchet().onSidecarState(() => void queries.invalidateQueries({ queryKey: ['workspaces'] })),
     [queries],
   )
 
@@ -62,7 +62,7 @@ function WorkspacePicker() {
             <rect x="9.5" y="9.5" width="5" height="5" rx="1" fill="currentColor" />
             <path d="M6.5 4H10.5C11.3284 4 12 4.67157 12 5.5V9.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
           </svg>
-          Relay
+          Ratchet
         </span>
       </header>
 
@@ -73,14 +73,14 @@ function WorkspacePicker() {
               Open a workspace
             </h1>
             <p className="mt-2.5 max-w-[52ch] text-pretty text-[14px] leading-relaxed text-muted">
-              A workspace is a project folder with a Relay ledger in it. Open one you already set up, or set up a
+              A workspace is a project folder with a Ratchet ledger in it. Open one you already set up, or set up a
               new folder.
             </p>
             <div className="mt-6 flex flex-wrap gap-2.5">
-              <Button variant="primary" disabled={busy} onClick={() => void enter(unwrap(relay().openWorkspace({})))}>
+              <Button variant="primary" disabled={busy} onClick={() => void enter(unwrap(ratchet().openWorkspace({})))}>
                 <FolderOpen size={15} aria-hidden /> Open folder…
               </Button>
-              <Button disabled={busy} onClick={() => void enter(unwrap(relay().initWorkspace({})))}>
+              <Button disabled={busy} onClick={() => void enter(unwrap(ratchet().initWorkspace({})))}>
                 <FolderPlus size={15} aria-hidden /> Set up a new folder…
               </Button>
             </div>
@@ -130,7 +130,7 @@ function WorkspacePicker() {
                       type="button"
                       disabled={busy}
                       className={cn(rowLink, 'group w-full py-2.5 text-left disabled:opacity-50')}
-                      onClick={() => void enter(unwrap(relay().openWorkspace({ path: entry.path })))}
+                      onClick={() => void enter(unwrap(ratchet().openWorkspace({ path: entry.path })))}
                     >
                       <WorkspaceMonogram name={folderName(entry.path)} className="size-7 text-[10.5px]" />
                       <span className="min-w-0 flex-1">

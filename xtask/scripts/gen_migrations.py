@@ -1,4 +1,4 @@
-"""Emit crates/relay-store/src/migrations_generated.rs from the reference db.py."""
+"""Emit crates/ratchet-store/src/migrations_generated.rs from the reference db.py."""
 
 import sys
 

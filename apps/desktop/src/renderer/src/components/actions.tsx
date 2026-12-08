@@ -19,7 +19,7 @@ import { Field, Input, Select, Textarea } from '@/components/ui/field'
 import { humanize } from '@/lib/labels'
 import { useAgents, useOperation } from '@/lib/queries'
 import { DEBATE_ROLES } from '@/lib/roles'
-import { relay, unwrap } from '@/lib/relay'
+import { ratchet, unwrap } from '@/lib/ratchet'
 import type { AskReport, BuildReport, Operation, Room } from '@/lib/types'
 
 export const ROLES = [
@@ -216,7 +216,7 @@ export function BuildDialog({
   const [agent, setAgent] = useState('')
   const [model, setModel] = useState('')
   const build = useOperation('startBuild')
-  const harness = agents.data?.filter((a) => a.backend === 'harness') ?? []
+  const runner = agents.data?.filter((a) => a.backend === 'runner' || a.backend === 'harness') ?? []
   return (
     <Dialog
       open={open}
@@ -251,7 +251,7 @@ export function BuildDialog({
         >
           <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} name="prompt" rows={5} />
         </Field>
-        {agents.isSuccess && harness.length === 0 && (
+        {agents.isSuccess && runner.length === 0 && (
           <p className="border-l-2 border-attention bg-attention/[0.08] px-3.5 py-2.5 text-pretty">
             No coding agent is set up in this workspace, so a build has nobody to run it.{' '}
             <Link to="/w/$ws/agents" params={{ ws }} className={inlineLink} onClick={onClose}>
@@ -269,7 +269,7 @@ export function BuildDialog({
             name="agent"
           >
             <option value="">Choose for me</option>
-            {harness.map((a) => (
+            {runner.map((a) => (
               <option key={a.name} value={a.name}>
                 {a.name}
               </option>
@@ -284,7 +284,7 @@ export function BuildDialog({
               label="Model"
               value={model}
               onChange={setModel}
-              fallback={harness.find((a) => a.name === agent)?.configured_model}
+              fallback={runner.find((a) => a.name === agent)?.configured_model}
             />
           </Field>
         </Options>
@@ -356,12 +356,12 @@ export function NewRoomDialog({ ws, open, onClose }: { ws: string; open: boolean
   // A Room takes its seats from the role bindings: with none, there is no Room to make.
   const setup = useQuery({
     queryKey: ['agent-setup', ws],
-    queryFn: () => unwrap<AgentSetup>(relay().agentSetup({ workspace: ws })),
+    queryFn: () => unwrap<AgentSetup>(ratchet().agentSetup({ workspace: ws })),
     enabled: open,
   })
   const noRoles = setup.isSuccess && Object.keys(setup.data.roles).length === 0
   const create = useMutation({
-    mutationFn: () => unwrap<Room>(relay().createRoom({ workspace: ws, name })),
+    mutationFn: () => unwrap<Room>(ratchet().createRoom({ workspace: ws, name })),
     onSuccess: (room) => {
       void queries.invalidateQueries({ queryKey: [ws] })
       onClose()
@@ -409,7 +409,7 @@ export function DiscussDialog({ ws, open, onClose }: { ws: string; open: boolean
   stillOpen.current = open
   const setup = useQuery({
     queryKey: ['agent-setup', ws],
-    queryFn: () => unwrap<AgentSetup>(relay().agentSetup({ workspace: ws })),
+    queryFn: () => unwrap<AgentSetup>(ratchet().agentSetup({ workspace: ws })),
     enabled: open,
   })
   // The built-in debate calls four roles; a protocol file names its own.
@@ -490,7 +490,7 @@ export function ApproveDialog({
   const queries = useQueryClient()
   const [by, setBy, error, remember] = useIdentity()
   const approve = useMutation({
-    mutationFn: () => unwrap(relay().approve({ workspace: ws, taskId: task.id, by })),
+    mutationFn: () => unwrap(ratchet().approve({ workspace: ws, taskId: task.id, by })),
     onSuccess: () => {
       remember()
       void queries.invalidateQueries({ queryKey: [ws] })

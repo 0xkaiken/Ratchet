@@ -1,6 +1,6 @@
 name: Package desktop
 
-# Builds Relay Desktop installers with the bundled relay sidecar (plan §6
+# Builds Ratchet Desktop installers with the bundled ratchet sidecar (plan §6
 # Packaging, R8.6) and runs the packaged smoke test. Manual only: the
 # release pipeline that publishes signed installers is R9.
 #
@@ -54,7 +54,7 @@ jobs:
         shell: bash
         run: |
           if [ -n "$CSC_LINK$WIN_CSC_LINK$AZURE_TRUSTED_SIGNING_ENDPOINT" ]; then
-            echo "RELAY_SIGNED_BUILD=1" >> "$GITHUB_ENV"
+            echo "RATCHET_SIGNED_BUILD=1" >> "$GITHUB_ENV"
             echo "Signed build."
           else
             echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
@@ -62,19 +62,19 @@ jobs:
           fi
 
       # macOS ships one universal sidecar inside the universal app.
-      - name: Build relay (macOS universal)
+      - name: Build ratchet (macOS universal)
         if: runner.os == 'macOS'
         run: |
           rustup target add x86_64-apple-darwin aarch64-apple-darwin
-          cargo build --release --locked -p relay-cli --target x86_64-apple-darwin
-          cargo build --release --locked -p relay-cli --target aarch64-apple-darwin
-          lipo -create -output "$RUNNER_TEMP/relay" \
-            target/x86_64-apple-darwin/release/relay target/aarch64-apple-darwin/release/relay
-          echo "RELAY_BIN=$RUNNER_TEMP/relay" >> "$GITHUB_ENV"
+          cargo build --release --locked -p ratchet-cli --target x86_64-apple-darwin
+          cargo build --release --locked -p ratchet-cli --target aarch64-apple-darwin
+          lipo -create -output "$RUNNER_TEMP/ratchet" \
+            target/x86_64-apple-darwin/release/ratchet target/aarch64-apple-darwin/release/ratchet
+          echo "RATCHET_BIN=$RUNNER_TEMP/ratchet" >> "$GITHUB_ENV"
 
-      - name: Build relay
+      - name: Build ratchet
         if: runner.os != 'macOS'
-        run: cargo build --release --locked -p relay-cli
+        run: cargo build --release --locked -p ratchet-cli
 
       - name: Install Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -96,20 +96,20 @@ jobs:
         shell: bash
         run: |
           case "$RUNNER_OS" in
-            Windows) app="$PWD/dist/win-unpacked/Relay.exe" ;;
-            macOS) app="$(ls -d "$PWD"/dist/mac-universal/Relay.app)/Contents/MacOS/Relay" ;;
-            Linux) app="$PWD/dist/linux-unpacked/relay-desktop" ;;
+            Windows) app="$PWD/dist/win-unpacked/Ratchet.exe" ;;
+            macOS) app="$(ls -d "$PWD"/dist/mac-universal/Ratchet.app)/Contents/MacOS/Ratchet" ;;
+            Linux) app="$PWD/dist/linux-unpacked/ratchet-desktop" ;;
           esac
           if [ "$RUNNER_OS" = "Linux" ]; then
-            RELAY_PACKAGED_APP="$app" xvfb-run --auto-servernum npm run smoke:packaged
+            RATCHET_PACKAGED_APP="$app" xvfb-run --auto-servernum npm run smoke:packaged
           else
-            RELAY_PACKAGED_APP="$app" npm run smoke:packaged
+            RATCHET_PACKAGED_APP="$app" npm run smoke:packaged
           fi
 
       - name: Upload installers
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: relay-desktop-${{ matrix.os }}${{ env.RELAY_SIGNED_BUILD != '1' && '-unsigned' || '' }}
+          name: ratchet-desktop-${{ matrix.os }}${{ env.RATCHET_SIGNED_BUILD != '1' && '-unsigned' || '' }}
           path: |
             apps/desktop/dist/*.exe
             apps/desktop/dist/*.dmg

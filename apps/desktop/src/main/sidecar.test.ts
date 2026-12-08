@@ -1,5 +1,5 @@
-// SidecarManager against the real `relay` binary (a cargo build, or
-// RELAY_BIN): the stdin token, the ready line, refusals and stdin-EOF stop.
+// SidecarManager against the real `ratchet` binary (a cargo build, or
+// RATCHET_BIN): the stdin token, the ready line, refusals and stdin-EOF stop.
 
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -12,12 +12,12 @@ import { request } from './client'
 import { SidecarManager, parseReadyLine } from './sidecar'
 
 const binary =
-  process.env.RELAY_BIN ??
-  resolve(__dirname, '../../../../target/debug', process.platform === 'win32' ? 'relay.exe' : 'relay')
+  process.env.RATCHET_BIN ??
+  resolve(__dirname, '../../../../target/debug', process.platform === 'win32' ? 'ratchet.exe' : 'ratchet')
 
 const dirs: string[] = []
 function workspace(initialized: boolean): string {
-  const dir = mkdtempSync(join(tmpdir(), 'relay-desktop-'))
+  const dir = mkdtempSync(join(tmpdir(), 'ratchet-desktop-'))
   dirs.push(dir)
   if (initialized) execFileSync(binary, ['init'], { cwd: dir })
   return dir
@@ -74,7 +74,7 @@ describe('SidecarManager', () => {
   })
 
   it('rejects when the binary is missing', async () => {
-    const sidecar = new SidecarManager({ binary: join(tmpdir(), 'no-such-relay'), workspace: '.', key: 'k' })
+    const sidecar = new SidecarManager({ binary: join(tmpdir(), 'no-such-ratchet'), workspace: '.', key: 'k' })
     await expect(sidecar.start()).rejects.toThrow(/cannot start/)
   })
 

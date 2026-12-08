@@ -8,7 +8,7 @@ import { useState } from 'react'
 import { type Settings, identity as identitySchema } from '../../../shared/ipc'
 import { Field } from '@/components/ui/field'
 import { useSettings } from '@/lib/queries'
-import { relay, unwrap } from '@/lib/relay'
+import { ratchet, unwrap } from '@/lib/ratchet'
 import { cn } from '@/lib/utils'
 
 /**
@@ -26,7 +26,7 @@ export function useIdentity(): [string, (value: string) => void, string | null, 
   const error = value === '' ? null : parsed.success ? null : (parsed.error.issues[0]?.message ?? 'invalid')
   const remember = (): void => {
     if (saved !== null || !settings.data || !parsed.success) return
-    void unwrap<Settings>(relay().setSettings({ identity: value }))
+    void unwrap<Settings>(ratchet().setSettings({ identity: value }))
       .then((next) => queries.setQueryData(['settings'], next))
       .catch(() => undefined)
   }

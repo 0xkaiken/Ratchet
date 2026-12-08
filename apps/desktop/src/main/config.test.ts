@@ -10,15 +10,14 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ConfigRefusal, addAgent, onPath, readSetup, removeAgent, setRole } from './config'
 
 const DEFAULT = [
-  '# Ratchet configuration - non-secret provider facts only (SPEC App. B.3).',
-  '# API keys come from the environment; never put them in this file.',
+  '# Ratchet configuration - coding agents and role bindings (SPEC App. B.2).',
+  '# Each runner owns its own authentication (OAuth / CLI login); never put secrets here.',
   'agents:',
-  '  gpt:',
-  '    backend: api',
-  '    adapter: openai',
-  '    model: gpt-4o-mini',
-  '# Phase 2: runner-backed adapters own their own authentication.',
-  '# codex:  {backend: runner, adapter: codex_cli}',
+  '  codex:',
+  '    backend: runner',
+  '    adapter: codex_cli',
+  '# Example coding-agent runners:',
+  '# claude: {backend: runner, adapter: claude_code}',
   'verification:',
   "  program: 'cargo'",
   "  args: ['test']",
@@ -43,14 +42,14 @@ describe('addAgent', () => {
     const dir = workspace()
     addAgent(dir, { name: 'claude', adapter: 'claude_code', grant: 'workspace_write' })
     const text = read(dir)
-    expect(text).toContain('# API keys come from the environment; never put them in this file.')
-    expect(text).toContain('# codex:  {backend: runner, adapter: codex_cli}')
+    expect(text).toContain('# Each runner owns its own authentication (OAuth / CLI login); never put secrets here.')
+    expect(text).toContain('# claude: {backend: runner, adapter: claude_code}')
     expect(text).toContain("args: ['test']")
     expect(text).toContain(
       ['  claude:', '    backend: runner', '    adapter: claude_code', '    runner:', '      grant: workspace_write'].join('\n'),
     )
     expect(readSetup(dir).agents).toEqual([
-      { name: 'gpt', adapter: 'openai' },
+      { name: 'codex', adapter: 'codex_cli' },
       { name: 'claude', adapter: 'claude_code' },
     ])
   })
@@ -59,14 +58,14 @@ describe('addAgent', () => {
     const dir = workspace()
     addAgent(dir, { name: 'agy', adapter: 'antigravity_cli' })
     expect(read(dir)).toContain(
-      ['  agy:', '    backend: runner', '    adapter: antigravity_cli', '# Phase 2:'].join('\n'),
+      ['  agy:', '    backend: runner', '    adapter: antigravity_cli', '# Example coding-agent runners:'].join('\n'),
     )
     expect(read(dir)).not.toContain('grant')
   })
 
   it('refuses a name that is taken', () => {
     const dir = workspace()
-    expect(() => addAgent(dir, { name: 'gpt', adapter: 'codex_cli' })).toThrow(ConfigRefusal)
+    expect(() => addAgent(dir, { name: 'codex', adapter: 'codex_cli' })).toThrow(ConfigRefusal)
     expect(read(dir)).toBe(DEFAULT)
   })
 
@@ -78,19 +77,24 @@ describe('addAgent', () => {
     const empty = workspace('agents:\n')
     addAgent(empty, { name: 'codex', adapter: 'codex_cli' })
     expect(readSetup(empty).agents).toEqual([{ name: 'codex', adapter: 'codex_cli' }])
+
+    const emptyMap = workspace('agents: {}\n')
+    addAgent(emptyMap, { name: 'codex', adapter: 'codex_cli', grant: 'workspace_write' })
+    expect(readSetup(emptyMap).agents).toEqual([{ name: 'codex', adapter: 'codex_cli' }])
+    expect(read(emptyMap)).toContain(['  codex:', '    backend: runner', '    adapter: codex_cli'].join('\n'))
   })
 
   it('refuses a file it cannot read, and leaves it alone', () => {
-    const broken = 'agents:\n  gpt: {backend: api\n'
+    const broken = 'agents:\n  codex: {backend: runner\n'
     const dir = workspace(broken)
-    expect(() => addAgent(dir, { name: 'codex', adapter: 'codex_cli' })).toThrow(/could not be read/)
+    expect(() => addAgent(dir, { name: 'claude', adapter: 'claude_code' })).toThrow(/could not be read/)
     expect(read(dir)).toBe(broken)
-    expect(() => readSetup(workspace('agents: [gpt]\n'))).toThrow(/not a mapping/)
+    expect(() => readSetup(workspace('agents: [codex]\n'))).toThrow(/not a mapping/)
   })
 
   it('returns an undo that restores the previous file exactly', () => {
     const dir = workspace()
-    const undo = addAgent(dir, { name: 'codex', adapter: 'codex_cli' })
+    const undo = addAgent(dir, { name: 'claude', adapter: 'claude_code' })
     expect(read(dir)).not.toBe(DEFAULT)
     undo()
     expect(read(dir)).toBe(DEFAULT)
@@ -100,12 +104,12 @@ describe('addAgent', () => {
 describe('setRole and removeAgent', () => {
   it('binds, rebinds and clears a role', () => {
     const dir = workspace()
-    addAgent(dir, { name: 'codex', adapter: 'codex_cli' })
-    setRole(dir, 'implementer', 'codex')
-    setRole(dir, 'planner', 'gpt')
-    expect(readSetup(dir).roles).toEqual({ implementer: 'codex', planner: 'gpt' })
+    addAgent(dir, { name: 'claude', adapter: 'claude_code' })
+    setRole(dir, 'implementer', 'claude')
     setRole(dir, 'planner', 'codex')
-    expect(readSetup(dir).roles).toEqual({ implementer: 'codex', planner: 'codex' })
+    expect(readSetup(dir).roles).toEqual({ implementer: 'claude', planner: 'codex' })
+    setRole(dir, 'planner', 'claude')
+    expect(readSetup(dir).roles).toEqual({ implementer: 'claude', planner: 'claude' })
     setRole(dir, 'planner', null)
     setRole(dir, 'implementer', null)
     expect(readSetup(dir).roles).toEqual({})
@@ -118,14 +122,14 @@ describe('setRole and removeAgent', () => {
   })
 
   it('removes an agent only once nothing points at it', () => {
-    const dir = workspace(`${DEFAULT}reviewer: gpt\n`)
-    addAgent(dir, { name: 'codex', adapter: 'codex_cli' })
-    setRole(dir, 'implementer', 'codex')
-    expect(() => removeAgent(dir, 'codex')).toThrow(/still holds a role \(implementer\)/)
-    expect(() => removeAgent(dir, 'gpt')).toThrow(/build reviewer/)
+    const dir = workspace(`${DEFAULT}reviewer: codex\n`)
+    addAgent(dir, { name: 'claude', adapter: 'claude_code' })
+    setRole(dir, 'implementer', 'claude')
+    expect(() => removeAgent(dir, 'claude')).toThrow(/still holds a role \(implementer\)/)
+    expect(() => removeAgent(dir, 'codex')).toThrow(/build reviewer/)
     setRole(dir, 'implementer', null)
-    removeAgent(dir, 'codex')
-    expect(readSetup(dir).agents).toEqual([{ name: 'gpt', adapter: 'openai' }])
+    removeAgent(dir, 'claude')
+    expect(readSetup(dir).agents).toEqual([{ name: 'codex', adapter: 'codex_cli' }])
   })
 })
 

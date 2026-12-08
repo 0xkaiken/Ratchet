@@ -23,7 +23,7 @@ fn runner(name: &str, script: &Path, grant: &str) -> String {
 
 fn config(script: &Path, implementer_grant: &str) -> String {
     format!(
-        "agents:\n{}{}  api:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: http://127.0.0.1:9/v1\nroles:\n  planner: pl\n  implementer: codex\nverification:\n  program: {exe}\n  args: ['--fake-check', 'hello.txt', 'hello']\n  timeout_seconds: 30\n",
+        "agents:\n{}{}roles:\n  planner: pl\n  implementer: codex\nverification:\n  program: {exe}\n  args: ['--fake-check', 'hello.txt', 'hello']\n  timeout_seconds: 30\n",
         runner("pl", script, "read_only"),
         runner("codex", script, implementer_grant),
         exe = yaml_path(&fake_runner_path()),

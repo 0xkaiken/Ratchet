@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 
 use ratchet_api::McpServerOption;
 use ratchet_config::load_config;
-use ratchet_domain::vocab::BackendType;
 use ratchet_runner::mcp::{McpSelection, claude_servers, codex_servers};
 use serde::Deserialize;
 
@@ -55,9 +54,6 @@ pub async fn registered(root: &Path, name: &str) -> Result<Vec<McpServerOption>,
     let agent = config
         .agent(name)
         .ok_or_else(|| OpsError::operation("not_found", "Agent not found."))?;
-    if agent.backend != BackendType::Runner {
-        return Ok(Vec::new());
-    }
     let servers = match Adapter::named(&agent.adapter) {
         Some(Adapter::Codex) => codex_servers(root).await,
         Some(Adapter::Claude) => claude_servers(root),

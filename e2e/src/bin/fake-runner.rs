@@ -68,6 +68,16 @@ enum Script {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().map(String::as_str).eq(["debug", "models"])
+        && let Some(home) = std::env::var_os("CODEX_HOME")
+    {
+        let file = std::path::PathBuf::from(home).join("ratchet-test-models.json");
+        print!(
+            "{}",
+            std::fs::read_to_string(file).expect("fake models catalog")
+        );
+        return ExitCode::SUCCESS;
+    }
     if args
         .iter()
         .map(String::as_str)
@@ -204,9 +214,20 @@ fn main() -> ExitCode {
 
     let escaped_stdin = serde_json::to_string(&stdin).expect("escape stdin");
     let escaped_stdin = &escaped_stdin[1..escaped_stdin.len() - 1];
+    let model_arg = args
+        .windows(2)
+        .find(|pair| pair[0] == "-m" || pair[0] == "--model")
+        .map(|pair| pair[1].as_str())
+        .unwrap_or("");
     let mut out = std::io::stdout().lock();
     for line in &step.stdout {
-        writeln!(out, "{}", line.replace("{{stdin}}", escaped_stdin)).expect("write stdout");
+        writeln!(
+            out,
+            "{}",
+            line.replace("{{stdin}}", escaped_stdin)
+                .replace("{{model}}", model_arg)
+        )
+        .expect("write stdout");
     }
     out.flush().expect("flush stdout");
     drop(out);

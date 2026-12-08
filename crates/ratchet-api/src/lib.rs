@@ -17,7 +17,7 @@ pub struct AgentRow {
     /// Model, or `-`; runner agents with a `runner:` block append
     /// ` · grant:<grant|default>`.
     pub model_display: String,
-    /// `configured`, `not configured` or `runner-owned auth`.
+    /// Always `runner-owned auth`.
     pub auth: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

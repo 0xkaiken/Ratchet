@@ -1,4 +1,4 @@
-//! `ratchet status`: not-initialized hint, agent table, key presence.
+//! `ratchet status`: not-initialized hint and runner agent table.
 
 use ratchet_e2e::{Oracle, Slice, fake_runner_path, yaml_path};
 
@@ -19,8 +19,8 @@ fn status_uninitialized() {
 }
 
 #[test]
-fn status_reports_agents_and_key_presence() {
-    let Some(mut o) = Oracle::start("status_reports_agents_and_key_presence", Slice::R1) else {
+fn status_reports_runner_agents() {
+    let Some(mut o) = Oracle::start("status_reports_runner_agents", Slice::R1) else {
         return;
     };
 
@@ -28,10 +28,6 @@ fn status_reports_agents_and_key_presence() {
         "ratchet.yaml",
         &format!(
             "agents:\n\
-             \x20 gpt:\n\
-             \x20   backend: api\n\
-             \x20   adapter: openai\n\
-             \x20   model: gpt-4o-mini\n\
              \x20 codex:\n\
              \x20   backend: runner\n\
              \x20   adapter: codex_cli\n\
@@ -46,25 +42,19 @@ fn status_reports_agents_and_key_presence() {
     );
     assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
-    o.remove_env("OPENAI_API_KEY");
-    let without_key = o.ratchet(&["status"]);
-    assert_eq!(without_key.exit_code, 0, "{without_key:?}");
-    assert!(
-        without_key.stdout.contains("not configured"),
-        "{without_key:?}"
-    );
-
     o.set_env("OPENAI_API_KEY", "sk-oracle-test-key");
-    let with_key = o.ratchet(&["status"]);
-    assert_eq!(with_key.exit_code, 0, "{with_key:?}");
+    let status = o.ratchet(&["status"]);
+    assert_eq!(status.exit_code, 0, "{status:?}");
     assert!(
-        !with_key.stdout.contains("sk-oracle-test-key"),
-        "status must never print keys"
+        !status.stdout.contains("sk-oracle-test-key"),
+        "status must never print host env vars"
     );
     assert!(
-        with_key.stdout.contains("runner-owned auth"),
-        "{with_key:?}"
+        status.stdout.contains("runner-owned auth"),
+        "{status:?}"
     );
+    assert!(status.stdout.contains("codex_cli"), "{status:?}");
+    assert!(status.stdout.contains("claude_code"), "{status:?}");
 
     o.finish();
 }

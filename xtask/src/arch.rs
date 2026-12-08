@@ -15,7 +15,6 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("ratchet-store", &["ratchet-domain"]),
     ("ratchet-config", &["ratchet-domain"]),
     ("ratchet-runner", &["ratchet-domain"]),
-    ("ratchet-providers", &["ratchet-domain"]),
     (
         "ratchet-engine",
         &[
@@ -33,7 +32,6 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "ratchet-store",
             "ratchet-config",
             "ratchet-runner",
-            "ratchet-providers",
             "ratchet-engine",
             "ratchet-api",
         ],

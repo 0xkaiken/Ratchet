@@ -39,26 +39,24 @@ macro_rules! string_enum {
 pub(crate) use string_enum;
 
 /// Execution family of an agent (SPEC App. B.2).
-/// Accepts `"harness"` as a backward-compatibility alias when parsing.
+/// Ratchet only orchestrates coding-agent runners; `"harness"` is accepted as
+/// a backward-compatibility alias when parsing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum BackendType {
-    Api,
     Runner,
 }
 
 impl BackendType {
-    pub const ALL: &'static [BackendType] = &[BackendType::Api, BackendType::Runner];
+    pub const ALL: &'static [BackendType] = &[BackendType::Runner];
 
     pub fn as_str(self) -> &'static str {
         match self {
-            BackendType::Api => "api",
             BackendType::Runner => "runner",
         }
     }
 
     pub fn parse(value: &str) -> Option<BackendType> {
         match value {
-            "api" => Some(BackendType::Api),
             "runner" | "harness" => Some(BackendType::Runner),
             _ => None,
         }
@@ -218,10 +216,10 @@ mod tests {
         for role in AgentRole::ALL {
             assert_eq!(AgentRole::parse(role.as_str()), Some(*role));
         }
-        assert_eq!(BackendType::parse("api"), Some(BackendType::Api));
+        assert_eq!(BackendType::parse("api"), None);
         assert_eq!(BackendType::parse("runner"), Some(BackendType::Runner));
         assert_eq!(BackendType::parse("harness"), Some(BackendType::Runner));
         assert_eq!(BackendType::Runner.as_str(), "runner");
-        assert_eq!(BackendType::parse("API"), None);
+        assert_eq!(BackendType::parse("RUNNER"), None);
     }
 }

@@ -1,6 +1,6 @@
 //! The transport-neutral agent contract (SPEC §7, App. B.2): what one run
-//! receives and returns, and how it fails. Adapters in `ratchet-runner` and
-//! `ratchet-providers` implement [`Agent`]; the engine only sees this trait.
+//! receives and returns, and how it fails. Adapters in `ratchet-runner`
+//! implement [`Agent`]; the engine only sees this trait.
 
 use std::fmt;
 use std::future::Future;
@@ -107,17 +107,17 @@ impl fmt::Display for AgentError {
 
 impl std::error::Error for AgentError {}
 
-/// Every provider adapter (SPEC §7).
+/// Every coding-agent adapter (SPEC §7).
 pub trait Agent: Send + Sync {
-    /// Adapter name, e.g. `openai`, `codex_cli` (recorded as `Run.agent`).
+    /// Adapter name, e.g. `claude_code`, `codex_cli` (recorded as `Run.agent`).
     fn name(&self) -> &'static str;
     fn backend(&self) -> BackendType;
-    /// Declared runner capabilities (App. C.3); API agents declare none.
+    /// Declared runner capabilities (App. C.3).
     fn capabilities(&self) -> Vec<RunnerCapability> {
         Vec::new()
     }
     /// Whether the agent's profile opts into persisting its runner session
-    /// handle (`persist_session_ref`); API agents never do.
+    /// handle (`persist_session_ref`).
     fn persists_session_ref(&self) -> bool {
         false
     }
@@ -130,8 +130,7 @@ pub trait Agent: Send + Sync {
         ))
     }
     /// The adapter's effective execution grant (profile grant, else its
-    /// default), checked against its declared capabilities; `None` for
-    /// agents without grants (API agents).
+    /// default), checked against its declared capabilities.
     fn resolve_grant(&self) -> Option<Result<ExecutionGrantKind, AgentError>> {
         None
     }
@@ -147,9 +146,6 @@ pub trait Agent: Send + Sync {
 pub struct AgentSettings {
     pub adapter: String,
     pub model: Option<String>,
-    pub base_url: Option<String>,
-    /// Name of the environment variable holding the API key.
-    pub api_key_env: String,
 }
 
 /// A runner agent's non-secret invocation profile (reference

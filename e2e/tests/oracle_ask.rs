@@ -1,20 +1,13 @@
-//! `ratchet ask`: one run through the API and runner families, crash-safe
+//! `ratchet ask`: one run through the runner family, crash-safe
 //! persistence, sanitized failures, runner containment (App. B.1, C.4, C.2).
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use ratchet_e2e::fake_openai::{FakeOpenAi, FakeResponse};
 use ratchet_e2e::{Oracle, Slice, fake_runner_path, wait_until_dead, yaml_path};
 use serde_json::{Value, json};
 
 const TEST_KEY: &str = "sk-oracle-test-key";
-
-fn api_config(base_url: &str) -> String {
-    format!(
-        "agents:\n  gpt:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: {base_url}\n"
-    )
-}
 
 fn codex_config(script: &Path, timeout_seconds: u32) -> String {
     format!(
@@ -44,105 +37,20 @@ fn read_json(path: &Path) -> Value {
 }
 
 #[test]
-fn ask_api_success() {
-    let Some(mut o) = Oracle::start("ask_api_success", Slice::R2) else {
+fn ask_refuses_api_backend() {
+    let Some(mut o) = Oracle::start("ask_refuses_api_backend", Slice::R2) else {
         return;
     };
-    let server = FakeOpenAi::start(vec![FakeResponse::completion("RATCHET_OK", 11, 3)]);
-    o.placeholder(&server.port().to_string(), "<port>");
-    o.write("ratchet.yaml", &api_config(&server.base_url()));
-    o.set_env("OPENAI_API_KEY", TEST_KEY);
-    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
-
-    let step = o.ratchet(&[
-        "ask",
-        "gpt",
-        "Reply with exactly: RATCHET_OK",
-        "--model",
-        "cli-model",
-    ]);
-    assert_eq!(step.exit_code, 0, "{step:?}");
-    assert!(step.stdout.contains("RATCHET_OK"), "{step:?}");
-
-    let requests = server.finish();
-    assert_eq!(requests.as_array().map(Vec::len), Some(1));
-    assert_eq!(requests[0]["path"], "/v1/chat/completions");
-    assert_eq!(requests[0]["authorization"], format!("Bearer {TEST_KEY}"));
-    assert_eq!(
-        requests[0]["body"]["model"], "cli-model",
-        "CLI --model must win over ratchet.yaml"
+    o.write(
+        "ratchet.yaml",
+        "agents:\n  gpt:\n    backend: api\n    adapter: openai\n",
     );
-    o.attach("openai_requests", requests);
-
-    let ledger = o.ledger();
-    let runs = ledger.rows("runs");
-    assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0]["status"], "succeeded");
-    assert_eq!(runs[0]["input_size"], 11);
-    assert_eq!(runs[0]["output_size"], 3);
-    let kinds: Vec<Value> = ledger
-        .rows("artifacts")
-        .iter()
-        .map(|a| a["kind"].clone())
-        .collect();
-    assert_eq!(kinds, vec![json!("run_input"), json!("run_output")]);
-    assert_eq!(
-        ledger.count("messages"),
-        0,
-        "a one-shot ask is not bus traffic"
-    );
-    assert_eq!(ledger.count("tasks"), 0);
-    o.finish();
-}
-
-#[test]
-fn ask_api_http_error_is_sanitized() {
-    let Some(mut o) = Oracle::start("ask_api_http_error_is_sanitized", Slice::R2) else {
-        return;
-    };
-    let leak = "upstream-secret-body-7f3a";
-    let server = FakeOpenAi::start(vec![FakeResponse::error(
-        500,
-        &format!("{{\"error\":\"{leak}\"}}"),
-    )]);
-    o.placeholder(&server.port().to_string(), "<port>");
-    o.write("ratchet.yaml", &api_config(&server.base_url()));
-    o.set_env("OPENAI_API_KEY", TEST_KEY);
-    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
-
-    let step = o.ratchet(&["ask", "gpt", "hello"]);
-    assert_eq!(step.exit_code, 1, "{step:?}");
-    assert!(step.stdout.contains("HTTP 500"), "{step:?}");
-    assert!(!step.stdout.contains(leak) && !step.stderr.contains(leak));
-    o.attach("openai_requests", server.finish());
-
-    let ledger = o.ledger();
-    assert_eq!(ledger.rows("runs")[0]["status"], "failed");
-    let dump = ledger.dump().to_string();
+    let init = o.ratchet(&["init"]);
+    assert_eq!(init.exit_code, 1, "{init:?}");
     assert!(
-        !dump.contains(leak),
-        "provider bodies must never be persisted"
+        init.stdout.contains("Input should be 'runner'"),
+        "{init:?}"
     );
-    assert!(!dump.contains(TEST_KEY), "keys must never be persisted");
-    o.finish();
-}
-
-#[test]
-fn ask_api_key_missing() {
-    let Some(mut o) = Oracle::start("ask_api_key_missing", Slice::R2) else {
-        return;
-    };
-    let server = FakeOpenAi::start(vec![]);
-    o.placeholder(&server.port().to_string(), "<port>");
-    o.write("ratchet.yaml", &api_config(&server.base_url()));
-    o.remove_env("OPENAI_API_KEY");
-    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
-
-    let step = o.ratchet(&["ask", "gpt", "hello"]);
-    assert_eq!(step.exit_code, 1, "{step:?}");
-    assert!(step.stdout.contains("OPENAI_API_KEY"), "{step:?}");
-    let requests = server.finish();
-    assert_eq!(requests, json!([]), "no request may leave without a key");
     o.finish();
 }
 
@@ -151,7 +59,6 @@ fn ask_unknown_agent() {
     let Some(mut o) = Oracle::start("ask_unknown_agent", Slice::R2) else {
         return;
     };
-    o.write("ratchet.yaml", &api_config("http://127.0.0.1:9/v1"));
     assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
     let step = o.ratchet(&["ask", "nobody", "hello"]);
@@ -377,8 +284,9 @@ fn ask_runner_success_claude() {
     let runs = o.ledger().rows("runs");
     assert_eq!(runs[0]["role"], "reviewer");
     assert_eq!(
-        runs[0]["model"], "gpt-4o-mini",
-        "the default model applies to runner agents too"
+        runs[0]["model"],
+        Value::Null,
+        "when no model is configured, the runner keeps its own default"
     );
     assert_eq!(
         runs[0]["external_session_ref"],
@@ -505,8 +413,8 @@ fn ask_runner_codex_turn_failed() {
         "{argv:?}"
     );
     assert!(
-        argv.windows(2).any(|w| w == ["--model", "gpt-4o-mini"]),
-        "{argv:?}"
+        !argv.iter().any(|a| a == "--model"),
+        "runner keeps its own default model when none is configured: {argv:?}"
     );
     o.finish();
 }
@@ -534,7 +442,11 @@ fn ask_config_refusals() {
         return;
     };
     // Not initialized yet.
-    let uninitialized = o.ratchet(&["ask", "gpt", "hi"]);
+    o.write(
+        "ratchet.yaml",
+        "agents:\n  codex:\n    backend: runner\n    adapter: codex_cli\n",
+    );
+    let uninitialized = o.ratchet(&["ask", "codex", "hi"]);
     assert_eq!(uninitialized.exit_code, 1, "{uninitialized:?}");
     assert!(
         uninitialized.stdout.contains("not initialized"),
@@ -543,57 +455,17 @@ fn ask_config_refusals() {
 
     o.write(
         "ratchet.yaml",
-        "agents:\n  mismatch:\n    backend: api\n    adapter: codex_cli\n  unknown:\n    backend: api\n    adapter: nope\n",
+        "agents:\n  unknown:\n    backend: runner\n    adapter: nope\n  removed_openai:\n    backend: runner\n    adapter: openai\n",
     );
     assert_eq!(o.ratchet(&["init"]).exit_code, 0);
-    let mismatch = o.ratchet(&["ask", "mismatch", "hi"]);
-    assert_eq!(mismatch.exit_code, 1, "{mismatch:?}");
     let unknown = o.ratchet(&["ask", "unknown", "hi"]);
     assert_eq!(unknown.exit_code, 1, "{unknown:?}");
+    let removed = o.ratchet(&["ask", "removed_openai", "hi"]);
+    assert_eq!(removed.exit_code, 1, "{removed:?}");
     assert_eq!(
         o.ledger().count("runs"),
         0,
         "refusals happen before any run exists"
     );
-    o.finish();
-}
-
-#[test]
-fn ask_api_provider_failures() {
-    let Some(mut o) = Oracle::start("ask_api_provider_failures", Slice::R2) else {
-        return;
-    };
-    let server = FakeOpenAi::start(vec![
-        FakeResponse::error(401, r#"{"error":"bad key"}"#),
-        FakeResponse::error(429, r#"{"error":"slow down"}"#),
-        FakeResponse::error(200, "not json at all"),
-        FakeResponse::error(200, r#"{"choices":[]}"#),
-    ]);
-    o.placeholder(&server.port().to_string(), "<port>");
-    o.write("ratchet.yaml", &api_config(&server.base_url()));
-    o.set_env("OPENAI_API_KEY", TEST_KEY);
-    assert_eq!(o.ratchet(&["init"]).exit_code, 0);
-
-    for expected in [
-        "(401)",
-        "(429)",
-        "malformed provider response",
-        "no completion content",
-    ] {
-        let step = o.ratchet(&["ask", "gpt", "hi"]);
-        assert_eq!(step.exit_code, 1, "{step:?}");
-        assert!(
-            step.stdout.contains(expected),
-            "expected {expected}: {step:?}"
-        );
-    }
-    o.attach("openai_requests", server.finish());
-    let statuses: Vec<Value> = o
-        .ledger()
-        .rows("runs")
-        .iter()
-        .map(|r| r["status"].clone())
-        .collect();
-    assert_eq!(statuses, vec![json!("failed"); 4]);
     o.finish();
 }

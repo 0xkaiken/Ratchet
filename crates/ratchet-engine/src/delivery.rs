@@ -26,7 +26,7 @@ use ratchet_domain::policy::{
 };
 use ratchet_domain::pytext::{repr_opt, repr_str};
 use ratchet_domain::records::{ArtifactKind, EventLogEntry, EventType, Message, Run, RunStatus};
-use ratchet_domain::vocab::{AgentRole, BackendType, MessageType, RunnerCapability};
+use ratchet_domain::vocab::{AgentRole, MessageType, RunnerCapability};
 use ratchet_store::{Store, StoreError, rows};
 use rusqlite::Connection;
 
@@ -982,11 +982,6 @@ fn validate_resume_ref(
     recipient: &str,
     session_ref: &str,
 ) -> Result<(), DeliveryError> {
-    if agent.backend() != BackendType::Runner {
-        return refusal(format!(
-            "recipient '{recipient}' cannot resume an external session: API-family agents always run fresh from canonical records"
-        ));
-    }
     if !agent
         .capabilities()
         .contains(&RunnerCapability::SessionResume)

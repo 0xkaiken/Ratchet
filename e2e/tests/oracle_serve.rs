@@ -3,7 +3,6 @@
 //! WebSocket. Every request needs `Authorization: Bearer <token>`; the bind
 //! address must be a loopback address.
 
-use ratchet_e2e::fake_openai::{FakeOpenAi, FakeResponse};
 use ratchet_e2e::scripts::{codex_edit, codex_step, plan_step, review_pass};
 use ratchet_e2e::{Oracle, Server, Slice, fake_runner_path, yaml_path};
 use serde_json::{Value, json};
@@ -66,7 +65,7 @@ fn serve_refusals() {
 fn build_config(script: &std::path::Path) -> String {
     let exe = yaml_path(&fake_runner_path());
     format!(
-        "agents:\n  codex:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: workspace_write\n      timeout_seconds: 30\n  api:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: http://127.0.0.1:9/v1\nroles:\n  planner: api\n  implementer: codex\nverification:\n  program: {exe}\n  args: ['--fake-check', 'hello.txt', 'hello']\n  timeout_seconds: 30\n",
+        "agents:\n  claude:\n    backend: runner\n    adapter: claude_code\n    model: oracle-model\n    runner:\n      executable_path: {exe}\n      grant: read_only\n      timeout_seconds: 30\n  codex:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: workspace_write\n      timeout_seconds: 30\nroles:\n  planner: claude\n  implementer: codex\nverification:\n  program: {exe}\n  args: ['--fake-check', 'hello.txt', 'hello']\n  timeout_seconds: 30\n",
         script = yaml_path(script),
     )
 }
@@ -118,7 +117,7 @@ fn serve_rest_endpoints() {
     assert_eq!(view["tasks"].as_array().map(Vec::len), Some(1));
     let (status, agents) = get(&mut o, &server, "/v1/agents");
     assert_eq!(status, 200, "{agents}");
-    assert_eq!(agents[0]["name"], "api");
+    assert_eq!(agents[0]["name"], "claude");
 
     // Tasks.
     let (status, task) = post(
@@ -321,9 +320,10 @@ stages:
 completion: {require_synthesis: true}
 ";
 
-fn api_agent(name: &str, base_url: &str) -> String {
+fn protocol_runner(name: &str) -> String {
     format!(
-        "  {name}:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: {base_url}\n"
+        "  {name}:\n    backend: runner\n    adapter: codex_cli\n    model: oracle-model\n    runner:\n      executable_path: {}\n      timeout_seconds: 30\n",
+        yaml_path(&fake_runner_path()),
     )
 }
 
@@ -334,26 +334,24 @@ fn serve_discussion_and_event_stream() {
     let Some(mut o) = Oracle::start("serve_discussion_and_event_stream", Slice::R7(2)) else {
         return;
     };
-    let fake = FakeOpenAi::start(vec![
-        FakeResponse::completion("Critic: caching adds a failure mode.", 10, 5),
-        FakeResponse::completion("Synthesis: adopt Redis behind a flag.", 10, 5),
-    ]);
-    o.placeholder(&fake.port().to_string(), "<port>");
-    o.set_env("OPENAI_API_KEY", "sk-oracle-test-key");
-    let base_url = fake.base_url();
     o.write(
         "ratchet.yaml",
         &format!(
-            "agents:\n  hx:\n    backend: runner\n    adapter: codex_cli\n    model: oracle-model\n    runner:\n      executable_path: {exe}\n      timeout_seconds: 30\n{crit}{mod_}roles:\n  architect: hx\n  critic: crit\n  moderator: mod\n",
-            exe = yaml_path(&fake_runner_path()),
-            crit = api_agent("crit", &base_url),
-            mod_ = api_agent("mod", &base_url),
+            "agents:\n{}{}{}roles:\n  architect: hx\n  critic: crit\n  moderator: mod\n",
+            protocol_runner("hx"),
+            protocol_runner("crit"),
+            protocol_runner("mod"),
         ),
     );
     o.write("protocols/quick.yaml", QUICK);
     o.write(
         ".fake-runner.json",
-        &json!({"steps": [codex_step("Architect: a read-through cache fits.")]}).to_string(),
+        &json!({"steps": [
+            codex_step("Architect: a read-through cache fits."),
+            codex_step("Critic: caching adds a failure mode."),
+            codex_step("Synthesis: adopt Redis behind a flag."),
+        ]})
+        .to_string(),
     );
     assert_eq!(o.ratchet(&["init"]).exit_code, 0);
     o.set_env("RATCHET_SERVER_TOKEN", TOKEN);
@@ -393,7 +391,6 @@ fn serve_discussion_and_event_stream() {
     assert_eq!(stream.status, 101, "{stream:?}");
     assert_eq!(stream.frames.len(), total, "{stream:?}");
     drop(server);
-    o.attach("openai_requests", fake.finish());
     o.finish();
 }
 

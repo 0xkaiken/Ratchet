@@ -18,7 +18,7 @@ use ratchet_domain::records::{
     Artifact, ArtifactKind, EventLogEntry, EventType, EvidenceRecord, Message, Room, Run,
     RunStatus, Task,
 };
-use ratchet_domain::vocab::{AgentRole, BackendType, EvidenceKind, MessageType, TaskState};
+use ratchet_domain::vocab::{AgentRole, EvidenceKind, MessageType, TaskState};
 use ratchet_domain::{Timestamp, new_id, pytext};
 use ratchet_store::records::{insert_artifact, insert_event};
 use ratchet_store::{Store, StoreError, rooms, rows};
@@ -265,14 +265,6 @@ pub fn resolve_implementer(
             ),
         );
     };
-    if agent.backend != BackendType::Runner {
-        return refuse(
-            "implementer_backend",
-            format!(
-                "agent '{agent_name}' is not runner-backed — a Room freeze binds implementation and requires a runner implementer"
-            ),
-        );
-    }
     let grant = agent.runner.as_ref().and_then(|h| h.grant);
     if let Some(grant) = grant
         && !WRITE_GRANTS.contains(&grant.as_str())

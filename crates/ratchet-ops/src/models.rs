@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use ratchet_api::ModelOption;
 use ratchet_config::load_config;
-use ratchet_providers::openai::{DEFAULT_BASE_URL, list_model_ids};
 use ratchet_runner::RunnerProfile;
 use ratchet_runner::adapters::{
     antigravity_cli::AntigravityCli, claude_code::ClaudeCode, codex_cli::CodexCli,
@@ -17,7 +16,7 @@ use ratchet_runner::env_policy::{DEFAULT_CONFLICT_VARIABLES, build_child_env, pa
 use ratchet_runner::process::{LaunchSpec, execute};
 use serde_json::Value;
 
-use crate::agents::{Adapter, ENV_BASE_URL, resolve_settings};
+use crate::agents::Adapter;
 use crate::{Env, OpsError};
 
 fn unavailable(message: impl Into<String>) -> OpsError {
@@ -26,7 +25,7 @@ fn unavailable(message: impl Into<String>) -> OpsError {
 
 pub async fn list(
     root: &Path,
-    env: &(dyn Env + Sync),
+    _env: &(dyn Env + Sync),
     agent: &str,
 ) -> Result<Vec<ModelOption>, OpsError> {
     let config = load_config(root)?;
@@ -36,47 +35,16 @@ pub async fn list(
     let adapter = Adapter::named(&agent.adapter)
         .filter(|adapter| adapter.backend() == agent.backend)
         .ok_or_else(|| unavailable("This adapter does not provide a model catalog."))?;
-    let mut models = if adapter == Adapter::OpenAi {
-        let settings = resolve_settings(None, env, Some(agent));
-        let trusted_url = env
-            .var(ENV_BASE_URL)
-            .unwrap_or_else(|| DEFAULT_BASE_URL.to_owned());
-        // A workspace YAML file alone must not send a key to a new host
-        // when the user merely opens a screen.
-        if settings
-            .base_url
-            .as_deref()
-            .is_some_and(|url| url.trim_end_matches('/') != trusted_url.trim_end_matches('/'))
-        {
-            return Err(unavailable(
-                "Set OPENAI_BASE_URL to this provider’s URL to load its catalog.",
-            ));
-        }
-        let key = env
-            .var(&settings.api_key_env)
-            .filter(|key| !key.is_empty())
-            .ok_or_else(|| unavailable(format!("Set {} to load models.", settings.api_key_env)))?;
-        list_model_ids(&trusted_url, &key)
-            .await
-            .map_err(unavailable)?
-            .into_iter()
-            .map(|id| ModelOption {
-                label: id.clone(),
-                id,
-            })
-            .collect()
-    } else {
-        if agent
-            .runner
-            .as_ref()
-            .is_some_and(|profile| profile.executable_path.is_some())
-        {
-            return Err(unavailable(
-                "This agent uses a custom executable. Its configured model is available.",
-            ));
-        }
-        runner_models(adapter).await?
-    };
+    if agent
+        .runner
+        .as_ref()
+        .is_some_and(|profile| profile.executable_path.is_some())
+    {
+        return Err(unavailable(
+            "This agent uses a custom executable. Its configured model is available.",
+        ));
+    }
+    let mut models = runner_models(adapter).await?;
     let mut seen = HashSet::new();
     models.retain(|model| {
         !model.id.is_empty()
@@ -111,7 +79,6 @@ async fn runner_models(adapter: Adapter) -> Result<Vec<ModelOption>, OpsError> {
             ],
         ),
         Adapter::Antigravity => (&AntigravityCli, &["models"]),
-        Adapter::OpenAi => unreachable!("API catalogs do not launch a runner"),
     };
     let command = profile.command();
     let executable = which_on_absolute_path(command)
@@ -184,7 +151,6 @@ async fn runner_models(adapter: Adapter) -> Result<Vec<ModelOption>, OpsError> {
                 })
                 .collect(),
         ),
-        Adapter::OpenAi => unreachable!("API catalogs do not launch a runner"),
     };
     models.ok_or_else(|| unavailable(format!("{command} returned an unreadable model catalog.")))
 }

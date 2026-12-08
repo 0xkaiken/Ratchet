@@ -18,7 +18,6 @@ import { ratchet, unwrap } from '@/lib/ratchet'
 export const Route = createFileRoute('/w/$ws/agents')({ component: Agents })
 
 const BACKEND: Record<string, string> = {
-  api: 'Model API',
   runner: 'Coding agent',
   harness: 'Coding agent',
 }
@@ -66,7 +65,7 @@ function Agents() {
     <div className="flex max-w-5xl flex-col gap-8">
       <PageHeader
         title="Agents"
-        meta="The agents this workspace can call. They are saved in ratchet.yaml. Keys stay in your environment and are never shown here."
+        meta="The coding agents this workspace can run. Saved in ratchet.yaml; each runner keeps its own sign-in."
       />
 
       <Section title="In this workspace" count={agents.data.length}>
@@ -107,12 +106,7 @@ function Agents() {
                       {roles.length > 0 ? roles.map(humanize).join(', ') : <span className="text-faint">None</span>}
                     </Td>
                     <Td>
-                      <StateBadge
-                        state={agent.auth}
-                        tone={
-                          agent.auth === 'not configured' ? 'attention' : agent.auth === 'configured' ? 'done' : 'neutral'
-                        }
-                      />
+                      <StateBadge state={agent.auth} tone="neutral" />
                     </Td>
                     <Td className="text-right">
                       <Button

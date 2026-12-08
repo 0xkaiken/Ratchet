@@ -7,7 +7,7 @@ use std::path::Path;
 use ratchet_config::protocols::{bundled_debate, load_protocol};
 use ratchet_config::{WorkspaceLayout, identity_key, load_config};
 use ratchet_domain::protocol::ParticipantConfig;
-use ratchet_domain::vocab::{AgentRole, BackendType};
+use ratchet_domain::vocab::AgentRole;
 use ratchet_domain::{Workspace, new_id};
 use ratchet_engine::discussion::{
     DiscussionView, LookupError, build_discussion_view, resolve_execution,
@@ -43,17 +43,6 @@ fn failed(code: &str, message: &str, exit_code: u8) -> DiscussOutcome {
     }
 }
 
-/// `urlsplit` userinfo, query or fragment: none of them can be certified
-/// non-secret.
-fn endpoint_carries_secrets(url: &str) -> bool {
-    let (rest, fragment) = url.split_once('#').unwrap_or((url, ""));
-    let (rest, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let netloc = rest
-        .split_once("//")
-        .map_or("", |(_, after)| after.split('/').next().unwrap_or_default());
-    netloc.contains('@') || !query.is_empty() || !fragment.is_empty()
-}
-
 impl ProtocolBindingSource for ConfigAgentFactory<'_> {
     /// Allowlisted effective configuration for read-only protocol delivery:
     /// no discovery, auth probes, raw arguments or environment dump.
@@ -64,21 +53,8 @@ impl ProtocolBindingSource for ConfigAgentFactory<'_> {
         let cfg = agent_config(self.config, name).map_err(|e| e.to_string())?;
         let settings = resolve_settings(None, self.env, Some(cfg));
         let agent = build_agent(name, &settings, cfg, self.root).map_err(|e| e.to_string())?;
-        let endpoint = match cfg.backend {
-            BackendType::Api => settings.base_url.clone(),
-            BackendType::Runner => None,
-        };
-        if endpoint.as_deref().is_some_and(endpoint_carries_secrets) {
-            return Err(
-                "protocol endpoint requires a non-secret URL without userinfo/query/fragment"
-                    .to_owned(),
-            );
-        }
-        let profile = match cfg.backend {
-            BackendType::Runner => Some(cfg.runner.clone().unwrap_or_default()),
-            BackendType::Api => None,
-        };
-        if profile.as_ref().is_some_and(|p| !p.extra_args.is_empty()) {
+        let profile = cfg.runner.clone().unwrap_or_default();
+        if !profile.extra_args.is_empty() {
             return Err(
                 "protocol participant cannot project arbitrary runner extra_args".to_owned(),
             );
@@ -88,15 +64,13 @@ impl ProtocolBindingSource for ConfigAgentFactory<'_> {
             backend: cfg.backend,
             adapter: settings.adapter.clone(),
             model: settings.model.clone(),
-            endpoint,
-            executable: profile.as_ref().and_then(|p| p.executable_path.clone()),
-            timeout: profile.as_ref().map(|p| p.timeout_seconds),
-            auth_probe: profile.as_ref().map(|p| p.auth_probe),
+            endpoint: None,
+            executable: profile.executable_path,
+            timeout: Some(profile.timeout_seconds),
+            auth_probe: Some(profile.auth_probe),
             capabilities: agent.capabilities(),
-            grant: profile.as_ref().map(|_| "read_only".to_owned()),
-            workspace_root: profile
-                .as_ref()
-                .map(|_| self.root.to_string_lossy().into_owned()),
+            grant: Some("read_only".to_owned()),
+            workspace_root: Some(self.root.to_string_lossy().into_owned()),
         })
     }
 }

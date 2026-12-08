@@ -4,23 +4,21 @@
 //! `ratchet inspect-discussion` and `status` rebuild progress from the ledger
 //! without invoking anyone.
 //!
-//! Protocol participants may not carry runner `extra_args`, so API agents
-//! (served by the fake OpenAI server) take most seats, and the one runner
-//! seat reads its fake script from `.fake-runner.json` in the workspace.
+//! Protocol participants may not carry runner `extra_args`, so fake runner
+//! seats read their scripted steps from `.fake-runner.json` in the workspace.
 
-use ratchet_e2e::fake_openai::{FakeOpenAi, FakeResponse};
-use ratchet_e2e::scripts::codex_step;
+use ratchet_e2e::scripts::{codex_step, failing_step};
 use ratchet_e2e::{Oracle, Slice, fake_runner_path, sha256_hex, yaml_path};
 use serde_json::{Map, Value, json};
 
 type Row = Map<String, Value>;
 
-const TEST_KEY: &str = "sk-oracle-test-key";
 const TOPIC: &str = "Should we adopt Redis for caching?";
 
-fn api_agent(name: &str, base_url: &str, model: &str) -> String {
+fn runner_agent(name: &str, model: &str) -> String {
     format!(
-        "  {name}:\n    backend: api\n    adapter: openai_compatible\n    model: {model}\n    base_url: {base_url}\n"
+        "  {name}:\n    backend: runner\n    adapter: codex_cli\n    model: {model}\n    runner:\n      executable_path: {}\n      timeout_seconds: 30\n",
+        yaml_path(&fake_runner_path()),
     )
 }
 
@@ -30,11 +28,11 @@ fn budgets(turns: u32) -> String {
     )
 }
 
-/// Four API agents bound to the bundled debate's four roles.
-fn debate_config(base_url: &str, turns: Option<u32>) -> String {
+/// Four runner agents bound to the bundled debate's four roles.
+fn debate_config(turns: Option<u32>) -> String {
     let mut text = String::from("agents:\n");
     for name in ["arch", "crit", "repo", "mod"] {
-        text.push_str(&api_agent(name, base_url, "oracle-model"));
+        text.push_str(&runner_agent(name, "oracle-model"));
     }
     text.push_str(
         "roles:\n  architect: arch\n  critic: crit\n  repository_expert: repo\n  moderator: mod\n",
@@ -170,19 +168,19 @@ fn quick_schedule() -> Vec<(&'static str, u32, Vec<&'static str>)> {
     ]
 }
 
-/// One scripted completion per protocol turn.
-fn completions(n: usize, label: &str) -> Vec<FakeResponse> {
+/// One scripted runner step per protocol turn.
+fn completions(n: usize, label: &str) -> Vec<Value> {
     (1..=n)
-        .map(|i| FakeResponse::completion(&format!("{label} turn {i}: a short position."), 10, 5))
+        .map(|i| codex_step(&format!("{label} turn {i}: a short position.")))
         .collect()
 }
 
-fn start(name: &str, responses: Vec<FakeResponse>) -> Option<(Oracle, FakeOpenAi)> {
-    let mut o = Oracle::start(name, Slice::R5)?;
-    let server = FakeOpenAi::start(responses);
-    o.placeholder(&server.port().to_string(), "<port>");
-    o.set_env("OPENAI_API_KEY", TEST_KEY);
-    Some((o, server))
+fn start(name: &str, steps: Vec<Value>) -> Option<Oracle> {
+    let o = Oracle::start(name, Slice::R5)?;
+    if !steps.is_empty() {
+        o.write(".fake-runner.json", &json!({ "steps": steps }).to_string());
+    }
+    Some(o)
 }
 
 fn parse(stdout: &str) -> Value {
@@ -236,26 +234,6 @@ fn request_id(execution_id: &str, stage_key: &str, role: &str) -> String {
             execution_id,
             stage_key,
             role
-        ])),
-    )
-}
-
-fn api_fingerprint(agent: &str, base_url: &str, model: &str) -> String {
-    digest(
-        "participant-config:v1:",
-        &compact(&json!([
-            "ratchet.protocol.participant-config.v1",
-            agent,
-            "api",
-            "openai_compatible",
-            model,
-            base_url,
-            null,
-            null,
-            null,
-            [],
-            null,
-            null
         ])),
     )
 }
@@ -421,11 +399,10 @@ fn only_row(o: &Oracle, table: &str) -> Row {
 
 #[test]
 fn discuss_debate_completes() {
-    let Some((mut o, server)) = start("discuss_debate_completes", completions(22, "debate")) else {
+    let Some(mut o) = start("discuss_debate_completes", completions(22, "debate")) else {
         return;
     };
-    let base_url = server.base_url();
-    o.write("ratchet.yaml", &debate_config(&base_url, Some(22)));
+    o.write("ratchet.yaml", &debate_config(Some(22)));
     assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
     let run = o.ratchet_exact(&["discuss", TOPIC, "--json"]);
@@ -459,14 +436,10 @@ fn discuss_debate_completes() {
     assert_eq!(status.exit_code, 0, "{status:?}");
     assert!(status.stdout.contains("Current Room:"), "{status:?}");
 
-    // Resuming a complete discussion re-reads the ledger: no provider call,
+    // Resuming a complete discussion re-reads the ledger: no runner call,
     // no second (identical) observation.
     let again = o.ratchet_exact(&["discuss", "--resume", &id[..8], "--json"]);
     assert_eq!(again.exit_code, 0, "{again:?}");
-
-    let requests = server.finish();
-    assert_eq!(requests.as_array().map(Vec::len), Some(22));
-    o.attach("openai_requests", requests);
 
     let room = only_row(&o, "rooms");
     assert_eq!(room["name"], TOPIC);
@@ -476,27 +449,12 @@ fn discuss_debate_completes() {
     let execution = only_row(&o, "protocol_executions");
     assert_eq!(execution["room_id"], room["id"]);
     assert_eq!(execution["topic"], TOPIC);
+    let ws = o.workspace().to_string_lossy().into_owned();
     let expected_bindings = bindings(&[
-        (
-            "architect",
-            "arch",
-            api_fingerprint("arch", &base_url, "oracle-model"),
-        ),
-        (
-            "critic",
-            "crit",
-            api_fingerprint("crit", &base_url, "oracle-model"),
-        ),
-        (
-            "repository_expert",
-            "repo",
-            api_fingerprint("repo", &base_url, "oracle-model"),
-        ),
-        (
-            "moderator",
-            "mod",
-            api_fingerprint("mod", &base_url, "oracle-model"),
-        ),
+        ("architect", "arch", runner_fingerprint("arch", &ws)),
+        ("critic", "crit", runner_fingerprint("crit", &ws)),
+        ("repository_expert", "repo", runner_fingerprint("repo", &ws)),
+        ("moderator", "mod", runner_fingerprint("mod", &ws)),
     ]);
     check_execution(
         &o,
@@ -523,14 +481,13 @@ fn discuss_debate_completes() {
 
 #[test]
 fn discuss_budget_escalation_and_resume() {
-    let Some((mut o, server)) = start(
+    let Some(mut o) = start(
         "discuss_budget_escalation_and_resume",
         completions(22, "budget"),
     ) else {
         return;
     };
-    let base_url = server.base_url();
-    o.write("ratchet.yaml", &debate_config(&base_url, None));
+    o.write("ratchet.yaml", &debate_config(None));
     assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
     // The default allowance is 16 turns; the debate needs 22.
@@ -565,7 +522,7 @@ fn discuss_budget_escalation_and_resume() {
     assert_eq!(observations(&o, &room_id).len(), 1);
 
     // An explicit allowance increase lets resume finish the schedule.
-    o.write("ratchet.yaml", &debate_config(&base_url, Some(22)));
+    o.write("ratchet.yaml", &debate_config(Some(22)));
     let resumed = o.ratchet_exact(&["discuss", "--resume", &id[..8], "--json"]);
     assert_eq!(resumed.exit_code, 0, "{resumed:?}");
     let view = parse(&resumed.stdout);
@@ -573,9 +530,6 @@ fn discuss_budget_escalation_and_resume() {
     assert_eq!(view["observations"].as_array().map(Vec::len), Some(2));
     assert!(view["escalation"].is_null());
 
-    let requests = server.finish();
-    assert_eq!(requests.as_array().map(Vec::len), Some(22));
-    o.attach("openai_requests", requests);
     let ledger = o.ledger();
     assert_eq!(ledger.count("runs"), 22, "no delivery is ever repeated");
     let outcomes = observations(&o, &room_id);
@@ -588,27 +542,12 @@ fn discuss_budget_escalation_and_resume() {
         ledger_revision(&o, &room_id)
     );
     let execution = only_row(&o, "protocol_executions");
+    let ws = o.workspace().to_string_lossy().into_owned();
     let expected_bindings = bindings(&[
-        (
-            "architect",
-            "arch",
-            api_fingerprint("arch", &base_url, "oracle-model"),
-        ),
-        (
-            "critic",
-            "crit",
-            api_fingerprint("crit", &base_url, "oracle-model"),
-        ),
-        (
-            "repository_expert",
-            "repo",
-            api_fingerprint("repo", &base_url, "oracle-model"),
-        ),
-        (
-            "moderator",
-            "mod",
-            api_fingerprint("mod", &base_url, "oracle-model"),
-        ),
+        ("architect", "arch", runner_fingerprint("arch", &ws)),
+        ("critic", "crit", runner_fingerprint("crit", &ws)),
+        ("repository_expert", "repo", runner_fingerprint("repo", &ws)),
+        ("moderator", "mod", runner_fingerprint("mod", &ws)),
     ]);
     check_execution(
         &o,
@@ -622,10 +561,9 @@ fn discuss_budget_escalation_and_resume() {
 
 #[test]
 fn discuss_refusals() {
-    let Some((mut o, server)) = start("discuss_refusals", Vec::new()) else {
+    let Some(mut o) = start("discuss_refusals", Vec::new()) else {
         return;
     };
-    let base_url = server.base_url();
 
     let early = o.ratchet_exact(&["discuss", TOPIC, "--json"]);
     assert_eq!(early.exit_code, 1, "{early:?}");
@@ -664,7 +602,7 @@ fn discuss_refusals() {
 
     // Roles are required for every protocol participant.
     let mut config = String::from("agents:\n");
-    config.push_str(&api_agent("gpt", &base_url, "oracle-model"));
+    config.push_str(&runner_agent("codex", "oracle-model"));
     config.push_str(&format!(
         "  hx:\n    backend: runner\n    adapter: codex_cli\n    model: oracle-model\n    runner:\n      executable_path: {exe}\n      extra_args: ['--verbose']\n      timeout_seconds: 30\n",
         exe = yaml_path(&fake_runner_path())
@@ -679,7 +617,7 @@ fn discuss_refusals() {
     );
 
     config.push_str(
-        "roles:\n  architect: gpt\n  critic: gpt\n  repository_expert: hx\n  moderator: gpt\n",
+        "roles:\n  architect: codex\n  critic: codex\n  repository_expert: hx\n  moderator: codex\n",
     );
     o.write("ratchet.yaml", &config);
     // A runner seat with raw extra_args cannot be pinned as non-secret.
@@ -717,7 +655,11 @@ fn discuss_refusals() {
         "protocols/nonote.yaml",
         &QUICK.replacen("[note, opinion]", "[opinion]", 1),
     );
-    o.write("protocols/quick.yaml", QUICK);
+    // codex_cli does not declare session_resume, so capability gating refuses it.
+    o.write(
+        "protocols/missing_cap.yaml",
+        &QUICK.replacen("[read_only_access]", "[session_resume]", 1),
+    );
     config = config.replace("  repository_expert: hx\n", "");
     o.write("ratchet.yaml", &config);
     for file in [
@@ -726,8 +668,7 @@ fn discuss_refusals() {
         "protocols/badrole.yaml",
         "protocols/notype.yaml",
         "protocols/missing.yaml",
-        // architect requires read_only_access, which an API seat lacks
-        "protocols/quick.yaml",
+        "protocols/missing_cap.yaml",
     ] {
         let step = o.ratchet_exact(&["discuss", TOPIC, "--protocol", file, "--json"]);
         assert_eq!(step.exit_code, 1, "{file}: {step:?}");
@@ -753,7 +694,6 @@ fn discuss_refusals() {
     let text_refusal = o.ratchet(&["discuss", TOPIC, "--protocol", "protocols/nonote.yaml"]);
     assert_eq!(text_refusal.exit_code, 1, "{text_refusal:?}");
 
-    assert_eq!(server.finish().as_array().map(Vec::len), Some(0));
     let ledger = o.ledger();
     assert_eq!(ledger.count("rooms"), 0, "refusals persist nothing");
     assert_eq!(ledger.count("protocol_executions"), 0);
@@ -763,28 +703,24 @@ fn discuss_refusals() {
 
 #[test]
 fn discuss_custom_protocol_with_runner_seat() {
-    let Some((mut o, server)) = start(
+    let Some(mut o) = start(
         "discuss_custom_protocol_with_runner_seat",
         vec![
-            FakeResponse::completion("Critic: caching adds a failure mode.", 10, 5),
-            FakeResponse::completion("Synthesis: adopt Redis behind a flag.", 10, 5),
+            codex_step("Architect: a read-through cache fits."),
+            codex_step("Critic: caching adds a failure mode."),
+            codex_step("Synthesis: adopt Redis behind a flag."),
         ],
     ) else {
         return;
     };
-    let base_url = server.base_url();
     let config = format!(
-        "agents:\n  hx:\n    backend: runner\n    adapter: codex_cli\n    model: oracle-model\n    runner:\n      executable_path: {exe}\n      timeout_seconds: 30\n{crit}{mod_}roles:\n  architect: hx\n  critic: crit\n  moderator: mod\n",
-        exe = yaml_path(&fake_runner_path()),
-        crit = api_agent("crit", &base_url, "oracle-model"),
-        mod_ = api_agent("mod", &base_url, "oracle-model"),
+        "agents:\n{}{}{}roles:\n  architect: hx\n  critic: crit\n  moderator: mod\n",
+        runner_agent("hx", "oracle-model"),
+        runner_agent("crit", "oracle-model"),
+        runner_agent("mod", "oracle-model"),
     );
     o.write("ratchet.yaml", &config);
     o.write("protocols/quick.yaml", QUICK);
-    o.write(
-        ".fake-runner.json",
-        &json!({"steps": [codex_step("Architect: a read-through cache fits.")]}).to_string(),
-    );
     assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
     let topic = "Önbellek için Redis mi?";
@@ -806,26 +742,14 @@ fn discuss_custom_protocol_with_runner_seat() {
         Some(1)
     );
     assert_eq!(o.ratchet(&["status"]).exit_code, 0);
-
-    let requests = server.finish();
-    assert_eq!(requests.as_array().map(Vec::len), Some(2));
-    o.attach("openai_requests", requests);
     o.capture_files(&["protocols/quick.yaml"]);
 
     let execution = only_row(&o, "protocol_executions");
     let workspace = o.workspace().to_string_lossy().into_owned();
     let expected_bindings = bindings(&[
         ("architect", "hx", runner_fingerprint("hx", &workspace)),
-        (
-            "critic",
-            "crit",
-            api_fingerprint("crit", &base_url, "oracle-model"),
-        ),
-        (
-            "moderator",
-            "mod",
-            api_fingerprint("mod", &base_url, "oracle-model"),
-        ),
+        ("critic", "crit", runner_fingerprint("crit", &workspace)),
+        ("moderator", "mod", runner_fingerprint("mod", &workspace)),
     ]);
     check_execution(
         &o,
@@ -845,26 +769,20 @@ fn discuss_custom_protocol_with_runner_seat() {
 
 #[test]
 fn discuss_request_failure_and_drift() {
-    let mut responses = vec![
-        FakeResponse::completion("Architect: yes.", 10, 5),
-        FakeResponse::error(500, r#"{"error":{"message":"upstream exploded"}}"#),
-    ];
-    responses.extend(completions(3, "second"));
-    let Some((mut o, server)) = start("discuss_request_failure_and_drift", responses) else {
+    let mut steps = vec![codex_step("Architect: yes."), failing_step()];
+    steps.extend(completions(3, "second"));
+    let Some(mut o) = start("discuss_request_failure_and_drift", steps) else {
         return;
     };
-    let base_url = server.base_url();
     let config = |critic_model: &str| {
         format!(
             "agents:\n{}{}{}roles:\n  architect: arch\n  critic: crit\n  moderator: mod\n",
-            api_agent("arch", &base_url, "oracle-model"),
-            api_agent("crit", &base_url, critic_model),
-            api_agent("mod", &base_url, "oracle-model"),
+            runner_agent("arch", "oracle-model"),
+            runner_agent("crit", critic_model),
+            runner_agent("mod", "oracle-model"),
         )
     };
-    // Without a read-only capability requirement, API seats qualify.
-    let protocol = QUICK.replacen("\n    required_capabilities: [read_only_access]", "", 1);
-    o.write("protocols/quick.yaml", &protocol);
+    o.write("protocols/quick.yaml", QUICK);
     o.write("ratchet.yaml", &config("oracle-model"));
     assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
@@ -911,9 +829,6 @@ fn discuss_request_failure_and_drift() {
         "{status:?}"
     );
 
-    let requests = server.finish();
-    assert_eq!(requests.as_array().map(Vec::len), Some(5));
-    o.attach("openai_requests", requests);
     let ledger = o.ledger();
     assert_eq!(ledger.count("rooms"), 2);
     assert_eq!(ledger.count("protocol_executions"), 2);

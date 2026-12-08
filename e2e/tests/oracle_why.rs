@@ -296,7 +296,7 @@ fn why_missing_historical_links() {
     };
     o.write(
         "ratchet.yaml",
-        "agents:\n  pl:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: http://127.0.0.1:9/v1\nroles:\n  planner: pl\n  implementer: pl\n",
+        "agents:\n  pl:\n    backend: runner\n    adapter: codex_cli\nroles:\n  planner: pl\n  implementer: pl\n",
     );
     assert_eq!(o.ratchet(&["init"]).exit_code, 0);
     assert_eq!(o.ratchet(&["room", "create", "Design"]).exit_code, 0);
@@ -436,7 +436,7 @@ fn why_refusals() {
     );
     o.write(
         "ratchet.yaml",
-        "agents:\n  pl:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: http://127.0.0.1:9/v1\nroles:\n  planner: pl\n  implementer: pl\n",
+        "agents:\n  pl:\n    backend: runner\n    adapter: codex_cli\nroles:\n  planner: pl\n  implementer: pl\n",
     );
     assert_eq!(o.ratchet(&["init"]).exit_code, 0);
     assert_eq!(o.ratchet(&["room", "create", "Design"]).exit_code, 0);

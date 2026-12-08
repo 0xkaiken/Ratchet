@@ -2,7 +2,7 @@
 
 Running coding agents across separate terminal tabs works until one contradicts what another decided an hour ago, or declares a patch finished when tests never ran.
 
-Ratchet keeps models out of workflow state. It is a local-first orchestration runtime for AI models and coding agents that holds every task, message, and decision in one SQLite ledger inside your repository. Models write opinions, plans, reviews, and diffs. Ratchet runs the state machine, enforces turn budgets, checks your test command, and leaves every task open until a named human signs off.
+Ratchet keeps models out of workflow state. It is a local-first orchestration runtime for coding agents that holds every task, message, and decision in one SQLite ledger inside your repository. Ratchet does not call raw LLM APIs or run its own model tool loop. It orchestrates the coding agents already on your machine, such as Claude Code, Codex, and Antigravity, while each keeps its own OAuth or CLI login. Agents write opinions, plans, reviews, and diffs. Ratchet runs the state machine, enforces turn budgets, checks your test command, and leaves every task open until a named human signs off.
 
 This repository builds both products from one Rust core:
 
@@ -17,7 +17,7 @@ Every initialized repository holds a `ratchet.yaml` config file and a `.ratchet/
 
 ### Persistent Rooms
 
-A Room is a workspace channel with fixed role seats such as `@planner`, `@architect`, `@implementer`, and `@reviewer`. Each seat binds to an API model or a local coding agent and answers questions from context rebuilt out of canonical Room records. If a runner rejects session resume, Ratchet falls back once to a fresh run and logs the fallback in the ledger.
+A Room is a workspace channel with fixed role seats such as `@planner`, `@architect`, `@implementer`, and `@reviewer`. Each seat binds to a local coding agent and answers questions from context rebuilt out of canonical Room records. If a runner rejects session resume, Ratchet falls back once to a fresh run and logs the fallback in the ledger.
 
 Room seats run read-only. Inside a Room, an agent cannot edit files, run mutating shell commands, or invoke write MCP servers. When a thread settles on a choice, `@planner` records a structured decision that cites earlier messages. When a plan is ready, a human freezes that planner reply into a Room-bound task that enters implementation without re-running planning.
 
@@ -49,17 +49,15 @@ Three weeks after a debate or a Room decision, nobody remembers which message co
 
 ## Quick start
 
-Initialize a repository and check what Ratchet detects:
+Initialize a repository and add the coding agents installed on your machine:
 
 ```bash
 cd my-project
 ratchet init                   # writes ratchet.yaml, .ratchet/profile.yaml, and the SQLite ledger
-ratchet status                 # agents, auth status, recent tasks, active Room
-export OPENAI_API_KEY=...      # API keys live in your environment or .env, never ratchet.yaml
-ratchet ask gpt "What does this repository do?"
+ratchet status                 # configured runners, recent tasks, active Room
 ```
 
-Coding agents keep their own logins and run as managed child processes. Add Claude Code, Codex, or Antigravity to `ratchet.yaml` with `backend: runner`, bind roles, and point `verification` at your test command:
+Ratchet does not take raw API keys or call model APIs directly. Coding agents keep their own OAuth or CLI logins and run as managed child processes. Add Claude Code, Codex, or Antigravity to `ratchet.yaml` with `backend: runner`, bind roles, and point `verification` at your test command:
 
 ```yaml
 agents:
@@ -71,15 +69,14 @@ agents:
     adapter: codex_cli
     runner:
       grant: workspace_write
-  gpt:
-    backend: api
-    adapter: openai
-    model: gpt-5.4
+  agy:
+    backend: runner
+    adapter: antigravity_cli
 
 roles:
   planner: claude
   implementer: codex
-  reviewer: gpt
+  reviewer: agy
 
 verification:
   program: cargo
@@ -89,9 +86,10 @@ verification:
 
 Legacy configs that still use `backend: harness` or a `harness:` block continue to parse as aliases for `runner`.
 
-Once agents and roles are wired up, run builds, Rooms, debates, and provenance queries from the same workspace:
+Once agents and roles are wired up, run one-off questions, builds, Rooms, debates, and provenance queries from the same workspace:
 
 ```bash
+ratchet ask claude "What does this repository do?"
 ratchet build "Add a --json flag to the export command"
 ratchet inspect <task_id>
 ratchet approve <task_id> --by alex
@@ -128,6 +126,12 @@ Verify downloads against the release `SHA256SUMS` file:
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
+```
+
+Or install the `ratchet` CLI directly from a local checkout onto your `PATH`:
+
+```bash
+cargo install --path crates/ratchet-cli --locked
 ```
 
 ## Project status

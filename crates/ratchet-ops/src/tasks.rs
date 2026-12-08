@@ -17,9 +17,7 @@ use ratchet_domain::policy::{
 use ratchet_domain::records::{
     Approval, Artifact, EventLogEntry, EventType, EvidenceRecord, Room, Task,
 };
-use ratchet_domain::vocab::{
-    AgentRole, ApprovalStatus, BackendType, ExecutionGrantKind, TaskState,
-};
+use ratchet_domain::vocab::{AgentRole, ApprovalStatus, ExecutionGrantKind, TaskState};
 use ratchet_engine::BuildError;
 use ratchet_engine::build::{
     BuildAgents, BuildOutcome, BuildPolicy, approve as approve_task, check_implementer,
@@ -339,17 +337,15 @@ pub fn status_tasks(conn: &Connection) -> Result<(Vec<TaskRow>, Option<TaskView>
 /// an explicit one).
 fn read_only(config: &AgentConfig, create_profile: bool) -> AgentConfig {
     let mut copy = config.clone();
-    if copy.backend == BackendType::Runner {
-        match &mut copy.runner {
-            Some(profile) => profile.grant = Some(ExecutionGrantKind::ReadOnly),
-            None if create_profile => {
-                copy.runner = Some(RunnerAgentConfig {
-                    grant: Some(ExecutionGrantKind::ReadOnly),
-                    ..RunnerAgentConfig::default()
-                })
-            }
-            None => {}
+    match &mut copy.runner {
+        Some(profile) => profile.grant = Some(ExecutionGrantKind::ReadOnly),
+        None if create_profile => {
+            copy.runner = Some(RunnerAgentConfig {
+                grant: Some(ExecutionGrantKind::ReadOnly),
+                ..RunnerAgentConfig::default()
+            })
         }
+        None => {}
     }
     copy
 }
@@ -530,12 +526,8 @@ pub fn build(
     let chosen = match agent {
         Some(name) => name.to_owned(),
         None => {
-            let mut candidates: Vec<&str> = config
-                .agents
-                .iter()
-                .filter(|(_, a)| a.backend == BackendType::Runner)
-                .map(|(n, _)| n.as_str())
-                .collect();
+            let mut candidates: Vec<&str> =
+                config.agents.iter().map(|(n, _)| n.as_str()).collect();
             candidates.sort_unstable();
             match candidates.as_slice() {
                 [] => {
@@ -571,7 +563,7 @@ pub fn build(
         prepare_reviewer(&config, env, root, &chosen, &cfg, &resolved_model)?;
     let grant = effective_grant(&cfg);
     let prepared = PreparedAgents {
-        is_runner: implementer.backend() == BackendType::Runner,
+        is_runner: true,
         implementer,
         planner,
         reviewer,
@@ -676,7 +668,7 @@ pub fn continue_build(
         prepare_reviewer(&config, env, root, &implementer_name, &cfg, &resolved_model)?;
     let grant = effective_grant(&cfg);
     check_implementer(
-        implementer.backend() == BackendType::Runner,
+        true,
         grant == ExecutionGrantKind::ReadOnly,
         grant.as_str(),
     )?;

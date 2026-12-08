@@ -42,7 +42,7 @@ fn cli() -> Command {
                 .arg(
                     Arg::new("provider")
                         .required(true)
-                        .help("Agent name from ratchet.yaml, e.g. 'gpt'."),
+                        .help("Agent name from ratchet.yaml, e.g. 'claude' or 'codex'."),
                 )
                 .arg(
                     Arg::new("prompt")

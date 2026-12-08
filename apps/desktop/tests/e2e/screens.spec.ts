@@ -6,8 +6,6 @@
 
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { type Server, createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 
@@ -24,7 +22,6 @@ const shot = (page: Page, name: string) =>
 
 let root: string
 let running: ElectronApplication | null = null
-let fake: Server | null = null
 
 test.beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'ratchet-desktop-screens-'))
@@ -33,8 +30,6 @@ test.beforeEach(() => {
 test.afterEach(async () => {
   await running?.close().catch(() => undefined)
   running = null
-  fake?.close()
-  fake = null
   rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
 })
 
@@ -55,36 +50,7 @@ function workspace(files: Record<string, string>, git = false): string {
   return dir
 }
 
-/** An OpenAI-compatible endpoint answering with `replies`, in order. */
-async function fakeOpenAi(replies: (string | ((model: string) => string))[], models: string[] = []): Promise<string> {
-  const queue = [...replies]
-  fake = createServer((req, res) => {
-    if (req.method === 'GET' && req.url === '/v1/models') {
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ data: models.map((id) => ({ id })) }))
-      return
-    }
-    let body = ''
-    req.setEncoding('utf8').on('data', (chunk: string) => { body += chunk })
-    req.on('end', () => {
-      const reply = queue.shift() ?? 'out of replies'
-      const content = typeof reply === 'function' ? reply(JSON.parse(body).model) : reply
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(
-        JSON.stringify({
-          id: 'chatcmpl-e2e',
-          object: 'chat.completion',
-          choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
-          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
-        }),
-      )
-    })
-  })
-  await new Promise<void>((done) => fake?.listen(0, '127.0.0.1', done))
-  return `http://127.0.0.1:${(fake.address() as AddressInfo).port}/v1`
-}
-
-async function open(dir: string, baseUrl?: string, env?: Record<string, string>): Promise<Page> {
+async function open(dir: string, env?: Record<string, string>): Promise<Page> {
   running = await electron.launch({
     args: [resolve(__dirname, '../..')],
     env: {
@@ -92,8 +58,6 @@ async function open(dir: string, baseUrl?: string, env?: Record<string, string>)
       RATCHET_BIN: binary,
       RATCHET_DESKTOP_USER_DATA: join(root, 'profile'),
       RATCHET_DESKTOP_OPEN: dir,
-      OPENAI_API_KEY: 'sk-e2e-test-key',
-      ...(baseUrl ? { OPENAI_BASE_URL: baseUrl } : {}),
       ...env,
     },
   })
@@ -148,13 +112,8 @@ test('a build parks for approval and a deliberate approval closes it', async () 
         `      extra_args: ['--fake-script', ${yaml(script)}]`,
         '      grant: workspace_write',
         '      timeout_seconds: 30',
-        '  api:',
-        '    backend: api',
-        '    adapter: openai_compatible',
-        '    model: e2e-model',
-        '    base_url: http://127.0.0.1:9/v1',
         'roles:',
-        '  planner: api',
+        '  planner: codex',
         '  implementer: codex',
         'verification:',
         `  program: ${yaml(fakeRunner)}`,
@@ -205,7 +164,7 @@ test('a build parks for approval and a deliberate approval closes it', async () 
 test('your name is set once from the title bar', async () => {
   const page = await open(
     workspace({
-      'ratchet.yaml': ['agents:', '  gpt: { backend: api, adapter: openai, model: m }', 'roles:', '  planner: gpt', ''].join(
+      'ratchet.yaml': ['agents:', '  codex: { backend: runner, adapter: codex_cli }', 'roles:', '  planner: codex', ''].join(
         '\n',
       ),
     }),
@@ -252,10 +211,10 @@ test('a coding agent found on this computer is added, given a role and removed',
   const bin = join(root, 'bin')
   mkdirSync(bin)
   copyFileSync(fakeRunner, join(bin, process.platform === 'win32' ? 'codex.exe' : 'codex'))
-  // `ratchet init` writes the default ratchet.yaml: one API agent, no coding agent.
+  // `ratchet init` writes the default ratchet.yaml: empty agents map, ready for runners.
   const dir = workspace({})
   const config = () => readFileSync(join(dir, 'ratchet.yaml'), 'utf8')
-  const page = await open(dir, undefined, { PATH: `${bin}${delimiter}${process.env.PATH}` })
+  const page = await open(dir, { PATH: `${bin}${delimiter}${process.env.PATH}` })
 
   // With no role bound, a Room has no seats: the dialog says where to fix that.
   await startNew(page, /^New Room/)
@@ -264,7 +223,7 @@ test('a coding agent found on this computer is added, given a role and removed',
   await expect(unseated.getByRole('button', { name: 'Create' })).toBeDisabled()
   await unseated.getByRole('link', { name: 'Give a role to an agent' }).click()
 
-  await expect(page.getByRole('row', { name: /^gpt / })).toBeVisible()
+  await expect(page.getByText('No agents yet')).toBeVisible()
   await page.getByRole('button', { name: 'Add Codex' }).click()
   const add = page.getByRole('dialog', { name: 'Add Codex' })
   await expect(add.locator('input[name="agent-name"]')).toHaveValue('codex')
@@ -280,7 +239,7 @@ test('a coding agent found on this computer is added, given a role and removed',
   await shot(page, 'agents-setup')
 
   // Written to ratchet.yaml, with the rest of the file kept.
-  expect(config()).toContain('# API keys come from the environment; never put them in this file.')
+  expect(config()).toContain('# Each runner owns its own authentication (OAuth / CLI login); never put secrets here.')
   expect(config()).toContain(['    adapter: codex_cli', '    runner:', '      grant: workspace_write'].join('\n'))
   expect(config()).toContain(['roles:', '  implementer: codex'].join('\n'))
 
@@ -301,7 +260,7 @@ test('a coding agent found on this computer is added, given a role and removed',
 
 test('a discussion says which roles it still needs, and the engine\'s refusal is shown', async () => {
   const dir = workspace({
-    'ratchet.yaml': ['agents:', '  gpt: { backend: api, adapter: openai, model: m }', 'roles:', '  planner: gpt', ''].join(
+    'ratchet.yaml': ['agents:', '  codex: { backend: runner, adapter: codex_cli }', 'roles:', '  planner: codex', ''].join(
       '\n',
     ),
     'protocols/debate.yaml': readFileSync(resolve(__dirname, '../../../../protocols/debate.yaml'), 'utf8'),
@@ -325,8 +284,8 @@ test('a discussion says which roles it still needs, and the engine\'s refusal is
   await dialog.locator('input[name="protocol"]').fill('')
   await dialog.getByRole('link', { name: 'Give these roles to agents' }).click()
   for (const role of ['Architect', 'Critic', 'Repository expert', 'Moderator']) {
-    await page.getByRole('combobox', { name: `Agent for ${role}` }).selectOption('gpt')
-    await expect(page.getByRole('combobox', { name: `Agent for ${role}` })).toHaveValue('gpt')
+    await page.getByRole('combobox', { name: `Agent for ${role}` }).selectOption('codex')
+    await expect(page.getByRole('combobox', { name: `Agent for ${role}` })).toHaveValue('codex')
   }
   await expect(page.getByText('All of them have an agent.')).toBeVisible()
   await startNew(page, /^Start a discussion/)
@@ -369,7 +328,7 @@ test('Settings keeps the selected MCP servers for each agent', async () => {
     CLAUDE_CONFIG_DIR: registry,
     PATH: `${registry}${delimiter}${process.env.PATH}`,
   }
-  const page = await open(dir, undefined, env)
+  const page = await open(dir, env)
   await page.getByRole('link', { name: 'Settings' }).click()
   const settings = page.getByRole('region', { name: 'MCP Servers' })
   await settings.getByRole('combobox', { name: 'MCP agent' }).selectOption('claude')
@@ -380,7 +339,7 @@ test('Settings keeps the selected MCP servers for each agent', async () => {
   await expect(settings.getByText('Saved', { exact: true })).toBeVisible()
 
   await running?.close()
-  const reopened = await open(dir, undefined, env)
+  const reopened = await open(dir, env)
   await reopened.getByRole('link', { name: 'Settings' }).click()
   const saved = reopened.getByRole('region', { name: 'MCP Servers' })
   await saved.getByRole('combobox', { name: 'MCP agent' }).selectOption('codex')
@@ -412,27 +371,55 @@ test('Settings keeps the selected MCP servers for each agent', async () => {
 })
 
 test('an agent answers Ask and a Room seat answers in the feed', async () => {
-  const baseUrl = await fakeOpenAi([
-    'Hello from the planner.',
-    (model) => `Workspace default: **${model}**\n\n- first\n- second`,
-    (model) => `Message override: ${model}`,
-    (model) => `Persisted seat: ${model}`,
-  ], ['workspace-model', 'message-model', 'seat-model'])
-  const agent = (name: string) =>
-    [`  ${name}:`, '    backend: api', '    adapter: openai_compatible', '    model: e2e-model', `    base_url: ${baseUrl}`]
+  const registry = join(root, 'registry')
+  mkdirSync(registry)
+  copyFileSync(fakeRunner, join(registry, process.platform === 'win32' ? 'codex.exe' : 'codex'))
+  writeFileSync(
+    join(registry, 'ratchet-test-models.json'),
+    JSON.stringify({
+      models: [
+        { slug: 'workspace-model', display_name: 'workspace-model' },
+        { slug: 'message-model', display_name: 'message-model' },
+        { slug: 'seat-model', display_name: 'seat-model' },
+      ],
+    }),
+  )
+  const script = join(root, 'room-script.json')
+  writeFileSync(
+    script,
+    JSON.stringify({
+      steps: [
+        codexStep('Hello from the planner.'),
+        codexStep('Workspace default: **{{model}}**\n\n- first\n- second'),
+        codexStep('Message override: {{model}}'),
+        codexStep('Persisted seat: {{model}}'),
+      ],
+    }),
+  )
+  const agent = (name: string) => [
+    `  ${name}:`,
+    '    backend: runner',
+    '    adapter: codex_cli',
+    '    model: e2e-model',
+    '    runner:',
+    `      extra_args: ['--fake-script', ${yaml(script)}]`,
+  ]
   const dir = workspace({
     'ratchet.yaml': ['agents:', ...agent('pl'), ...agent('codex'), 'roles:', '  planner: pl', '  implementer: codex', ''].join(
       '\n',
     ),
   })
-  const page = await open(dir, baseUrl)
+  const env = {
+    CODEX_HOME: registry,
+    PATH: `${registry}${delimiter}${process.env.PATH}`,
+  }
+  const page = await open(dir, env)
 
-  // The Agents screen states whether each key is configured, never the key.
+  // The Agents screen shows runner-owned auth and configured models.
   await page.getByRole('link', { name: 'Agents' }).click()
   const pl = page.getByRole('row', { name: /^pl / })
   await expect(pl).toContainText('e2e-model')
-  await expect(pl.locator('[data-state="configured"]')).toBeVisible()
-  await expect(page.locator('body')).not.toContainText('sk-e2e-test-key')
+  await expect(pl.locator('[data-state="runner-owned auth"]')).toBeVisible()
   await shot(page, 'agents')
 
   await startNew(page, /^Ask an agent/)
@@ -485,7 +472,7 @@ test('an agent answers Ask and a Room seat answers in the feed', async () => {
   await shot(page, 'room')
 
   await running?.close()
-  const reopened = await open(dir, baseUrl)
+  const reopened = await open(dir, env)
   await reopened.getByRole('link', { name: 'Settings' }).click()
   await expect(reopened.getByRole('combobox', { name: 'Default model for pl' })).toHaveValue('workspace-model')
   await reopened.getByRole('link', { name: 'Rooms', exact: true }).click()

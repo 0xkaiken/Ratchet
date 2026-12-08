@@ -6,8 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use ratchet_e2e::fake_openai::{FakeOpenAi, FakeResponse};
-use ratchet_e2e::scripts::{codex_edit, plan_step, review_pass};
+use ratchet_e2e::scripts::{codex_edit, codex_step, plan_step, review_pass};
 use ratchet_e2e::{Oracle, Server, Slice, fake_runner_path, yaml_path};
 use serde_json::{Value, json};
 
@@ -63,7 +62,7 @@ fn run_operation(o: &mut Oracle, server: &Server, kind: &str, body: &Value) -> V
 fn build_config(script: &std::path::Path) -> String {
     let exe = yaml_path(&fake_runner_path());
     format!(
-        "agents:\n  codex:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: workspace_write\n      timeout_seconds: 30\n  api:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: http://127.0.0.1:9/v1\nroles:\n  planner: api\n  implementer: codex\nverification:\n  program: {exe}\n  args: ['--fake-check', 'hello.txt', 'hello']\n  timeout_seconds: 30\n",
+        "agents:\n  claude:\n    backend: runner\n    adapter: claude_code\n    model: oracle-model\n    runner:\n      executable_path: {exe}\n      grant: read_only\n      timeout_seconds: 30\n  codex:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: workspace_write\n      timeout_seconds: 30\nroles:\n  planner: claude\n  implementer: codex\nverification:\n  program: {exe}\n  args: ['--fake-check', 'hello.txt', 'hello']\n  timeout_seconds: 30\n",
         script = yaml_path(script),
     )
 }
@@ -208,9 +207,10 @@ stages:
 completion: {require_synthesis: true}
 ";
 
-fn api_agent(name: &str, base_url: &str) -> String {
+fn protocol_runner(name: &str) -> String {
     format!(
-        "  {name}:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: {base_url}\n"
+        "  {name}:\n    backend: runner\n    adapter: codex_cli\n    model: oracle-model\n    runner:\n      executable_path: {}\n      timeout_seconds: 30\n",
+        yaml_path(&fake_runner_path()),
     )
 }
 
@@ -276,22 +276,23 @@ fn desktop_api_ask_rooms_and_discussions() {
         "statement": "Cache reads only.",
         "rationale": "Writes stay simple.",
     });
-    let fake = FakeOpenAi::start(vec![
-        FakeResponse::completion("Hello from the planner.", 10, 5),
-        FakeResponse::completion("Start with the read path.", 10, 5),
-        FakeResponse::completion(&decision.to_string(), 20, 10),
-        FakeResponse::completion("Architect: a read-through cache fits.", 10, 5),
-        FakeResponse::completion("Synthesis: adopt it behind a flag.", 10, 5),
-    ]);
-    o.placeholder(&fake.port().to_string(), "<port>");
-    o.set_env("OPENAI_API_KEY", "sk-oracle-test-key");
-    let base_url = fake.base_url();
+    o.write(
+        ".fake-runner.json",
+        &json!({"steps": [
+            codex_step("Hello from the planner."),
+            codex_step("Start with the read path."),
+            codex_step(&decision.to_string()),
+            codex_step("Architect: a read-through cache fits."),
+            codex_step("Synthesis: adopt it behind a flag."),
+        ]})
+        .to_string(),
+    );
     o.write(
         "ratchet.yaml",
         &format!(
             "agents:\n{}{}roles:\n  planner: pl\n  implementer: codex\n  architect: pl\n  moderator: pl\n",
-            api_agent("pl", &base_url),
-            api_agent("codex", &base_url),
+            protocol_runner("pl"),
+            protocol_runner("codex"),
         ),
     );
     o.write("protocols/solo.yaml", SOLO);
@@ -416,7 +417,6 @@ fn desktop_api_ask_rooms_and_discussions() {
     assert_eq!(status, 404, "{unknown}");
 
     drop(server);
-    o.attach("openai_requests", fake.finish());
     o.finish();
 }
 
@@ -427,17 +427,19 @@ fn desktop_api_discussion_list() {
     let Some(mut o) = Oracle::native("desktop_api_discussion_list", Slice::R8(5)) else {
         return;
     };
-    let fake = FakeOpenAi::start(vec![
-        FakeResponse::completion("Architect: cache reads.", 10, 5),
-        FakeResponse::completion("Synthesis: cache reads.", 10, 5),
-    ]);
-    o.placeholder(&fake.port().to_string(), "<port>");
-    o.set_env("OPENAI_API_KEY", "sk-oracle-test-key");
+    o.write(
+        ".fake-runner.json",
+        &json!({"steps": [
+            codex_step("Architect: cache reads."),
+            codex_step("Synthesis: cache reads."),
+        ]})
+        .to_string(),
+    );
     o.write(
         "ratchet.yaml",
         &format!(
             "agents:\n{}roles:\n  architect: pl\n  moderator: pl\n",
-            api_agent("pl", &fake.base_url()),
+            protocol_runner("pl"),
         ),
     );
     o.write("protocols/solo.yaml", SOLO);
@@ -461,12 +463,11 @@ fn desktop_api_discussion_list() {
     assert_eq!(listed[0], discussed["result"]);
 
     drop(server);
-    o.attach("openai_requests", fake.finish());
     o.finish();
 }
 
 /// `GET /v1/status/report`: the `ratchet status` report (`ratchet-api`
-/// `StatusReport`), whose agent rows carry the model and the auth
+/// `StatusReport`), whose agent rows carry the model and runner-owned auth
 /// statement the desktop Agents screen shows; never a secret.
 #[test]
 fn desktop_api_status_report() {
@@ -477,8 +478,7 @@ fn desktop_api_status_report() {
     o.write(
         "ratchet.yaml",
         &format!(
-            "agents:\n{}  hx:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {exe}\n      grant: read_only\n",
-            api_agent("gpt", "http://127.0.0.1:9/v1"),
+            "agents:\n  claude:\n    backend: runner\n    adapter: claude_code\n    model: claude-sonnet-4\n  hx:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {exe}\n      grant: read_only\n",
             exe = yaml_path(&fake_runner_path()),
         ),
     );
@@ -492,7 +492,7 @@ fn desktop_api_status_report() {
     assert_eq!(
         report["agents"],
         json!([
-            {"adapter": "openai_compatible", "auth": "configured", "backend": "api", "model_display": "oracle-model", "configured_model": "oracle-model", "name": "gpt"},
+            {"adapter": "claude_code", "auth": "runner-owned auth", "backend": "runner", "model_display": "claude-sonnet-4", "configured_model": "claude-sonnet-4", "name": "claude"},
             {"adapter": "codex_cli", "auth": "runner-owned auth", "backend": "runner", "model_display": "- · grant:read_only", "name": "hx"},
         ]),
         "{report}"
@@ -505,13 +505,6 @@ fn desktop_api_status_report() {
         report["tasks"].is_array() && report["workspace"]["id"].is_string(),
         "{report}"
     );
-    drop(server);
-
-    // The statement follows the server's own environment.
-    o.remove_env("OPENAI_API_KEY");
-    let server = o.serve(&[]);
-    let (_, report) = get(&mut o, &server, "/v1/status/report");
-    assert_eq!(report["agents"][0]["auth"], "not configured", "{report}");
     drop(server);
     o.finish();
 }

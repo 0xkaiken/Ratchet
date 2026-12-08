@@ -12,7 +12,6 @@
 //! * `RATCHET_TARGET` — `reference` or `rust`;
 //! * `RATCHET_ORACLE_OUT` — artifact directory (optional).
 
-pub mod fake_openai;
 pub mod http;
 pub mod ledger;
 pub mod normalize;

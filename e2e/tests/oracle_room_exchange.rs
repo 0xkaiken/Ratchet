@@ -5,28 +5,28 @@
 //! resumes it, and a handle the runner rejects falls back once to a fresh
 //! run.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use ratchet_e2e::fake_openai::{FakeOpenAi, FakeResponse};
+use ratchet_e2e::scripts::{codex_step, failing_step};
 use ratchet_e2e::{Oracle, Slice, fake_runner_path, yaml_path};
 use serde_json::{Value, json};
 
-const TEST_KEY: &str = "sk-oracle-test-key";
 const SESSION_1: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const SESSION_2: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
 
-fn api_agent(name: &str, base_url: &str) -> String {
+fn runner_agent(name: &str, script: &Path) -> String {
     format!(
-        "  {name}:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: {base_url}\n"
+        "  {name}:\n    backend: runner\n    adapter: codex_cli\n    model: oracle-model\n    runner:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: read_only\n      timeout_seconds: 30\n",
+        exe = yaml_path(&fake_runner_path()),
+        script = yaml_path(script),
     )
 }
 
-fn start(name: &str, responses: Vec<FakeResponse>) -> Option<(Oracle, FakeOpenAi)> {
-    let mut o = Oracle::start(name, Slice::R6(2))?;
-    let server = FakeOpenAi::start(responses);
-    o.placeholder(&server.port().to_string(), "<port>");
-    o.set_env("OPENAI_API_KEY", TEST_KEY);
-    Some((o, server))
+fn write_steps(o: &Oracle, name: &str, steps: Vec<Value>) -> PathBuf {
+    let path = o.scratch(name);
+    std::fs::write(&path, json!({ "steps": steps }).to_string()).expect("write script");
+    let _ = std::fs::remove_file(format!("{}.count", path.display()));
+    path
 }
 
 fn ask<'a>(question: &'a str, extra: &[&'a str]) -> Vec<&'a str> {
@@ -36,26 +36,27 @@ fn ask<'a>(question: &'a str, extra: &[&'a str]) -> Vec<&'a str> {
 }
 
 #[test]
-fn room_ask_api_seat_and_refusals() {
-    let Some((mut o, server)) = start(
-        "room_ask_api_seat_and_refusals",
-        vec![
-            FakeResponse::completion("Start with the cache layer.", 10, 5),
-            FakeResponse::completion("Then measure hit rates.", 12, 6),
-            FakeResponse::error(500, r#"{"error": {"message": "upstream down"}}"#),
-        ],
-    ) else {
+fn room_ask_runner_seat_and_refusals() {
+    let Some(mut o) = Oracle::start("room_ask_runner_seat_and_refusals", Slice::R6(2)) else {
         return;
     };
-    let base_url = server.base_url();
+    let script = write_steps(
+        &o,
+        "script.json",
+        vec![
+            codex_step("Start with the cache layer."),
+            codex_step("Then measure hit rates."),
+            failing_step(),
+        ],
+    );
     let config = |extra: &str| {
         format!(
             "agents:\n{}{}{extra}roles:\n  planner: pl\n  implementer: codex\n",
-            api_agent("pl", &base_url),
-            api_agent("codex", &base_url),
+            runner_agent("pl", &script),
+            runner_agent("codex", &script),
         )
     };
-    o.write("ratchet.yaml", &config(&api_agent("rev", &base_url)));
+    o.write("ratchet.yaml", &config(&runner_agent("rev", &script)));
     assert_eq!(o.ratchet(&["init"]).exit_code, 0);
 
     let no_room = o.ratchet(&ask("What first?", &[]));
@@ -143,11 +144,9 @@ fn room_ask_api_seat_and_refusals() {
     );
     assert_eq!(o.ratchet(&["room", "resume", "Design"]).exit_code, 0);
 
-    let requests = server.finish();
-    assert_eq!(requests.as_array().map(Vec::len), Some(3));
-    o.attach("openai_requests", requests);
     let ledger = o.ledger();
     assert_eq!(ledger.count("messages"), 5);
+    assert_eq!(ledger.count("runs"), 3);
     o.finish();
 }
 
@@ -259,7 +258,7 @@ fn room_ask_resumes_and_falls_back() {
     o.finish();
 }
 
-fn decision(outcome: &str, statement: &str, extra: &Value) -> FakeResponse {
+fn decision(outcome: &str, statement: &str, extra: &Value) -> Value {
     let mut payload = json!({
         "schema_version": "ratchet.room_decision.v1",
         "outcome": outcome,
@@ -268,7 +267,7 @@ fn decision(outcome: &str, statement: &str, extra: &Value) -> FakeResponse {
     if let (Some(target), Some(fields)) = (payload.as_object_mut(), extra.as_object()) {
         target.extend(fields.clone());
     }
-    FakeResponse::completion(&payload.to_string(), 20, 10)
+    codex_step(&payload.to_string())
 }
 
 fn decide<'a>(question: &'a str, extra: &[&'a str]) -> Vec<&'a str> {
@@ -293,26 +292,16 @@ fn room_decide_promotes_decisions() {
     let Some(mut o) = Oracle::start("room_decide_promotes_decisions", Slice::R6(3)) else {
         return;
     };
-    o.set_env("OPENAI_API_KEY", TEST_KEY);
-    let config = |base_url: &str| {
-        format!(
+    let script = write_steps(&o, "decide.json", vec![codex_step("Cache reads, not writes.")]);
+    o.write(
+        "ratchet.yaml",
+        &format!(
             "agents:\n{}{}roles:\n  planner: pl\n  implementer: codex\n",
-            api_agent("pl", base_url),
-            api_agent("codex", base_url),
-        )
-    };
-    let serve = |o: &mut Oracle, responses: Vec<FakeResponse>, label: &str| {
-        let server = FakeOpenAi::start(responses);
-        o.placeholder(&server.port().to_string(), label);
-        o.write("ratchet.yaml", &config(&server.base_url()));
-        server
-    };
-
-    let first = serve(
-        &mut o,
-        vec![FakeResponse::completion("Cache reads, not writes.", 10, 5)],
-        "<port-1>",
+            runner_agent("pl", &script),
+            runner_agent("codex", &script),
+        ),
     );
+
     assert_eq!(o.ratchet(&["init"]).exit_code, 0);
     assert_eq!(o.ratchet(&["room", "create", "Design"]).exit_code, 0);
     assert_eq!(o.ratchet(&ask("Where do we cache?", &[])).exit_code, 0);
@@ -326,15 +315,16 @@ fn room_decide_promotes_decisions() {
         "{wrong_seat:?}"
     );
 
-    let second = serve(
-        &mut o,
+    write_steps(
+        &o,
+        "decide.json",
         vec![
             decision(
                 "accept",
                 "Adopt a read-through cache.",
                 &json!({"rationale": "Reads dominate.", "references": [format!("message:{asked}")]}),
             ),
-            FakeResponse::completion("I think we should cache.", 10, 5),
+            codex_step("I think we should cache."),
             decision("reject", "Shard the cache now.", &json!({})),
             decision(
                 "accept",
@@ -347,7 +337,6 @@ fn room_decide_promotes_decisions() {
                 &json!({"supersedes_decision_id": "anything"}),
             ),
         ],
-        "<port-2>",
     );
     let accepted = o.ratchet(&decide("Read-through or write-through?", &[]));
     assert_eq!(accepted.exit_code, 0, "{accepted:?}");
@@ -375,8 +364,9 @@ fn room_decide_promotes_decisions() {
     }
     assert_eq!(o.ledger().count("decisions"), 2);
 
-    let third = serve(
-        &mut o,
+    write_steps(
+        &o,
+        "decide.json",
         vec![
             decision(
                 "accept",
@@ -388,9 +378,8 @@ fn room_decide_promotes_decisions() {
                 "Supersede it again.",
                 &json!({"supersedes_decision_id": first_decision}),
             ),
-            FakeResponse::completion("Noted.", 10, 5),
+            codex_step("Noted."),
         ],
-        "<port-3>",
     );
     let superseding = o.ratchet(&decide("Switch to write-through?", &[]));
     assert_eq!(superseding.exit_code, 0, "{superseding:?}");
@@ -408,10 +397,5 @@ fn room_decide_promotes_decisions() {
         assert!(feed.stdout.contains(expected), "{expected}: {feed:?}");
     }
 
-    let requests: Vec<Value> = [first, second, third]
-        .into_iter()
-        .map(FakeOpenAi::finish)
-        .collect();
-    o.attach("openai_requests", json!(requests));
     o.finish();
 }

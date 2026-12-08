@@ -11,6 +11,6 @@ export type AgentRow = { name: string, backend: string, adapter: string,
  */
 model_display: string, 
 /**
- * `configured`, `not configured` or `runner-owned auth`.
+ * Always `runner-owned auth`.
  */
 auth: string, configured_model?: string, };

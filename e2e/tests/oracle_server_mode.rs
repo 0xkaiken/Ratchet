@@ -3,7 +3,6 @@
 //! call a running `ratchet serve` over REST instead of opening the ledger;
 //! every other command still runs locally.
 
-use ratchet_e2e::fake_openai::{FakeOpenAi, FakeResponse};
 use ratchet_e2e::scripts::{codex_edit, codex_step, plan_step, review_pass};
 use ratchet_e2e::{Oracle, Slice, fake_runner_path, yaml_path};
 use serde_json::{Value, json};
@@ -17,7 +16,7 @@ fn parse(stdout: &str) -> Value {
 fn config(script: &std::path::Path) -> String {
     let exe = yaml_path(&fake_runner_path());
     format!(
-        "agents:\n  codex:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: workspace_write\n      timeout_seconds: 30\n  api:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: http://127.0.0.1:9/v1\nroles:\n  planner: api\n  implementer: codex\nverification:\n  program: {exe}\n  args: ['--fake-check', 'hello.txt', 'hello']\n  timeout_seconds: 30\n",
+        "agents:\n  claude:\n    backend: runner\n    adapter: claude_code\n    model: oracle-model\n    runner:\n      executable_path: {exe}\n      grant: read_only\n      timeout_seconds: 30\n  codex:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {exe}\n      extra_args: ['--fake-script', {script}]\n      grant: workspace_write\n      timeout_seconds: 30\nroles:\n  planner: claude\n  implementer: codex\nverification:\n  program: {exe}\n  args: ['--fake-check', 'hello.txt', 'hello']\n  timeout_seconds: 30\n",
         script = yaml_path(script),
     )
 }
@@ -232,9 +231,10 @@ stages:
 completion: {require_synthesis: true}
 ";
 
-fn api_agent(name: &str, base_url: &str) -> String {
+fn protocol_runner(name: &str) -> String {
     format!(
-        "  {name}:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: {base_url}\n"
+        "  {name}:\n    backend: runner\n    adapter: codex_cli\n    model: oracle-model\n    runner:\n      executable_path: {}\n      timeout_seconds: 30\n",
+        yaml_path(&fake_runner_path()),
     )
 }
 
@@ -245,22 +245,13 @@ fn server_mode_discuss() {
     let Some(mut o) = Oracle::start("server_mode_discuss", Slice::R7(3)) else {
         return;
     };
-    let fake = FakeOpenAi::start(vec![
-        FakeResponse::completion("Critic: caching adds a failure mode.", 10, 5),
-        FakeResponse::completion("Synthesis: adopt Redis behind a flag.", 10, 5),
-        FakeResponse::completion("Critic: again, a failure mode.", 10, 5),
-        FakeResponse::completion("Synthesis: still behind a flag.", 10, 5),
-    ]);
-    o.placeholder(&fake.port().to_string(), "<port>");
-    o.set_env("OPENAI_API_KEY", "sk-oracle-test-key");
-    let base_url = fake.base_url();
     o.write(
         "ratchet.yaml",
         &format!(
-            "agents:\n  hx:\n    backend: runner\n    adapter: codex_cli\n    model: oracle-model\n    runner:\n      executable_path: {exe}\n      timeout_seconds: 30\n{crit}{mod_}roles:\n  architect: hx\n  critic: crit\n  moderator: mod\n",
-            exe = yaml_path(&fake_runner_path()),
-            crit = api_agent("crit", &base_url),
-            mod_ = api_agent("mod", &base_url),
+            "agents:\n{}{}{}roles:\n  architect: hx\n  critic: crit\n  moderator: mod\n",
+            protocol_runner("hx"),
+            protocol_runner("crit"),
+            protocol_runner("mod"),
         ),
     );
     o.write("protocols/quick.yaml", QUICK);
@@ -268,7 +259,11 @@ fn server_mode_discuss() {
         ".fake-runner.json",
         &json!({"steps": [
             codex_step("Architect: a read-through cache fits."),
+            codex_step("Critic: caching adds a failure mode."),
+            codex_step("Synthesis: adopt Redis behind a flag."),
             codex_step("Architect: still a read-through cache."),
+            codex_step("Critic: again, a failure mode."),
+            codex_step("Synthesis: still behind a flag."),
         ]})
         .to_string(),
     );
@@ -310,6 +305,5 @@ fn server_mode_discuss() {
     assert_eq!(view.exit_code, 0, "{view:?}");
     assert_eq!(parse(&view.stdout)["progress"]["status"], "complete");
     drop(server);
-    o.attach("openai_requests", fake.finish());
     o.finish();
 }

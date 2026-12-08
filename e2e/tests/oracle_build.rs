@@ -459,11 +459,8 @@ fn build_refusals() {
     let unknown = o.ratchet(&["build", "Do it", "--agent", "nobody"]);
     assert_eq!(unknown.exit_code, 1, "{unknown:?}");
 
-    o.write(
-        "ratchet.yaml",
-        "agents:\n  gpt: {backend: api, adapter: openai}\n",
-    );
-    o.git_commit_all("api only");
+    o.write("ratchet.yaml", "agents: {}\n");
+    o.git_commit_all("no agents");
     let no_runner = o.ratchet(&["build", "Do it"]);
     assert_eq!(no_runner.exit_code, 1, "{no_runner:?}");
     assert!(

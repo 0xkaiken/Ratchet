@@ -7,7 +7,7 @@ use std::path::Path;
 
 use ratchet_config::load_config;
 use ratchet_domain::records::{Decision, Message, Room};
-use ratchet_domain::vocab::{AgentRole, BackendType, MessageType, RunnerCapability};
+use ratchet_domain::vocab::{AgentRole, MessageType, RunnerCapability};
 use ratchet_engine::bus::{BusError, ConversationBus, DEFAULT_MAX_THREAD_DEPTH, RoleResolver};
 use ratchet_engine::delivery::{
     DeliveryContext, DeliveryError, MessageDelivery, PreparedRecipient, deliveries_for_message,
@@ -224,10 +224,9 @@ fn participant_context(
 ) -> Result<DeliveryContext, OpsError> {
     let agent = prepared.agent.as_ref();
     let mut resume = None;
-    if agent.backend() == BackendType::Runner
-        && agent
-            .capabilities()
-            .contains(&RunnerCapability::SessionResume)
+    if agent
+        .capabilities()
+        .contains(&RunnerCapability::SessionResume)
         && agent.persists_session_ref()
         && let Some(prior) = latest_session_ref(
             store.conn(),

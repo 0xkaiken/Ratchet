@@ -7,6 +7,10 @@ is its GitHub release notes (`cargo xtask release-check --notes-out`).
 
 ## [Unreleased]
 
+### Removed
+
+- Removed direct model API support (`backend: api`, `openai` / `openai_compatible` / `gpt` adapters, `ratchet-providers` crate, `OPENAI_API_KEY` / `OPENAI_BASE_URL` settings, and the default `gpt` / `gpt-4o-mini` config). Ratchet orchestrates coding-agent runners (`claude_code`, `codex_cli`, `antigravity_cli`) with runner-owned authentication; `ratchet init` writes an empty `agents: {}` mapping, and runners keep their own default model when none is configured.
+
 ### Changed
 
 - Rebranded the project from **Relay** to **Ratchet**:

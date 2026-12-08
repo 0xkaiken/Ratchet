@@ -6,7 +6,6 @@ use std::path::Path;
 use ratchet_api::{AgentRow, InitReport, RoomSummary, StatusReport, WorkspaceSummary};
 use ratchet_config::config::DEFAULT_RATCHET_YAML;
 use ratchet_config::{RatchetConfig, WorkspaceLayout, discover_profile, identity_key, load_config};
-use ratchet_domain::vocab::BackendType;
 use ratchet_domain::{Timestamp, Workspace, WorkspaceKind, new_id};
 use ratchet_engine::discussion::DiscussionView;
 use ratchet_store::Store;
@@ -20,7 +19,7 @@ fn io(context: &str, err: std::io::Error) -> OpsError {
 /// Idempotent workspace initialization: one workspace row per canonical
 /// path, a refreshed `.ratchet/profile.yaml`, and a default `ratchet.yaml` only
 /// when none exists.
-pub fn init(root: &Path, env: &dyn Env) -> Result<InitReport, OpsError> {
+pub fn init(root: &Path, _env: &dyn Env) -> Result<InitReport, OpsError> {
     let layout = WorkspaceLayout::new(root);
     std::fs::create_dir_all(layout.data_dir()).map_err(|e| io("cannot create .ratchet", e))?;
     let store = Store::open(&layout.db_path)?;
@@ -70,13 +69,13 @@ pub fn init(root: &Path, env: &dyn Env) -> Result<InitReport, OpsError> {
             id: workspace.id,
             name: workspace.name,
         },
-        agents: agent_rows(&config, env),
+        agents: agent_rows(&config),
     })
 }
 
 /// Workspace summary: the current Room, agents, recent tasks and the
 /// active task panel.
-pub fn status(root: &Path, env: &dyn Env) -> Result<StatusReport, OpsError> {
+pub fn status(root: &Path, _env: &dyn Env) -> Result<StatusReport, OpsError> {
     let config = load_config(root)?;
     let layout = WorkspaceLayout::new(root);
     if !layout.db_path.exists() {
@@ -101,7 +100,7 @@ pub fn status(root: &Path, env: &dyn Env) -> Result<StatusReport, OpsError> {
             id: workspace.id,
             name: workspace.name,
         },
-        agents: agent_rows(&config, env),
+        agents: agent_rows(&config),
         current_room,
         tasks,
         active: active.map(Box::new),
@@ -120,35 +119,24 @@ pub fn status_discussions(root: &Path) -> Result<Vec<DiscussionView>, OpsError> 
 }
 
 /// The agent table, sorted by name (reference `render._agent_table`).
-fn agent_rows(config: &RatchetConfig, env: &dyn Env) -> Vec<AgentRow> {
-    let key_env = env
-        .var("RATCHET_API_KEY_ENV")
-        .unwrap_or_else(|| "OPENAI_API_KEY".to_owned());
-    let key_present = env.var(&key_env).is_some_and(|v| !v.is_empty());
+fn agent_rows(config: &RatchetConfig) -> Vec<AgentRow> {
     let mut agents: Vec<_> = config.agents.iter().collect();
     agents.sort_by(|a, b| a.0.cmp(&b.0));
     agents
         .into_iter()
         .map(|(name, agent)| {
             let mut model_display = agent.model.clone().unwrap_or_else(|| "-".to_owned());
-            if agent.backend == BackendType::Runner
-                && let Some(runner) = &agent.runner
-            {
+            if let Some(runner) = &agent.runner {
                 let grant = runner.grant.map_or("default", |g| g.as_str());
                 model_display = format!("{model_display} · grant:{grant}");
             }
-            let auth = match (agent.backend, key_present) {
-                (BackendType::Runner, _) => "runner-owned auth",
-                (BackendType::Api, true) => "configured",
-                (BackendType::Api, false) => "not configured",
-            };
             AgentRow {
                 name: name.clone(),
                 backend: agent.backend.as_str().to_owned(),
                 adapter: agent.adapter.clone(),
                 configured_model: agent.model.clone(),
                 model_display,
-                auth: auth.to_owned(),
+                auth: "runner-owned auth".to_owned(),
             }
         })
         .collect()

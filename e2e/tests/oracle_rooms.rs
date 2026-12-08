@@ -2,25 +2,24 @@
 //! bind` own the Room lifecycle and its stable role seats, and `resume`
 //! renders the canonical Room feed rebuilt from the ledger.
 
-use ratchet_e2e::fake_openai::{FakeOpenAi, FakeResponse};
-use ratchet_e2e::{Oracle, Slice};
+use ratchet_e2e::scripts::codex_step;
+use ratchet_e2e::{Oracle, Slice, fake_runner_path, yaml_path};
+use serde_json::json;
 
-const TEST_KEY: &str = "sk-oracle-test-key";
-
-fn api_agent(name: &str, base_url: &str) -> String {
+fn runner_agent(name: &str) -> String {
     format!(
-        "  {name}:\n    backend: api\n    adapter: openai_compatible\n    model: oracle-model\n    base_url: {base_url}\n"
+        "  {name}:\n    backend: runner\n    adapter: codex_cli\n    runner:\n      executable_path: {}\n      grant: read_only\n      timeout_seconds: 30\n",
+        yaml_path(&fake_runner_path()),
     )
 }
 
-/// Three API agents; `planner` and `implementer` seats bound.
+/// Three runner agents; `planner` and `implementer` seats bound.
 fn seat_config() -> String {
-    let base_url = "http://127.0.0.1:9/v1";
     format!(
         "agents:\n{}{}{}roles:\n  planner: pl\n  implementer: codex\n",
-        api_agent("pl", base_url),
-        api_agent("codex", base_url),
-        api_agent("rev", base_url),
+        runner_agent("pl"),
+        runner_agent("codex"),
+        runner_agent("rev"),
     )
 }
 
@@ -171,21 +170,17 @@ fn room_feed_of_a_discussion() {
     let Some(mut o) = Oracle::start("room_feed_of_a_discussion", Slice::R6(1)) else {
         return;
     };
-    let server = FakeOpenAi::start(
-        (1..=3)
-            .map(|i| FakeResponse::completion(&format!("turn {i}: a short position."), 10, 5))
-            .collect(),
-    );
-    o.placeholder(&server.port().to_string(), "<port>");
-    o.set_env("OPENAI_API_KEY", TEST_KEY);
-    let base_url = server.base_url();
+    let steps: Vec<_> = (1..=3)
+        .map(|i| codex_step(&format!("turn {i}: a short position.")))
+        .collect();
+    o.write(".fake-runner.json", &json!({ "steps": steps }).to_string());
     o.write(
         "ratchet.yaml",
         &format!(
             "agents:\n{}{}{}roles:\n  architect: arch\n  critic: crit\n  moderator: mod\n",
-            api_agent("arch", &base_url),
-            api_agent("crit", &base_url),
-            api_agent("mod", &base_url),
+            runner_agent("arch"),
+            runner_agent("crit"),
+            runner_agent("mod"),
         ),
     );
     o.write(
@@ -240,6 +235,5 @@ completion: {require_synthesis: true}
     ] {
         assert!(feed.stdout.contains(expected), "{expected}: {feed:?}");
     }
-    o.attach("openai_requests", server.finish());
     o.finish();
 }

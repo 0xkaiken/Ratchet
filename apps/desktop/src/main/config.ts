@@ -21,8 +21,8 @@ export const RUNNERS: { adapter: RunnerAdapter; label: string; command: string; 
 
 const CONFIG = 'ratchet.yaml'
 const HEADER =
-  '# Ratchet configuration - non-secret provider facts only (SPEC App. B.3).\n' +
-  '# API keys come from the environment; never put them in this file.\n'
+  '# Ratchet configuration - coding agents and role bindings (SPEC App. B.2).\n' +
+  '# Each runner owns its own authentication (OAuth / CLI login); never put secrets here.\n'
 
 /** A refusal the user can act on; its message is shown as is. */
 export class ConfigRefusal extends Error {}
@@ -91,9 +91,11 @@ export function readSetup(root: string, env: NodeJS.ProcessEnv = process.env): A
   }
 }
 
-/** An empty `key:` (a null scalar) becomes a mapping that can take entries. */
+/** An empty `key:` (null scalar) or flow `{}` becomes a block mapping for readable entries. */
 function ensureMap(doc: Document, key: string): void {
-  if (!isMap(doc.get(key, true))) doc.set(key, doc.createNode({}))
+  const node = doc.get(key, true)
+  if (!isMap(node)) doc.set(key, doc.createNode({}))
+  else if (node.flow && node.items.length === 0) node.flow = false
 }
 
 /**

@@ -10,22 +10,17 @@ use ratchet_domain::vocab::{AgentRole, BackendType, ExecutionGrantKind, MessageT
 
 use crate::yaml::{self, Value};
 
-pub const DEFAULT_AGENT_NAME: &str = "gpt";
-pub const DEFAULT_MODEL: &str = "gpt-4o-mini";
 const MAX_RUNNER_TIMEOUT_S: f64 = 3600.0;
 
 /// The `ratchet.yaml` that `ratchet init` writes when none exists.
-pub const DEFAULT_RATCHET_YAML: &str = "# Ratchet configuration - non-secret provider facts only (SPEC App. B.3).\n\
-# API keys come from the environment; never put them in this file.\n\
-agents:\n\
-\x20 gpt:\n\
-\x20   backend: api\n\
-\x20   adapter: openai\n\
-\x20   model: gpt-4o-mini\n\
-# Phase 2: runner-backed adapters own their own authentication.\n\
-# codex:  {backend: runner, adapter: codex_cli}\n\
-# claude: {backend: runner, adapter: claude_code}\n\
-# agy:    {backend: runner, adapter: antigravity_cli}\n";
+pub const DEFAULT_RATCHET_YAML: &str = "# Ratchet configuration - coding agents and role bindings (SPEC App. B.2).\n\
+# Each runner owns its own authentication (OAuth / CLI login); never put secrets here.\n\
+agents: {}\n\
+# Example coding-agent runners:\n\
+# agents:\n\
+#   claude: {backend: runner, adapter: claude_code}\n\
+#   codex:  {backend: runner, adapter: codex_cli}\n\
+#   agy:    {backend: runner, adapter: antigravity_cli}\n";
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[error("{0}")]
@@ -40,7 +35,6 @@ pub struct AgentConfig {
     pub backend: BackendType,
     pub adapter: String,
     pub model: Option<String>,
-    pub base_url: Option<String>,
     pub runner: Option<RunnerAgentConfig>,
 }
 
@@ -99,16 +93,7 @@ pub struct RatchetConfig {
 impl RatchetConfig {
     pub fn default_config() -> RatchetConfig {
         RatchetConfig {
-            agents: vec![(
-                DEFAULT_AGENT_NAME.to_owned(),
-                AgentConfig {
-                    backend: BackendType::Api,
-                    adapter: "openai".to_owned(),
-                    model: Some(DEFAULT_MODEL.to_owned()),
-                    base_url: None,
-                    runner: None,
-                },
-            )],
+            agents: Vec::new(),
             verification: None,
             reviewer: None,
             approval: None,
@@ -573,10 +558,8 @@ impl Validator {
             .required(map, "adapter", loc)
             .and_then(|v| self.string(v, &child(loc, "adapter")));
         let model = self.optional_string(lookup(map, "model"), &child(loc, "model"));
-        let base_url = self.optional_string(lookup(map, "base_url"), &child(loc, "base_url"));
         let runner_entry = lookup(map, "runner");
         let legacy_entry = lookup(map, "harness");
-        let used_legacy_key = runner_entry.is_none() && legacy_entry.is_some();
         let runner = match (runner_entry, legacy_entry) {
             (Some(_), Some(_)) => {
                 self.err(
@@ -589,32 +572,16 @@ impl Validator {
             (Some(v), None) => self.runner(v, &child(loc, "runner")).map(Some),
             (None, Some(v)) => self.runner(v, &child(loc, "harness")).map(Some),
         };
-        self.forbid_extra(
-            map,
-            loc,
-            &[
-                "backend", "adapter", "model", "base_url", "runner", "harness",
-            ],
-        );
+        self.forbid_extra(map, loc, &["backend", "adapter", "model", "runner", "harness"]);
         if self.errors.len() != before {
             return None;
         }
-        let agent = AgentConfig {
+        Some(AgentConfig {
             backend: backend?,
             adapter: adapter?,
             model: model?,
-            base_url: base_url?,
             runner: runner?,
-        };
-        if agent.backend == BackendType::Api && agent.runner.is_some() {
-            let block = if used_legacy_key { "harness" } else { "runner" };
-            self.err(
-                loc,
-                format!("Value error, '{block}:' block requires 'backend: runner'"),
-            );
-            return None;
-        }
-        Some(agent)
+        })
     }
 
     fn runner(&mut self, value: &Value, loc: Loc<'_>) -> Option<RunnerAgentConfig> {
@@ -984,41 +951,37 @@ mod tests {
             "ratchet.yaml: invalid agent config — agents.codex: Value error, cannot specify both 'runner:' and 'harness:' blocks"
         );
 
-        let err =
-            parse("agents:\n  gpt:\n    backend: api\n    adapter: openai\n    harness: {}\n")
-                .expect_err("api with legacy harness block");
+        let err = parse("agents:\n  gpt:\n    backend: api\n    adapter: openai\n")
+            .expect_err("api backend refused");
         assert_eq!(
             err.0,
-            "ratchet.yaml: invalid agent config — agents.gpt: Value error, 'harness:' block requires 'backend: runner'"
+            "ratchet.yaml: invalid agent config — agents.gpt.backend: Input should be 'runner'"
         );
+
+        let default = parse(DEFAULT_RATCHET_YAML).expect("default config");
+        assert!(default.agents.is_empty());
     }
 
     #[test]
     fn errors_follow_pydantic_order_and_wording() {
         let err = parse(
-            "agents:\n  gpt:\n    backend: cloud\n    extra: 1\n    runner:\n      timeout_seconds: 0\nsurprise: true\n",
+            "agents:\n  codex:\n    backend: cloud\n    extra: 1\n    runner:\n      timeout_seconds: 0\nsurprise: true\n",
         )
         .expect_err("invalid");
         assert_eq!(
             err.0,
             "ratchet.yaml: invalid agent config — \
-             agents.gpt.backend: Input should be 'api' or 'runner'; \
-             agents.gpt.adapter: Field required; \
-             agents.gpt.runner.timeout_seconds: Input should be greater than 0; \
-             agents.gpt.extra: Extra inputs are not permitted; \
+             agents.codex.backend: Input should be 'runner'; \
+             agents.codex.adapter: Field required; \
+             agents.codex.runner.timeout_seconds: Input should be greater than 0; \
+             agents.codex.extra: Extra inputs are not permitted; \
              surprise: Extra inputs are not permitted"
         );
     }
 
     #[test]
     fn model_validator_messages() {
-        let err = parse("agents:\n  gpt:\n    backend: api\n    adapter: openai\n    runner: {}\n")
-            .expect_err("invalid");
-        assert_eq!(
-            err.0,
-            "ratchet.yaml: invalid agent config — agents.gpt: Value error, 'runner:' block requires 'backend: runner'"
-        );
-        let err = parse("agents:\n  gpt: {backend: api, adapter: openai}\nreviewer: nobody\n")
+        let err = parse("agents:\n  codex: {backend: runner, adapter: codex_cli}\nreviewer: nobody\n")
             .expect_err("invalid");
         assert_eq!(
             err.0,
@@ -1035,11 +998,11 @@ mod tests {
                 "ratchet.yaml: invalid agent config — agents.c.runner.extra_args.0: Input should be a valid string; agents.c.runner.timeout_seconds: Input should be a valid number, unable to parse string as a number; agents.c.runner.grant: Input should be 'read_only', 'workspace_write' or 'workspace_write_network'; agents.c.runner.auth_probe: Input should be a valid boolean, unable to interpret input",
             ),
             (
-                "agents:\n  c: {backend: api, adapter: a}\nbudget: {max_fix_loops: 1.5}\ncommunication:\n  edges:\n    - {from: planner, to: planner, types: [note]}\n",
+                "agents:\n  c: {backend: runner, adapter: a}\nbudget: {max_fix_loops: 1.5}\ncommunication:\n  edges:\n    - {from: planner, to: planner, types: [note]}\n",
                 "ratchet.yaml: invalid agent config — communication.edges.0: Value error, communication edge 'planner' -> 'planner' is a self-send; budget.max_fix_loops: Input should be a valid integer",
             ),
             (
-                "agents:\n  c: {backend: api, adapter: a}\ncommunication:\n  budgets: {max_agent_turns: 0}\n  edges: [{from: planner, to: critic, types: [], blocking: 1}]\n",
+                "agents:\n  c: {backend: runner, adapter: a}\ncommunication:\n  budgets: {max_agent_turns: 0}\n  edges: [{from: planner, to: critic, types: [], blocking: 1}]\n",
                 "ratchet.yaml: invalid agent config — communication.budgets.max_agent_turns: Input should be greater than or equal to 1; communication.edges.0.blocking: Input should be a valid boolean",
             ),
             (

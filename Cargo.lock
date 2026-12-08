@@ -1313,7 +1313,6 @@ dependencies = [
  "ratchet-config",
  "ratchet-domain",
  "ratchet-engine",
- "ratchet-providers",
  "ratchet-runner",
  "ratchet-store",
  "rusqlite",
@@ -1321,15 +1320,6 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tokio",
-]
-
-[[package]]
-name = "ratchet-providers"
-version = "0.2.0"
-dependencies = [
- "ratchet-domain",
- "reqwest",
- "serde_json",
 ]
 
 [[package]]

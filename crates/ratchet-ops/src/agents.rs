@@ -1,13 +1,11 @@
-//! Settings resolution and the adapter registry (reference
-//! `ratchet/agents/config.py::resolve_settings` and `registry.py`).
+//! Settings resolution and the runner adapter registry.
 
 use std::path::Path;
 
 use ratchet_config::ConfigError;
-use ratchet_config::config::{AgentConfig, DEFAULT_MODEL};
+use ratchet_config::config::AgentConfig;
 use ratchet_domain::agent::{Agent, AgentSettings};
 use ratchet_domain::vocab::{BackendType, RunnerCapability};
-use ratchet_providers::OpenAiCompatible;
 use ratchet_runner::adapters::antigravity_cli::AntigravityCli;
 use ratchet_runner::adapters::claude_code::ClaudeCode;
 use ratchet_runner::adapters::codex_cli::CodexCli;
@@ -16,10 +14,8 @@ use ratchet_runner::{RunnerAgent, RunnerProfile};
 use crate::{Env, OpsError};
 
 pub const ENV_MODEL: &str = "RATCHET_MODEL";
-pub const ENV_BASE_URL: &str = "OPENAI_BASE_URL";
-pub const ENV_API_KEY: &str = "OPENAI_API_KEY";
 
-/// Fixed precedence: CLI flag > environment > ratchet.yaml > default.
+/// Fixed precedence: CLI flag > environment > ratchet.yaml > runner's own default.
 pub fn resolve_settings(
     cli_model: Option<&str>,
     env: &dyn Env,
@@ -28,24 +24,15 @@ pub fn resolve_settings(
     let model = cli_model
         .map(str::to_owned)
         .or_else(|| env.var(ENV_MODEL))
-        .or_else(|| agent.and_then(|a| a.model.clone()))
-        .unwrap_or_else(|| DEFAULT_MODEL.to_owned());
-    let base_url = env
-        .var(ENV_BASE_URL)
-        .or_else(|| agent.and_then(|a| a.base_url.clone()));
+        .or_else(|| agent.and_then(|a| a.model.clone()));
     AgentSettings {
-        adapter: agent.map_or_else(|| "openai".to_owned(), |a| a.adapter.clone()),
-        model: Some(model),
-        base_url,
-        api_key_env: env
-            .var("RATCHET_API_KEY_ENV")
-            .unwrap_or_else(|| ENV_API_KEY.to_owned()),
+        adapter: agent.map_or_else(String::new, |a| a.adapter.clone()),
+        model,
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Adapter {
-    OpenAi,
     Codex,
     Claude,
     Antigravity,
@@ -61,17 +48,13 @@ impl Adapter {
 
     pub(crate) fn backend(self) -> BackendType {
         match self {
-            Adapter::OpenAi => BackendType::Api,
             Adapter::Codex | Adapter::Claude | Adapter::Antigravity => BackendType::Runner,
         }
     }
 }
 
-/// Every registered adapter name, aliases included.
+/// Every registered runner adapter name, aliases included.
 const REGISTRY: &[(&str, Adapter)] = &[
-    ("openai", Adapter::OpenAi),
-    ("openai_compatible", Adapter::OpenAi),
-    ("gpt", Adapter::OpenAi),
     ("codex_cli", Adapter::Codex),
     ("codex", Adapter::Codex),
     ("claude_code", Adapter::Claude),
@@ -79,13 +62,11 @@ const REGISTRY: &[(&str, Adapter)] = &[
     ("agy", Adapter::Antigravity),
 ];
 
-/// A registered adapter's execution family and declared runner
-/// capabilities (API adapters declare none), or `None` when the name is not
-/// registered.
+/// A registered adapter's execution family and declared runner capabilities,
+/// or `None` when the name is not registered.
 pub fn adapter_profile(name: &str) -> Option<(BackendType, &'static [RunnerCapability])> {
     let (_, adapter) = REGISTRY.iter().find(|(n, _)| *n == name)?;
     let capabilities: &'static [RunnerCapability] = match adapter {
-        Adapter::OpenAi => &[],
         Adapter::Codex => CodexCli.capabilities(),
         Adapter::Claude => ClaudeCode.capabilities(),
         Adapter::Antigravity => AntigravityCli.capabilities(),
@@ -93,9 +74,8 @@ pub fn adapter_profile(name: &str) -> Option<(BackendType, &'static [RunnerCapab
     Some((adapter.backend(), capabilities))
 }
 
-/// Resolve and construct one configured agent. Refusals, all before any
-/// process could start: unknown adapter, then a backend mismatch between
-/// the config's declaration and the adapter's execution family.
+/// Resolve and construct one configured coding-agent runner. Refusals happen
+/// before any child process could start.
 pub fn build_agent(
     name: &str,
     settings: &AgentSettings,
@@ -123,7 +103,6 @@ pub fn build_agent(
     let options = config.runner.clone();
     let settings = settings.clone();
     Ok(match adapter {
-        Adapter::OpenAi => Box::new(OpenAiCompatible::new(settings)),
         Adapter::Codex => Box::new(
             RunnerAgent::new(CodexCli, settings, options, root)
                 .with_mcp(crate::mcp::selection(*adapter, name)?),

@@ -75,7 +75,7 @@ fn init_is_idempotent_and_keeps_config() {
         return;
     };
 
-    let custom = "agents:\n  local:\n    backend: api\n    adapter: openai_compatible\n    model: tiny\n    base_url: http://127.0.0.1:9/v1\n";
+    let custom = "agents:\n  local:\n    backend: runner\n    adapter: codex_cli\n    model: custom-model\n";
     o.write("ratchet.yaml", custom);
 
     assert_eq!(o.ratchet(&["init"]).exit_code, 0);

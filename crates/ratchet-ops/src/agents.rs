@@ -9,7 +9,37 @@ use ratchet_domain::vocab::{BackendType, RunnerCapability};
 use ratchet_runner::adapters::antigravity_cli::AntigravityCli;
 use ratchet_runner::adapters::claude_code::ClaudeCode;
 use ratchet_runner::adapters::codex_cli::CodexCli;
+use ratchet_runner::discovery::which_on_absolute_path;
 use ratchet_runner::{RunnerAgent, RunnerProfile};
+
+/// One coding-agent runner checked on `PATH` for interactive setup screens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetectedRunner {
+    pub adapter: &'static str,
+    pub label: &'static str,
+    pub command: &'static str,
+    pub can_edit: bool,
+    pub installed: bool,
+}
+
+/// Probe which built-in coding-agent CLIs exist on `PATH` (read-only).
+pub fn detect_installed_runners() -> Vec<DetectedRunner> {
+    let entries: &[(&'static str, &'static str, &'static str, bool)] = &[
+        ("claude_code", "Claude Code", "claude", true),
+        ("codex_cli", "Codex", "codex", true),
+        ("antigravity_cli", "Antigravity", "agy", false),
+    ];
+    entries
+        .iter()
+        .map(|&(adapter, label, command, can_edit)| DetectedRunner {
+            adapter,
+            label,
+            command,
+            can_edit,
+            installed: which_on_absolute_path(command).is_some(),
+        })
+        .collect()
+}
 
 use crate::{Env, OpsError};
 

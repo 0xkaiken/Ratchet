@@ -6,7 +6,7 @@ Ratchet keeps models out of workflow state. It is a local-first orchestration ru
 
 This repository builds both products from one Rust core:
 
-- **`ratchet` CLI.** One Rust binary with bundled SQLite for Windows, macOS, and Linux. No Python install or external database required.
+- **`ratchet` CLI and TUI.** One Rust binary with bundled SQLite for Windows, macOS, and Linux. Running `ratchet` in a terminal opens the interactive TUI; passing a subcommand runs scriptable CLI mode. No Python install or external database required.
 - **Ratchet Desktop.** An Electron and React app that spawns the same `ratchet` binary as a local sidecar per workspace.
 
 ![Ratchet Desktop walkthrough of workspace overview, live Room exchange, decision provenance, and deliberate build approval](docs/assets/demo.gif)
@@ -53,6 +53,7 @@ Initialize a repository and add the coding agents installed on your machine:
 
 ```bash
 cd my-project
+ratchet                        # opens the interactive TUI in a terminal; press i to initialize
 ratchet init                   # writes ratchet.yaml, .ratchet/profile.yaml, and the SQLite ledger
 ratchet status                 # configured runners, recent tasks, active Room
 ```

@@ -15,12 +15,17 @@ path = "src/main.rs"
 anstream = { workspace = true }
 anstyle = { workspace = true }
 clap = { workspace = true }
+crossterm = { workspace = true }
+ratatui = { workspace = true }
 ratchet-api = { workspace = true }
 ratchet-ops = { workspace = true }
 ratchet-domain = { workspace = true }
 ratchet-server = { workspace = true }
 reqwest = { workspace = true }
 tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

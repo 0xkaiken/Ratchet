@@ -17,6 +17,7 @@ mod runs;
 mod tasks;
 mod workspace;
 
+pub use agents::{DetectedRunner, detect_installed_runners};
 pub use ask::ask;
 pub use discuss::{DiscussOutcome, discuss, inspect_discussion};
 pub use messages::{HumanMessage, create_task, send_message};
@@ -32,10 +33,10 @@ pub use ratchet_store::SCHEMA_VERSION;
 pub use room_exchange::{RoomExchange, room_ask, room_decide};
 pub use rooms::{
     FreezeArgs, RoomState, bind_room, close_room, create_room, freeze_room, graph_room, list_rooms,
-    resume_room,
+    read_room, resume_room,
 };
 pub use runs::{RunDetail, history, run_detail};
-pub use tasks::{TaskLedger, approve, build, continue_build, inspect};
+pub use tasks::{TaskLedger, approve, build, continue_build, inspect, list_tasks};
 pub use workspace::{init, status, status_discussions};
 
 use ratchet_config::ConfigError;

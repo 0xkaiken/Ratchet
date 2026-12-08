@@ -95,6 +95,16 @@ pub fn list_rooms(root: &Path) -> Result<Vec<RoomState>, OpsError> {
         .collect())
 }
 
+/// Read one Room and its canonical feed without reopening it or changing
+/// `active_room_id` (used by read-only TUI/UI navigation).
+pub fn read_room(root: &Path, selector: &str) -> Result<(Room, Vec<FeedEntry>), OpsError> {
+    let store = open_store(root)?;
+    let workspace = room_workspace(&store, root)?;
+    let room = rooms::resolve(store.conn(), &workspace.id, selector)?;
+    let feed = build_room_feed(store.conn(), &room.id)?;
+    Ok((room, feed))
+}
+
 /// `ratchet room resume <selector>`: reopen and select a Room, then rebuild
 /// its feed.
 pub fn resume_room(root: &Path, selector: &str) -> Result<(Room, Vec<FeedEntry>), OpsError> {

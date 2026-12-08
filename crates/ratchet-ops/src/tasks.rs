@@ -332,6 +332,15 @@ pub fn status_tasks(conn: &Connection) -> Result<(Vec<TaskRow>, Option<TaskView>
     Ok((tasks.iter().map(task_row).collect(), active))
 }
 
+/// Recent tasks for interactive views (`None` returns all tasks, newest first).
+pub fn list_tasks(root: &Path, limit: Option<usize>) -> Result<Vec<TaskRow>, OpsError> {
+    let store = open_store(root)?;
+    Ok(rows::recent_tasks(store.conn(), limit)?
+        .iter()
+        .map(task_row)
+        .collect())
+}
+
 /// A config with the runner grant forced to READ_ONLY (reference
 /// `_planner_for` keeps a missing profile missing; `_reviewer_for` creates
 /// an explicit one).

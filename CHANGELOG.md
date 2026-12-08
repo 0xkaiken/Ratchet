@@ -7,6 +7,10 @@ is its GitHub release notes (`cargo xtask release-check --notes-out`).
 
 ## [Unreleased]
 
+### Added
+
+- Interactive terminal UI (`ratchet` in an interactive terminal or `ratchet tui`) built with `ratatui` over `ratchet-ops`: Overview with the nine-state task rail, Tasks ledger inspection and deliberate approval modal, persistent Rooms feed with compose, plan freeze, and Room Graph / `why` provenance inspection, bounded Discussions, Runs history, and configured plus PATH-detected coding agents. In non-TTY pipes, bare `ratchet` prints full command help and `ratchet tui` refuses cleanly without touching terminal modes.
+
 ### Removed
 
 - Removed direct model API support (`backend: api`, `openai` / `openai_compatible` / `gpt` adapters, `ratchet-providers` crate, `OPENAI_API_KEY` / `OPENAI_BASE_URL` settings, and the default `gpt` / `gpt-4o-mini` config). Ratchet orchestrates coding-agent runners (`claude_code`, `codex_cli`, `antigravity_cli`) with runner-owned authentication; `ratchet init` writes an empty `agents: {}` mapping, and runners keep their own default model when none is configured.

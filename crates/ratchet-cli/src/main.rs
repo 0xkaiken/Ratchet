@@ -4,6 +4,7 @@
 
 mod render;
 mod server_client;
+mod tui;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -231,6 +232,9 @@ fn cli() -> Command {
                         .help("Versioned provenance JSON."),
                 ),
         )
+        .subcommand(
+            Command::new("tui").about("Open the interactive terminal UI for this workspace."),
+        )
         .subcommand(room_command())
         .allow_external_subcommands(true)
 }
@@ -426,10 +430,16 @@ fn main() -> ExitCode {
         Some(("room", args)) => room(args),
         Some(("why", args)) => Ok(why(args)),
         Some(("serve", args)) => Ok(serve(args)),
+        Some(("tui", _)) => cwd().map(tui::run_tui),
         Some((command, _)) => return unported(command),
         None => {
-            eprintln!("usage: ratchet <COMMAND>");
-            return ExitCode::from(2);
+            if tui::is_interactive_tty() {
+                cwd().map(tui::run_tui)
+            } else {
+                let _ = cli().print_help();
+                println!();
+                return ExitCode::from(2);
+            }
         }
     };
     match outcome {

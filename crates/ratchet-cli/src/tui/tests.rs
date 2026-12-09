@@ -8,9 +8,9 @@
 //! 6. Room Graph modal renders cleanly when empty or populated.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratchet_domain::records::RoomStatus;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratchet_domain::records::RoomStatus;
 use tempfile::TempDir;
 
 use crate::tui::state::{App, Modal, Tab, validate_bare_identity};

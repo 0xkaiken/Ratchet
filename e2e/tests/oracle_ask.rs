@@ -47,10 +47,7 @@ fn ask_refuses_api_backend() {
     );
     let init = o.ratchet(&["init"]);
     assert_eq!(init.exit_code, 1, "{init:?}");
-    assert!(
-        init.stdout.contains("Input should be 'runner'"),
-        "{init:?}"
-    );
+    assert!(init.stdout.contains("Input should be 'runner'"), "{init:?}");
     o.finish();
 }
 

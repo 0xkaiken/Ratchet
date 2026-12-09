@@ -292,7 +292,11 @@ fn room_decide_promotes_decisions() {
     let Some(mut o) = Oracle::start("room_decide_promotes_decisions", Slice::R6(3)) else {
         return;
     };
-    let script = write_steps(&o, "decide.json", vec![codex_step("Cache reads, not writes.")]);
+    let script = write_steps(
+        &o,
+        "decide.json",
+        vec![codex_step("Cache reads, not writes.")],
+    );
     o.write(
         "ratchet.yaml",
         &format!(

@@ -572,7 +572,11 @@ impl Validator {
             (Some(v), None) => self.runner(v, &child(loc, "runner")).map(Some),
             (None, Some(v)) => self.runner(v, &child(loc, "harness")).map(Some),
         };
-        self.forbid_extra(map, loc, &["backend", "adapter", "model", "runner", "harness"]);
+        self.forbid_extra(
+            map,
+            loc,
+            &["backend", "adapter", "model", "runner", "harness"],
+        );
         if self.errors.len() != before {
             return None;
         }
@@ -981,8 +985,9 @@ mod tests {
 
     #[test]
     fn model_validator_messages() {
-        let err = parse("agents:\n  codex: {backend: runner, adapter: codex_cli}\nreviewer: nobody\n")
-            .expect_err("invalid");
+        let err =
+            parse("agents:\n  codex: {backend: runner, adapter: codex_cli}\nreviewer: nobody\n")
+                .expect_err("invalid");
         assert_eq!(
             err.0,
             "ratchet.yaml: invalid agent config — : Value error, reviewer 'nobody' is not a configured agent — add it under 'agents:' first"

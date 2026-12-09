@@ -49,10 +49,7 @@ fn status_reports_runner_agents() {
         !status.stdout.contains("sk-oracle-test-key"),
         "status must never print host env vars"
     );
-    assert!(
-        status.stdout.contains("runner-owned auth"),
-        "{status:?}"
-    );
+    assert!(status.stdout.contains("runner-owned auth"), "{status:?}");
     assert!(status.stdout.contains("codex_cli"), "{status:?}");
     assert!(status.stdout.contains("claude_code"), "{status:?}");
 

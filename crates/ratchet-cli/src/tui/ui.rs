@@ -1,11 +1,5 @@
 //! Ratatui rendering for the interactive Ratchet terminal UI.
 
-use ratchet_api::{TaskRow, TaskView};
-use ratchet_domain::dump;
-use ratchet_domain::json::Json;
-use ratchet_domain::records::{Room, RoomStatus, RunStatus};
-use ratchet_domain::vocab::ApprovalStatus;
-use ratchet_ops::FeedEntry;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -13,6 +7,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap,
 };
+use ratchet_api::{TaskRow, TaskView};
+use ratchet_domain::dump;
+use ratchet_domain::json::Json;
+use ratchet_domain::records::{Room, RoomStatus, RunStatus};
+use ratchet_domain::vocab::ApprovalStatus;
+use ratchet_ops::FeedEntry;
 
 use crate::render::{one_line, short_id};
 use crate::tui::state::{
@@ -214,7 +214,10 @@ fn render_uninitialized(frame: &mut Frame<'_>, app: &App, area: Rect) {
 
     for runner in &app.detected_runners {
         let badge = if runner.installed {
-            Span::styled(" [installed] ", Style::default().fg(EMERALD).add_modifier(Modifier::BOLD))
+            Span::styled(
+                " [installed] ",
+                Style::default().fg(EMERALD).add_modifier(Modifier::BOLD),
+            )
         } else {
             Span::styled(" [not found] ", Style::default().fg(MUTED))
         };
@@ -231,7 +234,10 @@ fn render_uninitialized(frame: &mut Frame<'_>, app: &App, area: Rect) {
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!(" cmd: {:<7} adapter: {:<16} ({cap})", runner.command, runner.adapter),
+                format!(
+                    " cmd: {:<7} adapter: {:<16} ({cap})",
+                    runner.command, runner.adapter
+                ),
                 Style::default().fg(MUTED),
             ),
         ]));
@@ -247,11 +253,16 @@ fn render_uninitialized(frame: &mut Frame<'_>, app: &App, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw(" to initialize this folder, or "),
-        Span::styled("[q]", Style::default().fg(AMBER).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "[q]",
+            Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
+        ),
         Span::raw(" to exit."),
     ]));
 
-    let paragraph = Paragraph::new(lines).block(block).wrap(Wrap { trim: false });
+    let paragraph = Paragraph::new(lines)
+        .block(block)
+        .wrap(Wrap { trim: false });
     frame.render_widget(paragraph, box_area);
 }
 
@@ -290,9 +301,15 @@ fn render_active_task_card(frame: &mut Frame<'_>, active: Option<&TaskView>, are
             Line::from(""),
             Line::from(vec![
                 Span::raw("Press "),
-                Span::styled("[b]", Style::default().fg(AMBER).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    "[b]",
+                    Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
+                ),
                 Span::raw(" to start a build with a coding agent, or "),
-                Span::styled("[n]", Style::default().fg(AMBER).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    "[n]",
+                    Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
+                ),
                 Span::raw(" to open a Room."),
             ]),
         ])
@@ -360,13 +377,18 @@ fn render_active_task_card(frame: &mut Frame<'_>, active: Option<&TaskView>, are
                     .add_modifier(Modifier::BOLD),
             ),
             Span::raw(" Press "),
-            Span::styled("[a]", Style::default().fg(AMBER).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                "[a]",
+                Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
+            ),
             Span::raw(" to record deliberate human approval."),
         ]));
     }
 
     frame.render_widget(
-        Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
+        Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false }),
         area,
     );
 }
@@ -374,8 +396,11 @@ fn render_active_task_card(frame: &mut Frame<'_>, active: Option<&TaskView>, are
 fn render_recent_tasks_card(frame: &mut Frame<'_>, tasks: &[TaskRow], area: Rect) {
     let block = panel_block("Recent Tasks", false);
     if tasks.is_empty() {
-        let p = Paragraph::new(Span::styled("No tasks recorded yet.", Style::default().fg(MUTED)))
-            .block(block);
+        let p = Paragraph::new(Span::styled(
+            "No tasks recorded yet.",
+            Style::default().fg(MUTED),
+        ))
+        .block(block);
         frame.render_widget(p, area);
         return;
     }
@@ -400,7 +425,10 @@ fn render_workspace_summary_card(frame: &mut Frame<'_>, app: &App, area: Rect) {
         lines.push(Line::from(vec![
             Span::styled("Name: ", Style::default().fg(MUTED)),
             Span::styled(&ws.name, Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled(format!("  ({})", short_id(&ws.id)), Style::default().fg(MUTED)),
+            Span::styled(
+                format!("  ({})", short_id(&ws.id)),
+                Style::default().fg(MUTED),
+            ),
         ]));
     }
     lines.push(Line::from(vec![
@@ -459,7 +487,9 @@ fn render_workspace_summary_card(frame: &mut Frame<'_>, app: &App, area: Rect) {
         }
     }
     frame.render_widget(
-        Paragraph::new(lines).block(block).wrap(Wrap { trim: false }),
+        Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false }),
         area,
     );
 }
@@ -491,7 +521,10 @@ fn render_tasks(frame: &mut Frame<'_>, app: &App, area: Rect) {
         .iter()
         .map(|task| {
             let line = Line::from(vec![
-                Span::styled(format!("{} ", short_id(&task.id)), Style::default().fg(MUTED)),
+                Span::styled(
+                    format!("{} ", short_id(&task.id)),
+                    Style::default().fg(MUTED),
+                ),
                 state_badge(&task.state),
                 Span::raw(format!(" {}", one_line(&task.title, 28))),
             ]);
@@ -526,8 +559,11 @@ fn render_tasks(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let detail_block = panel_block("Task Ledger  [J/K scroll · v artifacts · a approve]", false);
     let Some(ledger) = &app.selected_task_ledger else {
         frame.render_widget(
-            Paragraph::new(Span::styled("Select a task to inspect its ledger.", Style::default().fg(MUTED)))
-                .block(detail_block),
+            Paragraph::new(Span::styled(
+                "Select a task to inspect its ledger.",
+                Style::default().fg(MUTED),
+            ))
+            .block(detail_block),
             cols[1],
         );
         return;
@@ -536,10 +572,7 @@ fn render_tasks(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let task = &ledger.task;
     let mut lines = vec![
         Line::from(vec![
-            Span::styled(
-                format!("Task {}  ", task.id),
-                Style::default().fg(MUTED),
-            ),
+            Span::styled(format!("Task {}  ", task.id), Style::default().fg(MUTED)),
             state_badge(task.state.as_str()),
         ]),
         Line::from(Span::styled(
@@ -579,7 +612,10 @@ fn render_tasks(frame: &mut Frame<'_>, app: &App, area: Rect) {
         ledger.transitions.len()
     )));
     if ledger.transitions.is_empty() {
-        lines.push(Line::from(Span::styled("  none recorded", Style::default().fg(MUTED))));
+        lines.push(Line::from(Span::styled(
+            "  none recorded",
+            Style::default().fg(MUTED),
+        )));
     } else {
         for t in &ledger.transitions {
             let seq = t.sequence.map(|s| format!("#{s} ")).unwrap_or_default();
@@ -597,13 +633,22 @@ fn render_tasks(frame: &mut Frame<'_>, app: &App, area: Rect) {
         ledger.evidence.len()
     )));
     if ledger.evidence.is_empty() {
-        lines.push(Line::from(Span::styled("  none recorded", Style::default().fg(MUTED))));
+        lines.push(Line::from(Span::styled(
+            "  none recorded",
+            Style::default().fg(MUTED),
+        )));
     } else {
         for ev in &ledger.evidence {
             lines.push(Line::from(vec![
                 Span::styled("  ✓ ", Style::default().fg(EMERALD)),
-                Span::styled(ev.kind.as_str(), Style::default().add_modifier(Modifier::BOLD)),
-                Span::styled(format!(" by {}", ev.produced_by), Style::default().fg(MUTED)),
+                Span::styled(
+                    ev.kind.as_str(),
+                    Style::default().add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    format!(" by {}", ev.produced_by),
+                    Style::default().fg(MUTED),
+                ),
             ]));
         }
     }
@@ -614,7 +659,10 @@ fn render_tasks(frame: &mut Frame<'_>, app: &App, area: Rect) {
         ledger.approvals.len()
     )));
     if ledger.approvals.is_empty() {
-        lines.push(Line::from(Span::styled("  none recorded", Style::default().fg(MUTED))));
+        lines.push(Line::from(Span::styled(
+            "  none recorded",
+            Style::default().fg(MUTED),
+        )));
     } else {
         for ap in &ledger.approvals {
             let color = match ap.status {
@@ -647,7 +695,10 @@ fn render_tasks(frame: &mut Frame<'_>, app: &App, area: Rect) {
         ledger.artifacts.len()
     )));
     if ledger.artifacts.is_empty() {
-        lines.push(Line::from(Span::styled("  none recorded", Style::default().fg(MUTED))));
+        lines.push(Line::from(Span::styled(
+            "  none recorded",
+            Style::default().fg(MUTED),
+        )));
     } else {
         for art in &ledger.artifacts {
             let preview = one_line(art.content.as_deref().unwrap_or_default(), 72);
@@ -685,7 +736,10 @@ fn render_rooms(frame: &mut Frame<'_>, app: &App, area: Rect) {
                 MUTED
             };
             ListItem::new(Line::from(vec![
-                Span::styled(marker, Style::default().fg(AMBER).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    marker,
+                    Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
+                ),
                 Span::styled(
                     format!("[{}] ", state.room.status.as_str()),
                     Style::default().fg(status_color),
@@ -776,10 +830,15 @@ fn render_room_seats(frame: &mut Frame<'_>, room: &Room, area: Rect) {
     let lines = vec![
         Line::from(vec![
             Span::styled(&room.name, Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled(format!("  {}  ", short_id(&room.id)), Style::default().fg(MUTED)),
+            Span::styled(
+                format!("  {}  ", short_id(&room.id)),
+                Style::default().fg(MUTED),
+            ),
             Span::styled(
                 format!("[{}]", room.status.as_str()),
-                Style::default().fg(status_color).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(status_color)
+                    .add_modifier(Modifier::BOLD),
             ),
         ]),
         Line::from(seat_spans),
@@ -835,13 +894,12 @@ fn render_room_feed(
             .map(|r| format!(" -> {r}"))
             .unwrap_or_default();
         lines.push(Line::from(vec![
-            Span::styled(
-                format!("#{} ", entry.sequence),
-                Style::default().fg(MUTED),
-            ),
+            Span::styled(format!("#{} ", entry.sequence), Style::default().fg(MUTED)),
             Span::styled(
                 format!("{sender}{recipient}"),
-                Style::default().fg(source_color).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(source_color)
+                    .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 format!("  [{}]  {}", entry.kind, dump::iso_seconds(&entry.at)),
@@ -1033,7 +1091,10 @@ fn render_runs(frame: &mut Frame<'_>, app: &App, area: Rect) {
                 RunStatus::Cancelled => AMBER,
             };
             ListItem::new(Line::from(vec![
-                Span::styled(format!("{} ", short_id(&run.id)), Style::default().fg(MUTED)),
+                Span::styled(
+                    format!("{} ", short_id(&run.id)),
+                    Style::default().fg(MUTED),
+                ),
                 Span::styled(
                     format!("{:<9} ", run.status.as_str()),
                     Style::default().fg(color).add_modifier(Modifier::BOLD),
@@ -1046,8 +1107,11 @@ fn render_runs(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let list_block = panel_block(&format!("Runs ({})", app.runs.len()), true);
     if items.is_empty() {
         frame.render_widget(
-            Paragraph::new(Span::styled("No runs recorded yet.", Style::default().fg(MUTED)))
-                .block(list_block),
+            Paragraph::new(Span::styled(
+                "No runs recorded yet.",
+                Style::default().fg(MUTED),
+            ))
+            .block(list_block),
             cols[0],
         );
     } else {
@@ -1067,8 +1131,11 @@ fn render_runs(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let detail_block = panel_block("Run Detail  [v full artifacts · J/K scroll]", false);
     let Some(detail) = &app.selected_run else {
         frame.render_widget(
-            Paragraph::new(Span::styled("Select a run to inspect its artifacts and events.", Style::default().fg(MUTED)))
-                .block(detail_block),
+            Paragraph::new(Span::styled(
+                "Select a run to inspect its artifacts and events.",
+                Style::default().fg(MUTED),
+            ))
+            .block(detail_block),
             cols[1],
         );
         return;
@@ -1130,7 +1197,10 @@ fn render_runs(frame: &mut Frame<'_>, app: &App, area: Rect) {
         detail.artifacts.len()
     )));
     if detail.artifacts.is_empty() {
-        lines.push(Line::from(Span::styled("  none", Style::default().fg(MUTED))));
+        lines.push(Line::from(Span::styled(
+            "  none",
+            Style::default().fg(MUTED),
+        )));
     } else {
         for art in &detail.artifacts {
             lines.push(Line::from(vec![
@@ -1144,12 +1214,12 @@ fn render_runs(frame: &mut Frame<'_>, app: &App, area: Rect) {
     }
 
     lines.push(Line::from(""));
-    lines.push(section_header(&format!(
-        "Events ({})",
-        detail.events.len()
-    )));
+    lines.push(section_header(&format!("Events ({})", detail.events.len())));
     if detail.events.is_empty() {
-        lines.push(Line::from(Span::styled("  none", Style::default().fg(MUTED))));
+        lines.push(Line::from(Span::styled(
+            "  none",
+            Style::default().fg(MUTED),
+        )));
     } else {
         for ev in &detail.events {
             lines.push(Line::from(vec![
@@ -1259,7 +1329,10 @@ fn render_agents(frame: &mut Frame<'_>, app: &App, area: Rect) {
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!("cli: {:<7} adapter: {:<16} ", runner.command, runner.adapter),
+                format!(
+                    "cli: {:<7} adapter: {:<16} ",
+                    runner.command, runner.adapter
+                ),
                 Style::default().fg(COBALT),
             ),
             Span::styled(cap, Style::default().fg(MUTED)),
@@ -1340,11 +1413,16 @@ fn render_footer(frame: &mut Frame<'_>, app: &App, area: Rect) {
             Tab::Runs => {
                 "[j/k] Select  [J/K] Scroll  [v] Full artifacts  [r] Refresh  [?] Help  [q] Quit"
             }
-            Tab::Agents => "[j/k] Select  [p] Ask agent  [b] Build  [r] Refresh  [?] Help  [q] Quit",
+            Tab::Agents => {
+                "[j/k] Select  [p] Ask agent  [b] Build  [r] Refresh  [?] Help  [q] Quit"
+            }
         }
     };
     frame.render_widget(
-        Paragraph::new(Span::styled(format!(" {hints}"), Style::default().fg(MUTED))),
+        Paragraph::new(Span::styled(
+            format!(" {hints}"),
+            Style::default().fg(MUTED),
+        )),
         rows[1],
     );
 }
@@ -1356,27 +1434,51 @@ fn render_modal(frame: &mut Frame<'_>, app: &App, modal: &Modal, area: Rect) {
             frame.render_widget(Clear, popup);
             let lines = vec![
                 section_header("Navigation"),
-                key_line("1..6 / Tab / Shift+Tab", "Switch between Overview, Tasks, Rooms, Discussions, Runs, Agents"),
+                key_line(
+                    "1..6 / Tab / Shift+Tab",
+                    "Switch between Overview, Tasks, Rooms, Discussions, Runs, Agents",
+                ),
                 key_line("j/k or Down/Up", "Move list selection"),
                 key_line("J/K or PgDn/PgUp", "Scroll detail pane"),
                 key_line("g / G", "Jump to first / last item"),
                 key_line("r", "Reload SQLite ledger and config from disk"),
-                key_line("u", "Set explicit human:<name> provenance identity for this session"),
+                key_line(
+                    "u",
+                    "Set explicit human:<name> provenance identity for this session",
+                ),
                 key_line("q / Ctrl+C", "Close modal or quit Ratchet TUI"),
                 Line::from(""),
                 section_header("Tasks & Builds"),
                 key_line("b", "Start a new runner build (ratchet build)"),
                 key_line("c", "Continue parked task or resume selected discussion"),
                 key_line("s (on Tasks)", "Continue task with --settle-interrupted"),
-                key_line("a", "Approve a task at approval_required (deliberate human gate)"),
-                key_line("v / Enter (Tasks/Runs)", "View full recorded artifacts / diffs"),
+                key_line(
+                    "a",
+                    "Approve a task at approval_required (deliberate human gate)",
+                ),
+                key_line(
+                    "v / Enter (Tasks/Runs)",
+                    "View full recorded artifacts / diffs",
+                ),
                 Line::from(""),
                 section_header("Rooms & Provenance"),
                 key_line("n", "Create a new persistent Room"),
-                key_line("m (on Rooms)", "Message a bound seat (@role ask or @planner decide)"),
-                key_line("f (on Rooms)", "Freeze the latest planner reply into a canonical plan + task"),
-                key_line("w / Enter (on Rooms)", "Inspect Room plan/decision/finding graph & run `why`"),
-                key_line("o / x (on Rooms)", "Reopen (make current) or close the selected Room"),
+                key_line(
+                    "m (on Rooms)",
+                    "Message a bound seat (@role ask or @planner decide)",
+                ),
+                key_line(
+                    "f (on Rooms)",
+                    "Freeze the latest planner reply into a canonical plan + task",
+                ),
+                key_line(
+                    "w / Enter (on Rooms)",
+                    "Inspect Room plan/decision/finding graph & run `why`",
+                ),
+                key_line(
+                    "o / x (on Rooms)",
+                    "Reopen (make current) or close the selected Room",
+                ),
                 Line::from(""),
                 section_header("Discussions & Agents"),
                 key_line("d", "Start a bounded multi-agent discussion"),
@@ -1431,7 +1533,10 @@ fn render_modal(frame: &mut Frame<'_>, app: &App, modal: &Modal, area: Rect) {
             let mut lines = vec![
                 Line::from(vec![
                     Span::styled("Task: ", Style::default().fg(MUTED)),
-                    Span::styled(short_id(task_id), Style::default().fg(AMBER).add_modifier(Modifier::BOLD)),
+                    Span::styled(
+                        short_id(task_id),
+                        Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
+                    ),
                     Span::raw(format!("  {}", one_line(task_title, 54))),
                 ]),
                 Line::from(""),
@@ -1459,7 +1564,9 @@ fn render_modal(frame: &mut Frame<'_>, app: &App, modal: &Modal, area: Rect) {
             let popup = centered_rect(area, 64, 34);
             frame.render_widget(Clear, popup);
             let mut lines = vec![
-                Line::from("Create a workspace-local Room seated from your configured role bindings."),
+                Line::from(
+                    "Create a workspace-local Room seated from your configured role bindings.",
+                ),
                 Line::from(""),
                 input_field("Room name", name, true),
                 Line::from(""),
@@ -1493,7 +1600,9 @@ fn render_modal(frame: &mut Frame<'_>, app: &App, modal: &Modal, area: Rect) {
                 .map(|a| format!("{} ({})", a.name, a.adapter))
                 .unwrap_or_else(|| "(none)".to_owned());
             let mut lines = vec![
-                Line::from("Run a coding-agent build through plan, implement, verify, review, and approval."),
+                Line::from(
+                    "Run a coding-agent build through plan, implement, verify, review, and approval.",
+                ),
                 Line::from(""),
                 input_field("Prompt", prompt, *focus == BuildField::Prompt),
                 Line::from(""),
@@ -1533,9 +1642,15 @@ fn render_modal(frame: &mut Frame<'_>, app: &App, modal: &Modal, area: Rect) {
                 .map(|a| format!("{} ({})", a.name, a.adapter))
                 .unwrap_or_else(|| "(none)".to_owned());
             let mut lines = vec![
-                Line::from("Send one read-only prompt to a configured coding agent and record the run."),
+                Line::from(
+                    "Send one read-only prompt to a configured coding agent and record the run.",
+                ),
                 Line::from(""),
-                selector_field("Agent (Left/Right)", &agent_label, *focus == AskField::Agent),
+                selector_field(
+                    "Agent (Left/Right)",
+                    &agent_label,
+                    *focus == AskField::Agent,
+                ),
                 Line::from(""),
                 input_field("Prompt", prompt, *focus == AskField::Prompt),
                 Line::from(""),
@@ -1578,13 +1693,19 @@ fn render_modal(frame: &mut Frame<'_>, app: &App, modal: &Modal, area: Rect) {
             } else {
                 format!(
                     "@{}",
-                    seats.get(*seat_idx).map(String::as_str).unwrap_or("planner")
+                    seats
+                        .get(*seat_idx)
+                        .map(String::as_str)
+                        .unwrap_or("planner")
                 )
             };
             let mut lines = vec![
                 Line::from(vec![
                     Span::styled("Room: ", Style::default().fg(MUTED)),
-                    Span::styled(room_name, Style::default().fg(COBALT).add_modifier(Modifier::BOLD)),
+                    Span::styled(
+                        room_name,
+                        Style::default().fg(COBALT).add_modifier(Modifier::BOLD),
+                    ),
                 ]),
                 Line::from(""),
                 selector_field(
@@ -1598,7 +1719,11 @@ fn render_modal(frame: &mut Frame<'_>, app: &App, modal: &Modal, area: Rect) {
                     *focus == RoomComposeField::Seat,
                 ),
                 Line::from(""),
-                input_field("Prompt / Question", prompt, *focus == RoomComposeField::Prompt),
+                input_field(
+                    "Prompt / Question",
+                    prompt,
+                    *focus == RoomComposeField::Prompt,
+                ),
                 Line::from(""),
                 input_field(
                     "Sender (bare name)",
@@ -1637,8 +1762,14 @@ fn render_modal(frame: &mut Frame<'_>, app: &App, modal: &Modal, area: Rect) {
             let mut lines = vec![
                 Line::from(vec![
                     Span::styled("Room: ", Style::default().fg(MUTED)),
-                    Span::styled(room_name, Style::default().fg(COBALT).add_modifier(Modifier::BOLD)),
-                    Span::styled(format!("  source message {}", short_id(message_id)), Style::default().fg(MUTED)),
+                    Span::styled(
+                        room_name,
+                        Style::default().fg(COBALT).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        format!("  source message {}", short_id(message_id)),
+                        Style::default().fg(MUTED),
+                    ),
                 ]),
                 Line::from(Span::styled(
                     format!("Preview: {message_preview}"),
@@ -1678,7 +1809,9 @@ fn render_modal(frame: &mut Frame<'_>, app: &App, modal: &Modal, area: Rect) {
             let popup = centered_rect(area, 76, 46);
             frame.render_widget(Clear, popup);
             let mut lines = vec![
-                Line::from("Run a bounded multi-agent discussion protocol (defaults to bundled debate)."),
+                Line::from(
+                    "Run a bounded multi-agent discussion protocol (defaults to bundled debate).",
+                ),
                 Line::from(""),
                 input_field("Topic", topic, *focus == DiscussField::Topic),
                 Line::from(""),
@@ -1932,7 +2065,10 @@ fn input_field<'a>(label: &'a str, value: &'a str, focused: bool) -> Line<'a> {
     };
     Line::from(vec![
         Span::styled(format!("{marker}{label}: "), label_style),
-        Span::styled(value, Style::default().fg(MODAL_FG).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            value,
+            Style::default().fg(MODAL_FG).add_modifier(Modifier::BOLD),
+        ),
         Span::styled(cursor, Style::default().fg(AMBER)),
     ])
 }

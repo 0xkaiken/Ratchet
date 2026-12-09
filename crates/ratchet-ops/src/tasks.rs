@@ -535,8 +535,7 @@ pub fn build(
     let chosen = match agent {
         Some(name) => name.to_owned(),
         None => {
-            let mut candidates: Vec<&str> =
-                config.agents.iter().map(|(n, _)| n.as_str()).collect();
+            let mut candidates: Vec<&str> = config.agents.iter().map(|(n, _)| n.as_str()).collect();
             candidates.sort_unstable();
             match candidates.as_slice() {
                 [] => {
@@ -676,11 +675,7 @@ pub fn continue_build(
     let (reviewer, review_name, review_model) =
         prepare_reviewer(&config, env, root, &implementer_name, &cfg, &resolved_model)?;
     let grant = effective_grant(&cfg);
-    check_implementer(
-        true,
-        grant == ExecutionGrantKind::ReadOnly,
-        grant.as_str(),
-    )?;
+    check_implementer(true, grant == ExecutionGrantKind::ReadOnly, grant.as_str())?;
     let prepared = PreparedAgents {
         is_runner: true,
         implementer,

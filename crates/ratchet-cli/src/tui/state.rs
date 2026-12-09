@@ -374,7 +374,9 @@ impl App {
         self.discussions = ratchet_ops::status_discussions(&self.root).unwrap_or_default();
         self.runs = ratchet_ops::history(&self.root, 50).unwrap_or_default();
 
-        self.task_idx = restore_index(&self.tasks, prev_task_id.as_deref(), |t| Some(t.id.as_str()));
+        self.task_idx = restore_index(&self.tasks, prev_task_id.as_deref(), |t| {
+            Some(t.id.as_str())
+        });
         self.room_idx = restore_index(&self.rooms, prev_room_id.as_deref(), |r| {
             Some(r.room.id.as_str())
         });
@@ -422,10 +424,7 @@ impl App {
                 if let Some(err) = report.run.as_ref().and_then(|r| r.error.as_deref()) {
                     self.set_toast(ToastLevel::Error, format!("Build {tid} failed: {err}"));
                 } else {
-                    self.set_toast(
-                        ToastLevel::Success,
-                        format!("Build task {tid} -> {state}"),
-                    );
+                    self.set_toast(ToastLevel::Success, format!("Build task {tid} -> {state}"));
                 }
                 self.reload();
                 if let Some(pos) = self.tasks.iter().position(|t| t.id == report.view.task.id) {
@@ -500,7 +499,10 @@ impl App {
                     Ok(exchange) => {
                         self.set_toast(
                             ToastLevel::Success,
-                            format!("@{} ({}) replied in {}", exchange.role, exchange.agent, exchange.room.name),
+                            format!(
+                                "@{} ({}) replied in {}",
+                                exchange.role, exchange.agent, exchange.room.name
+                            ),
                         );
                     }
                     Err(err) => {
@@ -843,7 +845,12 @@ impl App {
                 .active_task
                 .as_ref()
                 .map(|view| view.task.clone())
-                .or_else(|| self.tasks.iter().find(|t| t.state == "approval_required").cloned()),
+                .or_else(|| {
+                    self.tasks
+                        .iter()
+                        .find(|t| t.state == "approval_required")
+                        .cloned()
+                }),
         };
         let Some(task) = candidate else {
             self.set_toast(ToastLevel::Info, "No task awaiting approval.");
@@ -1175,10 +1182,7 @@ impl App {
                             }
                         }
                     } else {
-                        self.set_toast(
-                            ToastLevel::Info,
-                            "No decisions recorded in this Room yet.",
-                        );
+                        self.set_toast(ToastLevel::Info, "No decisions recorded in this Room yet.");
                     }
                 }
                 _ => {}
@@ -1430,9 +1434,7 @@ impl App {
                     if *focus == RoomComposeField::Mode =>
                 {
                     *decide_mode = !*decide_mode;
-                    if *decide_mode
-                        && let Some(pos) = seats.iter().position(|s| s == "planner")
-                    {
+                    if *decide_mode && let Some(pos) = seats.iter().position(|s| s == "planner") {
                         *seat_idx = pos;
                     }
                     *error = None;
@@ -1485,7 +1487,9 @@ impl App {
                                     let root = self.root.clone();
                                     self.busy = Some(BusyJob {
                                         label: if decide {
-                                            format!("Requesting decision from {target} in {rname}...")
+                                            format!(
+                                                "Requesting decision from {target} in {rname}..."
+                                            )
                                         } else {
                                             format!("Asking {target} in {rname}...")
                                         },
@@ -1692,7 +1696,11 @@ fn step_index(current: usize, len: usize, delta: isize) -> usize {
     }
 }
 
-fn restore_index<T>(items: &[T], prev_id: Option<&str>, id_of: impl Fn(&T) -> Option<&str>) -> usize {
+fn restore_index<T>(
+    items: &[T],
+    prev_id: Option<&str>,
+    id_of: impl Fn(&T) -> Option<&str>,
+) -> usize {
     if items.is_empty() {
         return 0;
     }
